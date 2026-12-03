@@ -247,7 +247,7 @@ class IndexController extends InvokeController
             'chars' => 2,
             'fontSize' => $size / 2.9,
             'uppercase' => true,
-            'fonts' => [resource_path('assets/statics/fonts/Source_Han_Sans_SC_Regular.otf')],
+            'fonts' => [resource_path('fonts/Source_Han_Sans_SC_Regular.otf')],
             'foregrounds' => [$color],
             'backgrounds' => [$background],
             'border' => [

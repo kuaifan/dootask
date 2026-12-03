@@ -1,5 +1,6 @@
 * text=auto
-*.css linguist-vendored
-*.scss linguist-vendored
-*.js linguist-vendored
+public/css/** linguist-vendored
+public/js/** linguist-vendored
+public/language/** linguist-vendored
+public/tools/** linguist-vendored
 CHANGELOG.md export-ignore

@@ -3,7 +3,7 @@
 English | **[中文文档](./README_CN.md)**
 
 - [Screenshot Preview](./README_PREVIEW.md)
-- [Demo Site](http://www.dootask.com/)
+- [Demo Site](https://www.dootask.com/)
 
 **QQ Group**
 
@@ -72,7 +72,7 @@ cd dootask
 
 ### Development & Build
 
-Please ensure you have installed `NodeJs 20+`
+Please ensure you have installed `Node.js 20.19+` (recommended `22+`)
 
 ```bash
 # Development mode

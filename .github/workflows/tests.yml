@@ -28,13 +28,19 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install NPM Dependencies
         run: npm install --no-audit --no-fund
 
       - name: ESLint
         run: npm run lint
+
+      - name: Type Check
+        run: npm run typecheck
+
+      - name: Unit Tests
+        run: npm test
 
       - name: Language Check
         run: npm run check:lang
@@ -66,7 +72,7 @@ jobs:
       - name: Run PHPUnit in DooTask PHP image
         run: |
           docker run --rm --network host -v "$GITHUB_WORKSPACE":/var/www -w /var/www \
-            kuaifan/php:swoole-8.4.27 sh -c '
+            kuaifan/php:swoole-8.4.28 sh -c '
               composer install --prefer-dist --no-interaction &&
               cp .env.example .env &&
               sed -i "s/^DB_HOST=.*/DB_HOST=127.0.0.1/" .env &&

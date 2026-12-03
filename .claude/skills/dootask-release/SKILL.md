@@ -109,15 +109,13 @@ php .claude/skills/dootask-release/scripts/language.php generate
 
 ### Step 2: 版本号 + 更新日志
 
-**2.1 计算并写入版本号**
+**2.1 预览版本与读取本次改动区间**
 
 ```shell
-node .claude/skills/dootask-release/scripts/version_bump.js
+node .claude/skills/dootask-release/scripts/version_bump.js --preview
 ```
 
-脚本据 git 历史算出新 `version` 与 `codeVerson` 并写入 `package.json`，输出 JSON 含：`version`、`prevVersion`、`changelogRange`（如 `<上次release提交>..HEAD`，用于下一步圈定本次更新范围）。
-
-**2.2 撰写 CHANGELOG**
+脚本以最近一次 `release: v*` 提交的 `package.json` 为基准，输出 JSON 含：`prevVersion`、`prevCodeVersion`、`nextCodeVersion`（自动 `+1`）、三档候选版本 `candidates.{patch,minor,major}` 与 `changelogRange`。
 
 读取本次区间的提交：
 
@@ -126,6 +124,21 @@ git log <changelogRange> --stat
 ```
 
 `--stat` 会带上每个提交的完整描述正文 + 改动文件清单；光看标题不够时用 `git show <hash>` 看具体代码改动。
+
+**2.2 确定档位并写入版本号**
+
+按 SemVer 语义结合本次提交向用户建议档位（用户可选择档位或直接指定 `X.Y.Z`）：
+- `patch`：以 Bug 修复、小优化为主
+- `minor`：包含新功能、新协议或插件兼容边界变更
+- `major`：不兼容的大架构/协议破坏性变更
+
+用户确认后写入 `package.json`（`codeVerson` 自动 `+1`，不依赖 git 提交总数）：
+
+```shell
+node .claude/skills/dootask-release/scripts/version_bump.js <patch|minor|major|X.Y.Z>
+```
+
+**2.3 撰写 CHANGELOG**
 
 按 `CHANGELOG.md` 现有格式，在文件顶部 `# Changelog` 说明段之后、紧挨上一个 `## [...]` 之前，插入新版本区段：
 
@@ -152,7 +165,7 @@ git log <changelogRange> --stat
 - 仅凭提交标题无法判断是否对用户有价值时，结合提交的完整描述正文和实际代码改动（`git show <hash>`）再决定，不要只看一行就下结论。
 - 合并相似项；每个小节内**按用户价值与影响范围排序，重要的在前**。
 
-**2.3 报告**：展示新版本号与你写的 changelog 区段，请用户过目。
+**2.4 报告**：展示新版本号与你写的 changelog 区段，请用户过目。
 
 ---
 

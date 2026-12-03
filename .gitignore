@@ -1,5 +1,7 @@
 # Dependencies
 /node_modules
+/resources/web/node_modules
+/resources/web/src/node_modules
 /vendor
 
 # Build and temporary files
@@ -65,4 +67,7 @@ README_LOCAL.md
 
 # playwright
 .playwright-mcp/
+tests/e2e/.env
+tests/e2e/.auth/
+tests/playwright-results/e2e/
 /.phpunit.cache

@@ -3,7 +3,7 @@
 **[English](./README.md)** | 中文文档
 
 - [截图预览](./README_PREVIEW.md)
-- [演示站点](http://www.dootask.com/)
+- [演示站点](https://www.dootask.com/)
 
 **QQ交流群**
 
@@ -72,7 +72,7 @@ cd dootask
 
 ### 开发编译
 
-请确保你已经安装了 `NodeJs 20+`
+请确保你已经安装了 `Node.js 20.19+`（推荐 `22+`）
 
 ```bash
 # 开发模式

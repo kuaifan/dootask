@@ -204,7 +204,7 @@ export default defineConfig(({command, mode}) => {
                 // 项目目录按根目录锚定，不能写 **/storage/** 这类，会把 resources/web/src/storage 也忽略掉
                 ignored: [
                     '**/node_modules/**',
-                    ...['vendor', 'storage', 'public', 'database', 'docker', 'tests', 'language', 'electron', 'resources/app', 'resources/assets/statics']
+                    ...['vendor', 'storage', 'public', 'database', 'docker', 'tests', 'language', 'electron', 'resources/app', 'resources/drawio', 'resources/fonts', 'resources/screenshots']
                         .map(dir => path.join(root, dir, '**')),
                 ],
             },

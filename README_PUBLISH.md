@@ -5,7 +5,7 @@
 1. 添加环境变量 `APPLEID`、`APPLEIDPASS` 用于公证
 2. 添加环境变量 `CSC_LINK`、`CSC_KEY_PASSWORD` 用于签名
 3. 添加环境变量 `GITHUB_TOKEN`、`GITHUB_REPOSITORY` 用于发布到GitHub（GitHub Actions 发布不需要）
-4. 添加环境变量 `PUBLISH_KEY` 用于发布到私有服务器
+4. 添加环境变量 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`R2_ENDPOINT`、`R2_BUCKET`、`R2_PUBLIC_URL` 用于上传发布产物与更新索引到 Cloudflare R2
 
 ## 发布版本
 

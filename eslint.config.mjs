@@ -16,7 +16,6 @@ export default tseslint.config(
             'electron/**',
             'docker/**',
             'resources/app/**',
-            'resources/assets/statics/**',
             // 打包好的第三方代码（Playwright ariaSnapshot 子集），不按项目规范检查
             'resources/web/src/ai/operation/aria/aria-bundle.js',
         ],
