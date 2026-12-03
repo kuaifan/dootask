@@ -19,7 +19,7 @@ prerequisites:
 negative:
   - 普通用户没有「系统设置」入口，左侧栏看不到
   - 部分子项（如 LDAP / License）需要进一步的权限或环境支持
-last_verified: v1.9.66
+last_verified: v1.11.0
 ---
 
 # 系统设置入口
@@ -36,8 +36,7 @@ last_verified: v1.9.66
 - **通用** — 注册策略、密码策略、消息撤回时长、自动归档等：[[system-setting.general.howto]]
 - **邮件** — SMTP 服务器、注册验证邮件、未读消息提醒
 - **会议** — 声网 Agora 参数：[[system-setting.meeting.howto]]
-- **AI 设置** — 配置 AI 模型供应商：[[system-setting.ai-model.howto]]
-- **AI 机器人** — 关联机器人与默认模型：[[system-setting.ai-bot.howto]]
+- **AI** — 不在系统设置里，在「应用 → AI 中心」：[[menu-navigation.ai-config.menu-map]]
 - **签到** — 打卡规则、地理围栏、人脸：[[system-setting.checkin.howto]]
 - **APP 推送** — DooPush 推送模式（系统配置 / 自定义 / 关闭）配置：[[push-notice.config.howto]]
 - **第三方接入** — LDAP / OAuth：[[system-setting.third-access.howto]]

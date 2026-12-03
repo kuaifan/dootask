@@ -20,7 +20,7 @@ negative:
   - 昵称必须 2-20 字；< 2 提示「昵称不可以少于2个字」，> 20 提示「昵称最多只能设置20个字」
   - 联系电话长度 6-20，且全系统不可重复
   - 个人简介 ≤ 500 字，地址 ≤ 100 字，职位 2-20 字
-last_verified: v1.7.90
+last_verified: v1.10.38
 ---
 
 # 用户信息字段
@@ -39,7 +39,7 @@ DooTask 用户对象由 `api/users/info` 返回，包含账号、身份、个人
 | `profession` | 职位/职称（2-20 字） | 是，editdata |
 | `birthday` | 生日（YYYY-MM-DD） | 是，editdata |
 | `address` | 地址（≤ 100 字） | 是，editdata |
-| `introduction` | 个人简介（≤ 500 字） | 是，editdata |
+| `introduction` | 个人简介（≤ 500 字） | 是，editdata；管理员也可在「团队管理 → 编辑用户信息」中修改（users/operation） |
 | `lang` | 界面语言（zh/en/...） | 是，editdata |
 | `identity` | 身份标记数组（admin/ldap/temp/...） | 否，系统设定 |
 | `department` | 所属部门 ID 数组 | 否，由管理员调整 |

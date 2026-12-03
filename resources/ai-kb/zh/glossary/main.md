@@ -19,7 +19,7 @@ prerequisites: []
 negative:
   - 只覆盖产品术语，不含技术名词
   - 别名只列常见口语化叫法
-last_verified: v1.7.90
+last_verified: v1.11.0
 ---
 
 # DooTask 核心术语表
@@ -60,7 +60,7 @@ todo, 待办, 卡片, 工作项 — 归属某项目某一列的工作项，核�
 目标、KR（OKR）；绩效、考核（KPI）— OKR=周期目标管理；KPI=规则化绩效。
 
 ## bot（机器人）
-bot, AI 机器人, webhook 机器人 — 聊天中可被 @ 触发的自动化账号。
+bot, AI 员工, webhook 机器人 — 聊天中可被 @ 触发的自动化账号。
 
 ## memos / minder
 备忘录, 笔记 / 脑图, mindmap — 个人轻量笔记 / 思维导图编辑器。

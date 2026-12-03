@@ -18,8 +18,9 @@ prerequisites:
 negative:
   - 仅管理员可见入口和保存接口
   - 自定义菜单只是注册一个 URL/iframe 入口，DooTask 不托管业务页面
+  - URL 不再支持 `{user_token}`，自定义菜单拿不到用户登录 token
   - 配置项里没有"权限继承项目角色"的开关
-last_verified: v1.8.64
+last_verified: v1.10.38
 ---
 
 # 管理员自定义全员应用菜单
@@ -36,8 +37,8 @@ last_verified: v1.8.64
 3. 填写必填字段：
    - 应用 ID（如 `custom-okr`）
    - 菜单标题
-   - 菜单 URL（支持 `{user_token}` 等占位符）
-4. 调整可选项：菜单位置 / 可见范围 / 图标 / 类型（iframe / iframe_blank / inline / inline_blank / external）/ 背景色 / 保活 / 暗黑等
+   - 菜单 URL（支持 `{system_theme}`、`{system_lang}` 等占位符）
+4. 调整可选项：菜单位置 / 可见范围 / 图标 / 打开方式（整页 / 窗口，窗口可填宽度、高度，选择是否显示遮罩、点击遮罩关闭、允许拖动位置、允许调整大小）/ 加载底色（浅色主题、深色主题）/ 在新标签或独立窗口打开 / 沉浸式（页面自带顶栏，不显示标题栏）/ 允许新窗口打开
 5. 点「保存」提交，应用中心立即出现新菜单
 
 ## 关键字段
@@ -45,7 +46,8 @@ last_verified: v1.8.64
 |---|---|---|
 | 菜单位置 | `application` / `application/admin` / `main/menu` | 决定卡片放在常用区、管理员区或顶部主导航 |
 | 可见范围 | `admin` / `all` | 仅管理员或全员可见 |
-| 类型 | iframe / iframe_blank / inline / inline_blank / external | 决定打开方式 |
+| 打开方式 | 整页 / 窗口 | 窗口形态；窗口默认 420 × 640px，只在网页端、桌面客户端生效，移动端一律整页 |
+| 在新标签或独立窗口打开 | 开 / 关 | 打开时不进主程序窗口，直接开新标签或独立窗口 |
 
 ## 不支持
 - 普通成员无入口，必须以管理员身份进

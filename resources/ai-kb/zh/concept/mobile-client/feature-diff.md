@@ -20,7 +20,7 @@ negative:
   - 桌面端独有的能力(截图、全局快捷键、托盘)由原生 OS 集成,移动端无对应概念
   - 微应用 / 插件部分能在移动端打开(走 WebView),但触屏不一定可用
   - 部署环境可通过 APP_AI_HIDDEN=true 隐藏移动 APP 的 AI 界面,但不会关闭 Web、Electron 或服务端 AI 接口
-last_verified: v1.9.66
+last_verified: v1.11.0
 ---
 
 # 移动端与桌面端功能差异
@@ -63,7 +63,7 @@ last_verified: v1.9.66
 | 会议 | 创建 / 主持 / 屏幕共享 | 主要参会,部分高级功能受限 |
 
 ## AI 界面部署开关
-部署管理员可设置 `APP_AI_HIDDEN=true`,仅在 iOS / Android APP 隐藏 AI 助手、AI 微应用、AI 生成与分析入口,以及邮箱符合 `ai-*@bot.system` 的 AI 机器人单聊入口。任务、项目或普通群聊中已有的 AI 消息仍会显示并正常通知；Web 和 Electron 客户端不受影响,该配置也不会禁用服务端 AI 接口或删除会话、消息。
+部署管理员可设置 `APP_AI_HIDDEN=true`,仅在 iOS / Android APP 隐藏 AI 助手、AI 微应用、AI 生成与分析入口,以及邮箱符合 `ai-*@bot.system` 的 AI 员工单聊入口。任务、项目或普通群聊中已有的 AI 消息仍会显示并正常通知；Web 和 Electron 客户端不受影响,该配置也不会禁用服务端 AI 接口或删除会话、消息。
 
 ## 选哪端做什么
 - **创建复杂任务 / 编辑长文档** → 桌面端

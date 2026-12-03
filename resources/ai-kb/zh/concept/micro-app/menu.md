@@ -20,7 +20,7 @@ negative:
   - 自定义菜单不会自动同步给已离线的用户，需刷新页面
   - 不支持把自定义菜单注入到「应用市场」或「系统设置」
   - 自定义菜单的 URL 必须能被 DooTask 前端 iframe / 跳转打开，未对外的内网地址需自行确保连通
-last_verified: v1.7.90
+last_verified: v1.10.38
 ---
 
 # 自定义微应用菜单
@@ -35,9 +35,9 @@ last_verified: v1.7.90
   - `application/admin` — 应用中心「管理员」分区
   - `main/menu` — 主导航栏一级菜单
 - **可见范围 visible_to**：`all`（所有成员）/ `admin`（仅管理员）
-- **类型 type**：`iframe` / `iframe_blank` / `inline` / `inline_blank` / `external`
-- **URL**：支持 `{user_token}` 占位符做 SSO
-- **其他选项**：`keep_alive` 保持激活、`auto_dark_theme` 跟随暗黑、`immersive` 沉浸式、`transparent` 透明背景、`disable_scope_css` 禁用作用域样式
+- **打开方式 presentation**：`page` 整页 / `window` 浮动窗口（可填宽高、遮罩、能否拖动和调整大小；移动端一律整页）
+- **URL**：支持 `{system_theme}`、`{system_lang}`、`{system_base_url}` 占位符；不再支持 `{user_token}`，自定义菜单拿不到用户登录 token
+- **其他选项**：加载底色（浅色 / 深色主题各一个）、在新标签或独立窗口打开（external）、沉浸式（页面自带顶栏，不显示标题栏）、允许新窗口打开（popout）
 
 ## 配置入口
 - 桌面端：左侧栏「应用」→ 右上角「⋯」→「自定义应用菜单」

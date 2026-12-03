@@ -20,7 +20,8 @@ negative:
   - 系统机器人名单写死在 `UserBot::systemBotName`，不支持自助新增类型
   - 系统机器人不可删除；仅管理员能改昵称 / 头像
   - 部分机器人依赖对应插件已安装（AI、审批等），否则不出现
-last_verified: v1.7.90
+  - 没有转成员工的旧 AI 机器人不再出现在联系人和 @ 候选里
+last_verified: v1.11.0
 ---
 
 # 内置系统机器人有哪些
@@ -40,19 +41,13 @@ DooTask 自带一组系统机器人，邮箱统一以 `@bot.system` 结尾，由
 - `anon-msg@bot.system`「匿名消息」：在他人单聊里以匿名身份发消息
 - `bot-manager@bot.system`「机器人管理」：用 `/list` `/newbot` `/setname` 等斜杠指令管理自建机器人
 
-## AI 对话类
-- `ai-openai@bot.system`「ChatGPT」
-- `ai-claude@bot.system`「Claude」
-- `ai-deepseek@bot.system`「DeepSeek」
-- `ai-gemini@bot.system`「Gemini」
-- `ai-grok@bot.system`「Grok」
-- `ai-ollama@bot.system`「Ollama」
-- `ai-zhipu@bot.system`「智谱清言」
-- `ai-qianwen@bot.system`「通义千问」
-- `ai-wenxin@bot.system`「文心一言」
+## AI 员工
+- `ai-dooai@bot.system`「AI 助手」：每个人的默认员工
+- `ai-<服务商>@bot.system`：升级时已填 Key 的服务商机器人转成的员工，管理员可以改名或停用
+- `ai-employee-<编号>@bot.system`：管理员新建的员工
 
-AI 机器人都需要在「系统设置 → AI 设置」里填 API Key 才能启用，未配置则报「机器人未启用」。
+成员只看到自己能用的员工，详见 [[bot.employee.concept]]。
 
 ## 不支持
 - 系统机器人的指令、行为由后端写死，无法自定义回复逻辑
-- AI 机器人在群聊里必须 @ 才回复；私聊不需要 @
+- AI 员工在群聊里必须 @ 才回复；私聊不需要 @

@@ -20,7 +20,7 @@ negative:
   - 单个文件夹直接子项上限 300，超出会报错
   - 不支持上传文件夹后保留文件夹下原有空目录（空目录会被忽略）
   - 跨设备续传不可用：续传索引存浏览器 localStorage，仅本机本浏览器内有效
-last_verified: v1.8.45
+last_verified: v1.10.38
 ---
 
 # 上传文件
@@ -49,7 +49,7 @@ last_verified: v1.8.45
 
 ## 大文件 / 断点续传 / 秒传
 - **≥10MB 自动分片**：文件切成 5MB 分片，3 路并发上传；前端先在 Web Worker 算 md5（不卡 UI）
-- **断点续传**：上传中刷新页面或断网后，重新选同一文件会跳过已上传分片，从中断处继续
+- **断点续传**：上传中刷新页面或断网后，把同一文件重新发到同一位置（文件名不变）会跳过已上传分片，从中断处继续；发到别的位置按新上传处理
 - **秒传**：同用户已上传过同 hash 文件（命中 `files.hash`），目标文件夹立刻出现新记录，零传输
 - 状态保存：服务端 Redis `upload:*` key TTL 24h；浏览器 localStorage `chunked_upload:<hash>` 索引同样 24h
 - 残留磁盘自动清理：`uploads/tmp/chunks/{userid}/{upload_id}/` 超过 24h 由 `DeleteTmpTask` 兜底清除

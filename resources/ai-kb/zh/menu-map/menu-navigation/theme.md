@@ -17,7 +17,7 @@ prerequisites: []
 negative:
   - 不支持自定义主题色 / 上传背景图
   - 跟随系统模式需要浏览器 / 系统支持 `prefers-color-scheme`
-last_verified: v1.7.90
+last_verified: v1.10.38
 ---
 
 # 切换主题入口在哪
@@ -31,7 +31,8 @@ last_verified: v1.7.90
 ## 三个选项
 - 浅色（light）
 - 深色（dark）
-- 跟随系统（auto，按 `prefers-color-scheme`）
+- 跟随系统（auto，按 `prefers-color-scheme`；手机竖屏显示为「系统」）
+- 三张缩略图卡片平铺，点选后点「提交」生效
 
 ## 权限要求
 - 所有登录用户可改

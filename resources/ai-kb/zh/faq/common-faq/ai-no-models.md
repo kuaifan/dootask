@@ -16,36 +16,31 @@ related_tools: []
 related_pages: [ai_assistant_panel]
 prerequisites: []
 negative:
-  - DooTask 主程序不内置任何 AI 模型，必须靠 ai 插件接外部供应商
-  - 配好模型不代表立即能用——还需在「AI 机器人」选定默认模型
-  - 普通用户看不到模型管理页面，只能等管理员配置
-last_verified: v1.7.90
+  - DooTask 主程序不内置任何 AI 模型，必须安装 AI 中心应用并启用模型来源
+  - 普通成员不能配置模型来源，只能请管理员处理
+last_verified: v1.11.0
 ---
 
 # AI 助手没有可用模型
 
 ## 问题
-点开 AI 助手浮窗或在任务详情用「智能拆解」「AI 报告」时，模型选择下拉为空、或者直接提示「未配置 AI 模型」「AI 服务不可用」。
+- 浮窗里模型列表为空
+- 找 AI 员工时回复「没有可用的模型，请联系管理员」
+- 联系人和 @ 候选里看不到 AI 员工
 
 ## 原因
-DooTask 的 AI 能力由独立的 **ai 插件**（`dootask-ai`）提供。下面任一未到位都会无可用模型：
-
-1. **应用市场没装 ai 插件**：主程序没自带 AI 容器，必须从插件市场安装
-2. **插件装了但没配模型**：插件需要在「系统设置 → AI 设置」里加供应商（OpenAI / Anthropic / 通义 / 豆包 / 智谱 / DeepSeek 等）+ API Key
-3. **配了供应商但没勾默认模型**：系统设置 → AI 机器人 → 默认模型为空时全员无法用
-4. **API Key 过期 / 余额不足**：供应商侧失效会让请求 401/402，前端表现为「模型不可用」
-5. **dootask-ai 容器异常**：插件容器 crash 或网络问题，`/ai/*` 路由 502
+1. 没有安装 AI 中心应用
+2. 没有启用任何模型来源：既没开通 Doo AI，也没填其他服务商的 API Key
+3. 员工「可以切换」的范围里没有一个已启用的模型：这种员工不会出现在联系人和 @ 里
+4. 你不在这个员工的「谁能用」里，或者员工被停用
+5. 模型已启用但上游不可用：Key 过期、额度或余额用完
 
 ## 解决
-1. 让管理员到 [[appstore.install.howto]] 装 ai 插件
-2. 让管理员到 [[system-setting.ai-model.howto]] 配供应商和模型
-3. 让管理员到 [[system-setting.ai-bot.howto]] 勾选默认模型
-4. 自己试一下不行 → 管理员到对应供应商后台看 API Key 是否有效、余额够
-5. 管理员排查容器：`docker ps | grep dootask-ai`；`docker logs dootask-ai`
+1. 管理员安装 AI 中心应用（[[appstore.install.howto]]）
+2. 管理员在「应用 → AI → 模型来源」启用 Doo AI 或填写 API Key（[[system-setting.ai-model.howto]]）
+3. 管理员在「应用 → AI → 员工」检查这个员工的模型范围、谁能用和启用状态（[[system-setting.ai-bot.howto]]）
+4. 上游报错时，管理员检查额度、余额和 Key
 
 ## 不支持
-- 普通用户不能自己加 API Key（只能管理员）
-- 主程序不能跳过 ai 插件直连模型
-- 一次只能选一个默认模型作为系统主模型
-
-更多 AI 助手能力说明随 ai 插件知识库提供。
+- 普通成员不能自己填 API Key
+- 主程序不能跳过 AI 中心应用直接连模型

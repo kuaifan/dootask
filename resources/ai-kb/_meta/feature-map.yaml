@@ -187,6 +187,7 @@ features:
     chunks:
       - task.create.howto.quick
       - task.create.howto.full
+      - task.create.howto.ai
       - task.create.howto.via-mention
       - task.template.howto
       - task.copy.howto
@@ -370,6 +371,10 @@ features:
       - micro-app.install.howto
       - micro-app.sort.howto
       - micro-app.uninstall.howto
+      - micro-app.window.howto
+      - micro-app.open-mode.howto
+      - micro-app.switcher.howto
+      - micro-app.external-browser.faq
       - micro-app.entry.menu-map
 
   # ===== F. 通信通知 (B3) =====
@@ -438,17 +443,26 @@ features:
     scope: end-user
     batch: B3
     priority: P0
-    chunk_count_est: 8
+    chunk_count_est: 10
     owner: ~
     status: drafted
     chunks:
       - bot.concept
       - bot.system-list.concept
+      - bot.employee.concept
       - bot.webhook.concept
       - bot.permission.faq
       - bot.create.howto
       - bot.invite.howto
       - bot.mention.howto
+      - bot.switch-model.howto
+      - bot.permission-mode.howto
+      - bot.proactive.howto
+      - bot.project-employee.howto
+      - bot.task-employee.howto
+      - bot.memory.howto
+      - bot.assistant-chat.howto
+      - bot.assistant-app.howto
       - bot.entry.menu-map
 
   # ===== E. 用户与组织 (B4) =====
@@ -457,12 +471,13 @@ features:
     scope: end-user
     batch: B4
     priority: P0
-    chunk_count_est: 15
+    chunk_count_est: 16
     owner: ~
     status: drafted
     chunks:
       - user-account.info.concept
       - user-account.reg-need-invite.concept
+      - user-account.access-token.howto
       - user-account.delete-restore.faq
       - user-account.delete.howto
       - user-account.device.howto
@@ -580,7 +595,6 @@ features:
       - system-setting.registration.howto
       - system-setting.msg-time-limit.howto
       - system-setting.auto-archive.howto
-      - system-setting.task-ai-analyze.howto
       - system-setting.file-upload-limit.howto
       - system-setting.webdav.howto
       - system-setting.video-process.howto

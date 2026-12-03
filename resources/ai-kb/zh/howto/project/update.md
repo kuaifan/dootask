@@ -10,7 +10,7 @@ aliases:
   - 改项目描述
   - 项目设置
   - 自动归档项目
-  - AI 自动分析项目
+  - 项目里的 AI 员工
 related_tools: [update_project]
 related_pages: [project_settings]
 prerequisites:
@@ -18,8 +18,7 @@ prerequisites:
 negative:
   - 普通成员（owner=0）无法编辑项目设置
   - 改名不影响 dialog_id 群聊的标题（需单独改群名）
-  - 关闭 AI 自动分析后已生成的分析结果不会清除
-last_verified: v1.9.18
+last_verified: v1.11.0
 ---
 
 # 编辑项目基本信息与设置
@@ -35,7 +34,7 @@ last_verified: v1.9.18
 | desc | 项目描述 | 拥有者 / 管理员 |
 | archive_method | 自动归档方式（disable / custom） | 拥有者 / 管理员 |
 | archive_days | 自动归档天数（complete_at 多久后） | 拥有者 / 管理员 |
-| ai_auto_analyze | AI 自动分析任务 | 拥有者 / 管理员 |
+| AI 员工 | 放进项目的 AI 员工和它的职责（[[bot.project-employee.howto]]） | 项目负责人 |
 | task_template_share | 任务模板共享（[[task.template.howto]]） | 拥有者 / 管理员 |
 | department_owner_view | 部门负责人视角（只读） | 拥有者 / 管理员 |
 
