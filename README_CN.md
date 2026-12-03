@@ -5,6 +5,8 @@
 - [截图预览](./README_PREVIEW.md)
 - [演示站点](https://www.dootask.com/)
 
+![DooTask 产品全景预览](./resources/screenshots/hero-cn.png)
+
 **QQ交流群**
 
 - QQ群号: `546574618`

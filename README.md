@@ -5,6 +5,8 @@ English | **[中文文档](./README_CN.md)**
 - [Screenshot Preview](./README_PREVIEW.md)
 - [Demo Site](https://www.dootask.com/)
 
+![DooTask Workspace Overview](./resources/screenshots/hero-en.png)
+
 **QQ Group**
 
 - Group Number: `546574618`
