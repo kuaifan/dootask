@@ -1,0 +1,5 @@
+/* 只扫描新前端源码，避免 Tailwind 扫到整个仓库 */
+@import "tailwindcss" source("..");
+@import "./tokens.css";
+@import "./base.css";
+@import "./ui.css";

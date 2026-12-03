@@ -1,0 +1,170 @@
+/**
+ * 打开会话
+ * - 本地没有这个会话时先拉一次（300ms 后才显示加载）
+ * - 竖屏：进会话页（manage-dialog，要定位的消息放在 msg 参数）；App 共享 WebView 里安装包带原生会话页时交给原生页
+ * - 横屏：设为当前会话；消息页右侧显示它，其他页面弹出会话弹窗（已打开时置顶）
+ * - 独立页里（Electron 子窗口、浏览器新标签）：另开会话独立窗口；会话独立页里打开的就是本会话时原地定位
+ * - ⌘ / Ctrl + 点击（app/new-window-click）：另开会话独立窗口（要先向服务端要会话的，点击时就记下）
+ * - 当前会话被删除后关闭；横屏访问会话页地址时改到消息页里打开
+ */
+import {onScopeDispose, reactive, ref, watch, watchEffect} from 'vue'
+import {get} from '@/api/client'
+import {alertApiError} from '@/api/feedback'
+import {goForward} from '@/app/navigation'
+import {isNewWindowClick} from '@/app/new-window-click'
+import {openWindow} from '@/app/open'
+import {router} from '@/app/router'
+import {singleWindowOptions} from '@/app/single'
+import {windowState} from '@/app/window-state'
+import {apiUrl} from '@/platform/url'
+import {useBadgeStore} from '@/shell/badges'
+import {shellOpenNative} from '@/shared-webview/shell'
+import {registerCommand} from '@/shell/commands'
+import {dialogNum, dialogUnread} from './rules'
+import {useDialogStore} from './store'
+import type {Dialog} from './types'
+
+/** 横屏的当前会话（会话独立页里是本页的会话）；msgId 是要定位的消息，seq 每次打开加一（再次定位同一条消息也能触发） */
+export const currentDialog = reactive({id: 0, msgId: 0, seq: 0})
+
+/** 横屏不在消息页时显示会话弹窗 */
+export const dialogModalOpen = ref(false)
+
+/** 会话弹窗已打开时再打开会话：弹窗置顶 */
+const modalRaisers = new Set<() => void>()
+
+export function onDialogModalRaise(raise: () => void): () => void {
+    modalRaisers.add(raise)
+    return () => modalRaisers.delete(raise)
+}
+
+/** newWindow 默认取调用时这次点击有没有按着 ⌘ / Ctrl */
+export async function openDialog(dialogId: number, msgId = 0, newWindow = isNewWindowClick()): Promise<void> {
+    const dialogs = useDialogStore()
+    if (dialogId > 0 && !dialogs.find(dialogId)) {
+        await dialogs.loadOne(dialogId, 300)
+    }
+    const routeName = String(router.currentRoute.value.name ?? '')
+    if (newWindow && dialogId > 0) {
+        openDialogWindow(dialogId, msgId)
+        return
+    }
+    if (routeName.startsWith('single-')) {
+        if (routeName === 'single-dialog' && dialogId === currentDialog.id) {
+            Object.assign(currentDialog, {msgId, seq: currentDialog.seq + 1})
+        } else {
+            openDialogWindow(dialogId, msgId)
+        }
+        return
+    }
+    if (dialogId > 0 && shellOpenNative('dialog', {dialogId, msgId})) {
+        return
+    }
+    if (windowState.portrait) {
+        goForward({name: 'manage-dialog', params: {dialogId}, query: msgId > 0 ? {msg: msgId} : {}})
+        return
+    }
+    showDialogModal(dialogId, msgId)
+}
+
+/** 横屏设为当前会话：消息页右侧显示，其他页面弹出会话弹窗（已打开时置顶） */
+export function showDialogModal(dialogId: number, msgId = 0): void {
+    Object.assign(currentDialog, {id: dialogId, msgId, seq: currentDialog.seq + 1})
+    if (router.currentRoute.value.name !== 'manage-messenger') {
+        if (dialogModalOpen.value) {
+            modalRaisers.forEach(raise => raise())
+        }
+        dialogModalOpen.value = true
+    }
+}
+
+/** 独立窗口打开会话（Electron 同一会话只开一个窗口，选项见 singleWindowOptions） */
+export function openDialogWindow(dialogId: number, msgId = 0): void {
+    openWindow(apiUrl(`../single/dialog/${dialogId}${msgId > 0 ? `?msg=${msgId}` : ''}`), {
+        name: `dialog-${dialogId}`,
+        title: useDialogStore().find(dialogId)?.name || ' ',
+        window: singleWindowOptions('dialog'),
+    })
+}
+
+/** 关闭横屏的当前会话（弹窗先关，等关闭动画开始后再清当前会话，避免重渲染卡住动画首帧） */
+export function closeDialog(): void {
+    dialogModalOpen.value = false
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!dialogModalOpen.value) {
+            currentDialog.id = 0
+            currentDialog.msgId = 0
+        }
+    }))
+}
+
+/** 打开和某人的单聊：本地没有时向服务端要（没有会自动创建） */
+export async function openDialogUser(userid: number): Promise<void> {
+    const newWindow = isNewWindowClick()
+    const dialogs = useDialogStore()
+    let dialog = dialogs.findUser(userid)
+    if (!dialog) {
+        const {data} = await get<Dialog>('dialog/open/user', {userid}, {spinner: 600})
+        dialogs.save(data)
+        dialog = data
+    }
+    await openDialog(dialog.id, 0, newWindow)
+}
+
+/** 告诉服务端打开了会话（机器人据此发欢迎语等） */
+export function reportDialogOpen(dialogId: number): void {
+    get('dialog/open/event', {dialog_id: dialogId}).catch(error => console.warn('[dialog]', error))
+}
+
+/** 登记打开会话的命令（主框架、独立页各登记一份），返回撤销函数 */
+export function registerDialogCommands(): () => void {
+    const offs = [
+        registerCommand('dialog.open', id => {
+            openDialog(id).catch(alertApiError)
+        }),
+        registerCommand('dialog.locate', ({dialogId, msgId}) => {
+            openDialog(dialogId, msgId).catch(alertApiError)
+        }),
+        registerCommand('dialog.openUser', userid => {
+            openDialogUser(userid).catch(alertApiError)
+        }),
+    ]
+    return () => offs.forEach(off => off())
+}
+
+/** 主框架挂载期间：登记打开会话的命令、同步消息角标、当前会话没了就关闭 */
+export function useDialogShell(): void {
+    const dialogs = useDialogStore()
+    const badges = useBadgeStore()
+
+    watchEffect(() => {
+        const counts = {unread: 0, mention: 0, todo: 0, total: 0}
+        for (const dialog of dialogs.visible) {
+            counts.unread += dialogUnread(dialog, false)
+            counts.mention += dialog.mention ?? 0
+            counts.todo += dialog.todo_num ?? 0
+            counts.total += dialogNum(dialog)
+        }
+        Object.assign(badges.messages, counts)
+    })
+
+    // 横屏打开了移动端会话页地址（直接访问、转屏）：换成消息页里打开
+    watch(() => !windowState.portrait && router.currentRoute.value.name === 'manage-dialog', landscape => {
+        if (!landscape) {
+            return
+        }
+        const {params, query} = router.currentRoute.value
+        // 要等换到消息页再打开（否则会弹出会话弹窗），所以直接用 router.replace
+        router.replace({name: 'manage-messenger'})
+            .then(() => openDialog(Number(params['dialogId']), Number(query['msg']) || 0))
+            .catch(alertApiError)
+    }, {immediate: true})
+
+    watch(() => currentDialog.id > 0 && !dialogs.find(currentDialog.id), gone => {
+        if (gone) {
+            closeDialog()
+        }
+    })
+
+    onScopeDispose(registerDialogCommands())
+}

@@ -1,0 +1,62 @@
+/*
+ * 日历库自带样式里写死、主题配置管不到的颜色和间距（主题配置见 theme.ts）
+ */
+.calendar-host .toastui-calendar-grid-cell-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 0 5px;
+    overflow: hidden;
+}
+
+.calendar-host .toastui-calendar-grid-cell-header .toastui-calendar-grid-cell-more-events {
+    padding-right: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.calendar-host .toastui-calendar-weekday-grid-date.toastui-calendar-weekday-grid-date-decorator {
+    background-color: var(--color-primary);
+}
+
+.calendar-host .toastui-calendar-daygrid-cell + .toastui-calendar-daygrid-cell {
+    border-left-color: var(--color-separator);
+}
+
+.calendar-host .toastui-calendar-day-view-day-names,
+.calendar-host .toastui-calendar-week-view-day-names {
+    border-bottom-color: var(--color-separator);
+}
+
+.calendar-host .toastui-calendar-timegrid-time-column .toastui-calendar-timegrid-time,
+.calendar-host .toastui-calendar-weekday-event-dot + .toastui-calendar-weekday-event-title,
+.calendar-host .toastui-calendar-more-title-date,
+.calendar-host .toastui-calendar-more-title-day {
+    color: var(--color-text);
+}
+
+.calendar-host .toastui-calendar-grid-cell-more-events {
+    color: var(--color-text-3);
+}
+
+.calendar-host .toastui-calendar-vertical-line {
+    background: var(--color-separator);
+}
+
+.calendar-host .toastui-calendar-layout .toastui-calendar-panel-resizer:hover {
+    border-color: var(--color-border-hover);
+}
+
+.calendar-host .toastui-calendar-weekday-exceed-in-week {
+    color: var(--color-text);
+    background-color: var(--color-surface-overlay);
+    border-color: var(--color-border);
+}
+
+/* "更多日程"弹窗标题栏：库用行内样式写死 padding 12px 17px 0，文字贴底；去掉上边距，文字在 44px 高度里居中
+ * 高度不改：弹窗列表高度按库里写死的 44px 计算 */
+.calendar-host .toastui-calendar-see-more-header {
+    padding: 0 17px !important;
+    line-height: 44px;
+}

@@ -1,0 +1,86 @@
+import 'fake-indexeddb/auto'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {reactive, ref} from 'vue'
+import {idbCheck, idbClear, idbDelete, idbGet, idbSaveLater, idbSet} from './idb'
+
+declare module './idb' {
+    interface IdbSchema {
+        testA: string
+        testB: {n: number}
+        testC: number[]
+        testD: {list: number[], items: {n: number}[]}
+    }
+}
+
+beforeEach(async () => {
+    await idbClear()
+})
+
+afterEach(() => {
+    vi.useRealTimers()
+})
+
+describe('idb', () => {
+    it('读写删', async () => {
+        expect(await idbGet('testA')).toBeUndefined()
+        await idbSet('testA', 'x')
+        await idbSet('testB', {n: 1})
+        expect(await idbGet('testA')).toBe('x')
+        expect(await idbGet('testB')).toEqual({n: 1})
+        await idbDelete('testA')
+        expect(await idbGet('testA')).toBeUndefined()
+    })
+
+    it('存响应式数据（嵌套的数组、对象也是代理）', async () => {
+        const state = ref({list: [1, 2], items: [{n: 1}]})
+        await idbSet('testD', state.value)
+        expect(await idbGet('testD')).toEqual({list: [1, 2], items: [{n: 1}]})
+        const users = reactive(new Map([[1, {n: 1}]]))
+        await idbSet('testB', [...users.values()][0]!)
+        expect(await idbGet('testB')).toEqual({n: 1})
+    })
+
+    it('清空时保留指定键', async () => {
+        await idbSet('testA', 'keep')
+        await idbSet('testB', {n: 2})
+        await idbClear(['testA'])
+        expect(await idbGet('testA')).toBe('keep')
+        expect(await idbGet('testB')).toBeUndefined()
+    })
+
+    it('延迟写入只保留最后一次，直接写入会取消待写', async () => {
+        vi.useFakeTimers()
+        idbSaveLater('testC', [1])
+        idbSaveLater('testC', [1, 2])
+        await vi.advanceTimersByTimeAsync(100)
+        vi.useRealTimers()
+        await vi.waitFor(async () => expect(await idbGet('testC')).toEqual([1, 2]))
+
+        vi.useFakeTimers()
+        idbSaveLater('testC', [9])
+        vi.useRealTimers()
+        await idbSet('testC', [3])
+        await new Promise(resolve => setTimeout(resolve, 150))
+        expect(await idbGet('testC')).toEqual([3])
+    })
+
+    it('读取旧版 localforage 写入的数据（同库同表，值为结构化克隆）', async () => {
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const request = indexedDB.open('DooTask')
+            request.onsuccess = () => resolve(request.result)
+            request.onerror = () => reject(request.error)
+        })
+        await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction('common', 'readwrite')
+            tx.objectStore('common').put('https://old.example.com/api/', 'testA')
+            tx.oncomplete = () => resolve()
+            tx.onerror = () => reject(tx.error)
+        })
+        db.close()
+        expect(await idbGet('testA')).toBe('https://old.example.com/api/')
+    })
+
+    it('可用性检查', async () => {
+        expect(await idbCheck()).toBe(true)
+    })
+})

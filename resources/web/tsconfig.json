@@ -1,0 +1,19 @@
+{
+    "extends": "@vue/tsconfig/tsconfig.dom.json",
+    "compilerOptions": {
+        "tsBuildInfoFile": "../../node_modules/.tmp/tsconfig.web.tsbuildinfo",
+        "noEmit": true,
+        // 最低支持 iOS 16.4 / Chrome 111，ES2023 的内置方法（findLast 等）都可以直接用
+        "lib": ["ES2023", "DOM", "DOM.Iterable"],
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
+        "noFallthroughCasesInSwitch": true,
+        "paths": {
+            "@/*": ["./src/*"],
+            // 包的 exports 没带类型入口，直接指向它自带的声明
+            "tui-calendar-hi": ["../../node_modules/tui-calendar-hi/types/index.d.ts"]
+        },
+        "types": ["vite/client"]
+    },
+    "include": ["src/**/*.ts", "src/**/*.vue"]
+}

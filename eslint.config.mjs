@@ -1,9 +1,13 @@
-import pluginVue from 'eslint-plugin-vue';
-import globals from 'globals';
+import globals from 'globals'
+import css from '@eslint/css'
+import pluginVue from 'eslint-plugin-vue'
+import tseslint from 'typescript-eslint'
+import stylistic from '@stylistic/eslint-plugin'
+import local from './resources/web/eslint-rules/no-hardcoded-color.mjs'
 
-// 起步策略:只开能抓真实 bug 的规则,存量代码必须 0 error;
-// 风格类/噪声规则后续按需逐步收紧。
-export default [
+const codeFiles = ['**/*.{ts,mts,mjs,vue}']
+
+export default tseslint.config(
     {
         ignores: [
             'node_modules/**',
@@ -11,57 +15,69 @@ export default [
             'public/**',
             'electron/**',
             'docker/**',
+            'resources/app/**',
             'resources/assets/statics/**',
-            // 第三方移植的 directive,内含过期的 babel/* eslint 注释
-            'resources/assets/js/directives/v-click-outside-x.js',
+            // 打包好的第三方代码（Playwright ariaSnapshot 子集），不按项目规范检查
+            'resources/web/src/ai/operation/aria/aria-bundle.js',
         ],
     },
-    ...pluginVue.configs['flat/vue2-essential'],
     {
-        files: ['resources/assets/js/**/*.{js,mjs,vue}', 'scripts/**/*.mjs'],
-        linterOptions: {
-            reportUnusedDisableDirectives: 'off',
-        },
+        files: codeFiles,
+        extends: [
+            ...tseslint.configs.recommended,
+            ...pluginVue.configs['flat/recommended'],
+            // 统一代码格式：4 空格缩进、单引号、不加分号
+            stylistic.configs.customize({
+                indent: 4,
+                quotes: 'single',
+                semi: false,
+                braceStyle: '1tbs',
+            }),
+        ],
         languageOptions: {
-            ecmaVersion: 2022,
-            sourceType: 'module',
-            globals: {
-                ...globals.browser,
-                ...globals.node,
-                $A: 'readonly',
-                $L: 'readonly',
-                $: 'readonly',
-                jQuery: 'readonly',
-                LANGUAGE_DATA: 'readonly',
-                SystemConfig: 'readonly',
+            // eslint-plugin-vue 会把 vue-eslint-parser 设到所有文件上，脚本部分统一交给 TS 解析
+            parserOptions: {
+                parser: tseslint.parser,
+                extraFileExtensions: ['.vue'],
             },
         },
         rules: {
-            'no-dupe-keys': 'error',
-            'no-dupe-args': 'error',
-            'no-const-assign': 'error',
-            'no-class-assign': 'error',
-            'no-compare-neg-zero': 'error',
-            'no-self-assign': 'error',
-            'use-isnan': 'error',
-            'valid-typeof': 'error',
-            // 以下规则存量代码有违规,先降为 warn 保持可见;清零后逐条升回 error
-            'no-unreachable': 'warn',
-            'no-cond-assign': 'warn',
+            '@stylistic/object-curly-spacing': ['error', 'never'],
+            '@stylistic/arrow-parens': ['error', 'as-needed'],
+            'vue/html-indent': ['error', 4],
+            'vue/max-attributes-per-line': 'off',
+            'vue/singleline-html-element-content-newline': 'off',
             'vue/multi-word-component-names': 'off',
-            'vue/require-v-for-key': 'warn',
-            'vue/no-use-v-if-with-v-for': 'warn',
-            'vue/valid-template-root': 'warn',
-            'vue/valid-v-for': 'warn',
-            'vue/no-unused-components': 'warn',
-            'vue/no-mutating-props': 'warn',
-            'vue/no-unused-vars': 'warn',
-            'vue/no-textarea-mustache': 'warn',
-            'vue/no-reserved-keys': 'warn',
-            'vue/no-side-effects-in-computed-properties': 'warn',
-            'vue/no-v-text-v-html-on-component': 'warn',
-            'vue/require-valid-default-prop': 'warn',
-            'vue/valid-v-show': 'warn',
+            // TS 可选 prop 不传就是 undefined，不需要默认值
+            'vue/require-default-prop': 'off',
         },
     },
-];
+    {
+        files: ['resources/web/**/*.{ts,vue}'],
+        languageOptions: {
+            globals: globals.browser,
+        },
+        plugins: {local},
+        rules: {
+            'local/no-hardcoded-color': 'error',
+        },
+    },
+    {
+        files: ['resources/web/**/*.css'],
+        ignores: ['resources/web/src/styles/tokens.css'],
+        language: 'css/css',
+        languageOptions: {
+            tolerant: true,
+        },
+        plugins: {css, local},
+        rules: {
+            'local/no-hardcoded-color-css': 'error',
+        },
+    },
+    {
+        files: ['*.config.{mts,mjs}', 'resources/web/eslint-rules/**'],
+        languageOptions: {
+            globals: globals.node,
+        },
+    },
+)

@@ -1,0 +1,398 @@
+/*
+ * 设计 token：颜色、阴影、圆角、控件尺寸
+ * - 规范见 docs/theme-ui-kit/color-tokens.md，角色名与 App（resources/app/src/ui/tokens.ts）一致。两边改动要同步
+ * - 颜色和圆角写在 @theme 里（static：没用到的也输出变量，组件里可直接 var() 引用），Tailwind 据此生成 bg-primary、text-text-2、rounded-dialog 等工具类，同时输出同名 CSS 变量
+ * - 清空 Tailwind 自带的调色板（--color-*: initial），只能用这里的语义色
+ * - 深色值写在 :root[data-theme="dark"] 里覆盖同名变量（同值的不重复写）。工具类引用的是变量，会自动跟随
+ * - 阴影不进 @theme：Tailwind 会把阴影值直接写进工具类，深色覆盖不到，改用下面的 shadow-sm/md/lg 自定义工具类
+ * - 基础色板见 docs/theme-ui-kit/color-tokens.md，不导出成变量，页面和组件不直接用
+ */
+
+@theme static {
+    --color-*: initial;
+    --shadow-*: initial;
+
+    /* 背景层级 */
+    --color-bg: #F2F3F5;
+    --color-surface: #FFFFFF;
+    --color-surface-2: #F7F8FA;
+    --color-surface-raised: #FFFFFF;
+    --color-surface-overlay: #FFFFFF;
+    --color-tooltip-bg: #31343A;
+    --color-tooltip-text: #FFFFFF;
+    --color-mask: rgba(0, 0, 0, 0.4);
+    --color-media-scrim: rgba(0, 0, 0, 0.45);
+    /* 图片查看器（两主题同值，始终是深色界面） */
+    --color-viewer-bg: rgba(0, 0, 0, 0.8);
+    --color-viewer-control: #606266;
+
+    /* 填充（交互状态，半透明叠加） */
+    --color-fill: rgba(8, 20, 56, 0.06);
+    --color-fill-hover: rgba(8, 20, 56, 0.04);
+    --color-fill-pressed: rgba(8, 20, 56, 0.08);
+    --color-fill-button: rgba(8, 20, 56, 0.09);
+    --color-fill-button-hover: rgba(8, 20, 56, 0.13);
+    --color-fill-button-pressed: rgba(8, 20, 56, 0.17);
+
+    /* 边框与分隔线 */
+    --color-border: rgba(8, 20, 56, 0.15);
+    --color-border-hover: rgba(8, 20, 56, 0.28);
+    --color-separator: rgba(8, 20, 56, 0.06);
+
+    /* 文字 */
+    --color-text: #1F2329;
+    --color-text-2: #646A73;
+    --color-text-3: #8F959E;
+    --color-text-4: #BBBFC4;
+    --color-on-accent: #FFFFFF;
+    --color-selection: rgba(132, 197, 106, 0.35);
+
+    /* 彩色：主色（品牌绿） */
+    --color-primary: #84C56A;
+    --color-primary-hover: #96CE80;
+    --color-primary-pressed: #79B461;
+    --color-primary-text: #347D1A;
+    --color-primary-soft: rgba(132, 197, 106, 0.14);
+    --color-primary-soft-hover: rgba(132, 197, 106, 0.22);
+    --color-primary-border: rgba(132, 197, 106, 0.5);
+
+    /* 彩色：成功（与主色同值，名字独立） */
+    --color-success: var(--color-primary);
+    --color-success-hover: var(--color-primary-hover);
+    --color-success-pressed: var(--color-primary-pressed);
+    --color-success-text: var(--color-primary-text);
+    --color-success-soft: var(--color-primary-soft);
+    --color-success-soft-hover: var(--color-primary-soft-hover);
+    --color-success-border: var(--color-primary-border);
+
+    /* 彩色：警告 */
+    --color-warning: #F5A524;
+    --color-warning-hover: #F7B24A;
+    --color-warning-pressed: #E09721;
+    --color-warning-text: #A05E00;
+    --color-warning-soft: rgba(245, 165, 36, 0.14);
+    --color-warning-soft-hover: rgba(245, 165, 36, 0.22);
+    --color-warning-border: rgba(245, 165, 36, 0.5);
+
+    /* 彩色：危险 / 错误 */
+    --color-danger: #F04A4A;
+    --color-danger-hover: #F26565;
+    --color-danger-pressed: #DC4444;
+    --color-danger-text: #D12C32;
+    --color-danger-soft: rgba(240, 74, 74, 0.10);
+    --color-danger-soft-hover: rgba(240, 74, 74, 0.16);
+    --color-danger-border: rgba(240, 74, 74, 0.45);
+
+    /* 彩色：信息（蓝） */
+    --color-info: #2F7AE5;
+    --color-info-hover: #4E8EEA;
+    --color-info-pressed: #2B70D2;
+    --color-info-text: #1C6BD5;
+    --color-info-soft: rgba(47, 122, 229, 0.10);
+    --color-info-soft-hover: rgba(47, 122, 229, 0.16);
+    --color-info-border: rgba(47, 122, 229, 0.45);
+
+    /* 链接 */
+    --color-link: var(--color-info-text);
+    --color-link-hover: #1559BA;
+
+    /* 焦点 */
+    --color-focus-ring: #539C3D;
+    --color-focus-ring-soft: rgba(132, 197, 106, 0.25);
+
+    /* 输入框（组件层，多为引用） */
+    --color-input-bg: var(--color-fill);
+    --color-input-bg-disabled: var(--color-fill-hover);
+    --color-input-border-hover: rgba(132, 197, 106, 0.75);
+    --color-input-border-focus: var(--color-primary);
+    --color-input-placeholder: var(--color-text-4);
+
+    /* 滚动条与骨架屏 */
+    --color-scrollbar: rgba(8, 20, 56, 0.22);
+    --color-scrollbar-hover: rgba(8, 20, 56, 0.38);
+    --color-skeleton: rgba(8, 20, 56, 0.06);
+    --color-skeleton-shine: rgba(8, 20, 56, 0.10);
+    /* 颜色色块的内描边（白、浅色块在面板上也看得出边界） */
+    --color-swatch-border: rgba(0, 0, 0, 0.08);
+    --color-bubble-self: var(--color-primary);
+    --color-sidebar-bg: var(--color-bg);
+    /* 窄屏：底部导航栏、消息 / 通讯录头部（bar）；消息列表、应用页等整页底（page） */
+    --color-mobile-bar: var(--color-bg);
+    --color-mobile-page: var(--color-surface);
+    /* 页面底：页面本身不铺底时透出的颜色（浅色 body 白、深色 html #0F0F11），需要不透明遮挡又要与页面同色时用 */
+    --color-canvas: var(--color-surface);
+    /* 应用窗口右上角胶囊的底（按 60% / 悬停 90% 混透明用）：浅色比白底暗一档、深色比面板亮一档，不加边框也看得出 */
+    --color-capsule: #E4E6EA;
+
+    /* 业务层：任务流程状态、在线状态 */
+    --color-status-archived: #7F7F7F;
+    --color-status-start: #FF7070;
+    --color-status-progress: #FC984B;
+    --color-status-test: #2F99EC;
+    --color-status-end: #0BC037;
+    --color-online: #34C759;
+    /* 会话头像底色（两种主题都不变）；部门色也用于负责人视角（只读）项目标识 */
+    --color-group: #61B2F9;
+    --color-group-department: #5BC7B0;
+    --color-group-project: #6E99EB;
+    --color-group-task: #9B96DF;
+    /* 仪表盘装饰色板：统计卡实底、分组色条、团队概览图表；card-* 是统计卡实底（深色下比分组色再暗一档，白字对比度 ≥5:1） */
+    --color-dashboard-red: #FFA19C;
+    --color-dashboard-blue: #85ACFF;
+    --color-dashboard-blue-text: #85ACFF;
+    --color-dashboard-green: #8BCF70;
+    --color-dashboard-grey: #BBC2DB;
+    --color-dashboard-grey-text: #939DBD;
+    --color-dashboard-sand: #EFD3AD;
+    --color-dashboard-teal: #86E1D4;
+    --color-dashboard-purple: #8A63D2;
+    --color-dashboard-purple-text: #6B4FA8;
+    --color-dashboard-hatch-a: #E8C893;
+    --color-dashboard-hatch-b: #F5E3C4;
+    --color-dashboard-card-red: var(--color-dashboard-red);
+    --color-dashboard-card-blue: var(--color-dashboard-blue);
+    --color-dashboard-card-green: var(--color-dashboard-green);
+    --color-dashboard-card-grey: var(--color-dashboard-grey);
+    --color-dashboard-card-sand: var(--color-dashboard-sand);
+    --color-dashboard-card-teal: var(--color-dashboard-teal);
+    /* 分组折叠箭头（两主题同值） */
+    --color-dashboard-chevron-overdue: #D9A5A0;
+    --color-dashboard-chevron-today: #D8BB90;
+    --color-dashboard-chevron-upcoming: #B3A1D9;
+    --color-dashboard-chevron-completed: #8DB89C;
+    /* 仪表盘整页的填充底（搜索框、视图切换、任务条、表头）；深色下比全局 fill 暗一档，视图切换选中项比轨道亮一档 */
+    --color-dashboard-fill: rgba(8, 20, 56, 0.04);
+    --color-dashboard-fill-pressed: rgba(8, 20, 56, 0.06);
+    --color-dashboard-seg-active: var(--color-surface-raised);
+    /* 项目列表视图的表格线：用不透明色，块外框叠在页面底上、行线叠在白底上看起来才一样；比旧版略深一点，浅底上外框才看得清 */
+    --color-project-table-line: #EDEEF1;
+    /* 项目列表视图展开的子任务行底色（沿用旧版 #FCFCFD，靠顶部渐变阴影和主任务行区分） */
+    --color-project-subtask-bg: #FCFCFD;
+    /* 子任务区顶部的渐变阴影起始色（往下渐隐成透明，像压在主任务行下面） */
+    --color-project-subtask-shade: rgba(0, 0, 0, 0.035);
+
+
+    /* 圆角 */
+    --radius-dialog: 28px;
+    --radius-block: 10px;
+}
+
+:root {
+    /* 阴影：sm 卡片、悬停抬起；md 气泡框、下拉菜单、轻提示；lg 弹窗、对话框、抽屉 */
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+    --shadow-md: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.12);
+    --shadow-lg: 0 14px 44px rgba(0, 0, 0, 0.2);
+    /* 桌面应用窗口：配合 canvas 底色像无边框（深色的白色细描边比 lg 淡一半，只为分得清窗口边界） */
+    --shadow-window: 0 14px 44px rgba(0, 0, 0, 0.2);
+    /* 页面上独立浮起的卡片（登录框）：只有柔光，不带描边 */
+    --shadow-card: 0 0 10px #E6ECFA;
+    /* 开关的白色圆钮，深浅色相同 */
+    --shadow-knob: 0 1px 3px rgba(0, 0, 0, 0.2);
+
+    /* 代码高亮（Markdown 代码块）：浅色 Atom One Light，深色 Atom One Dark */
+    --hljs-comment: #A0A1A7;
+    --hljs-literal: #0184BB;
+    --hljs-title: #4078F2;
+    --hljs-keyword: #A626A4;
+    --hljs-string: #50A14F;
+    --hljs-name: #E45649;
+    --hljs-variable: #986801;
+    --hljs-built-in: #C18401;
+
+    /* 控件尺寸（输入框、选择器、正文按钮等同一行能对齐）：sm 紧凑处、md 默认、lg 表单突出处 */
+    --control-height-sm: 28px;
+    --control-height-md: 32px;
+    --control-height-lg: 40px;
+    --control-radius-sm: 6px;
+    --control-radius-md: 8px;
+    --control-radius-lg: 10px;
+    --control-font-size-sm: 13px;
+    --control-font-size-md: 14px;
+    --control-font-size-lg: 14px;
+    --control-padding-sm: 8px;
+    --control-padding-md: 10px;
+    --control-padding-lg: 12px;
+}
+
+/* 触屏设备：控件整体调大到手指好点的尺寸（默认高 40，与 Android 默认按钮一致），输入字号 16 避免 iOS 聚焦时放大页面 */
+@media (pointer: coarse) {
+    :root {
+        --control-height-sm: 32px;
+        --control-height-md: 40px;
+        --control-height-lg: 48px;
+        --control-radius-sm: 8px;
+        --control-radius-md: 10px;
+        --control-radius-lg: 12px;
+        --control-font-size-sm: 14px;
+        --control-font-size-md: 16px;
+        --control-font-size-lg: 16px;
+        --control-padding-sm: 10px;
+        --control-padding-md: 12px;
+        --control-padding-lg: 14px;
+    }
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --hljs-comment: #5C6370;
+    --hljs-literal: #56B6C2;
+    --hljs-title: #61AEEE;
+    --hljs-keyword: #C678DD;
+    --hljs-string: #98C379;
+    --hljs-name: #E06C75;
+    --hljs-variable: #D19A66;
+    --hljs-built-in: #E6C07B;
+
+    /* 背景层级：越往上越亮，靠亮度分层 */
+    --color-bg: #0F0F11;
+    --color-surface: #1C1C1E;
+    --color-surface-2: #242426;
+    --color-surface-raised: #28282B;
+    --color-surface-overlay: #2C2C2E;
+    --color-tooltip-bg: #48484C;
+    --color-tooltip-text: #F2F2F2;
+    --color-mask: rgba(0, 0, 0, 0.6);
+    --color-media-scrim: rgba(0, 0, 0, 0.55);
+
+    /* 填充（交互状态，半透明叠加） */
+    --color-fill: rgba(255, 255, 255, 0.08);
+    --color-fill-hover: rgba(255, 255, 255, 0.06);
+    --color-fill-pressed: rgba(255, 255, 255, 0.10);
+    --color-fill-button: rgba(255, 255, 255, 0.12);
+    --color-fill-button-hover: rgba(255, 255, 255, 0.16);
+    --color-fill-button-pressed: rgba(255, 255, 255, 0.20);
+
+    /* 边框与分隔线 */
+    --color-border: rgba(255, 255, 255, 0.14);
+    --color-border-hover: rgba(255, 255, 255, 0.26);
+    --color-separator: rgba(255, 255, 255, 0.04);
+
+    /* 文字 */
+    --color-text: #F2F2F2;
+    --color-text-2: #AEAEB2;
+    --color-text-3: #98989D;
+    --color-text-4: #5C5C60;
+    --color-selection: rgba(132, 197, 106, 0.4);
+
+    /* 彩色：主色（实底压暗，文字提亮） */
+    --color-primary: #5E9E48;
+    --color-primary-hover: #6BAA54;
+    --color-primary-pressed: #558F41;
+    --color-primary-text: #9AD682;
+    --color-primary-soft: rgba(132, 197, 106, 0.16);
+    --color-primary-soft-hover: rgba(132, 197, 106, 0.24);
+    --color-primary-border: rgba(132, 197, 106, 0.45);
+
+    /* 彩色：警告 */
+    --color-warning: #C98419;
+    --color-warning-hover: #D4912A;
+    --color-warning-pressed: #B47716;
+    --color-warning-text: #FFB340;
+    --color-warning-soft: rgba(255, 179, 64, 0.14);
+    --color-warning-soft-hover: rgba(255, 179, 64, 0.22);
+    --color-warning-border: rgba(255, 179, 64, 0.45);
+
+    /* 彩色：危险 / 错误 */
+    --color-danger: #D9473F;
+    --color-danger-hover: #E5534B;
+    --color-danger-pressed: #C33F38;
+    --color-danger-text: #FF7A72;
+    --color-danger-soft: rgba(255, 105, 97, 0.16);
+    --color-danger-soft-hover: rgba(255, 105, 97, 0.24);
+    --color-danger-border: rgba(255, 105, 97, 0.45);
+
+    /* 彩色：信息（蓝） */
+    --color-info: #3478DB;
+    --color-info-hover: #4585E2;
+    --color-info-pressed: #2E6BC5;
+    --color-info-text: #6AA6F5;
+    --color-info-soft: rgba(91, 156, 240, 0.16);
+    --color-info-soft-hover: rgba(91, 156, 240, 0.24);
+    --color-info-border: rgba(91, 156, 240, 0.45);
+
+    /* 链接 */
+    --color-link-hover: #8AB9F7;
+
+    /* 焦点 */
+    --color-focus-ring: #9AD682;
+    --color-focus-ring-soft: rgba(132, 197, 106, 0.30);
+
+    /* 输入框 */
+    --color-input-border-hover: rgba(132, 197, 106, 0.6);
+    --color-input-border-focus: #84C56A;
+
+    /* 滚动条与骨架屏 */
+    --color-scrollbar: rgba(255, 255, 255, 0.22);
+    --color-scrollbar-hover: rgba(255, 255, 255, 0.36);
+    --color-skeleton: rgba(255, 255, 255, 0.06);
+    --color-skeleton-shine: rgba(255, 255, 255, 0.11);
+    --color-swatch-border: rgba(255, 255, 255, 0.12);
+    --color-bubble-self: #346019;
+    --color-sidebar-bg: #151518;
+    --color-mobile-bar: #141414;
+    --color-mobile-page: #0D0D0D;
+    --color-canvas: var(--color-bg);
+    --color-capsule: #3C3C3C;
+
+    /* 业务层 */
+    --color-status-archived: #8E8E93;
+    --color-status-start: #FF7B72;
+    --color-status-progress: #F5A05E;
+    --color-status-test: #4DA8F0;
+    --color-status-end: #3DCB5F;
+    --color-online: #30D158;
+    --color-dashboard-red: #C4706B;
+    --color-dashboard-blue: #5A7FCC;
+    --color-dashboard-green: #5E9E48;
+    --color-dashboard-grey: #6E7590;
+    --color-dashboard-sand: #A88D66;
+    --color-dashboard-teal: #4F9E93;
+    --color-dashboard-purple: #9B7AE0;
+    --color-dashboard-purple-text: #B3A1D9;
+    --color-dashboard-hatch-a: #8A7550;
+    --color-dashboard-hatch-b: #5F5340;
+    --color-dashboard-card-red: #9A4A45;
+    --color-dashboard-card-blue: #3F63AB;
+    --color-dashboard-card-green: #346019;
+    --color-dashboard-card-grey: #474D66;
+    --color-dashboard-card-sand: #806A4A;
+    --color-dashboard-card-teal: #2F756B;
+    --color-dashboard-fill: rgba(255, 255, 255, 0.03);
+    --color-dashboard-fill-pressed: rgba(255, 255, 255, 0.06);
+    --color-dashboard-seg-active: rgba(255, 255, 255, 0.09);
+    --color-project-table-line: #2A2A2D;
+    --color-project-subtask-bg: var(--color-surface-2);
+    --color-project-subtask-shade: rgba(0, 0, 0, 0.18);
+
+    /* 阴影：深色下投影几乎看不见，改为 1px 白色细描边 + 更深的黑影 */
+    --shadow-sm: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.5);
+    --shadow-lg: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 14px 44px rgba(0, 0, 0, 0.6);
+    --shadow-window: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 14px 44px rgba(0, 0, 0, 0.6);
+    --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+@utility shadow-sm {
+    box-shadow: var(--shadow-sm);
+}
+
+@utility shadow-md {
+    box-shadow: var(--shadow-md);
+}
+
+@utility shadow-lg {
+    box-shadow: var(--shadow-lg);
+}
+
+@utility shadow-window {
+    box-shadow: var(--shadow-window);
+}
+
+@utility shadow-card {
+    box-shadow: var(--shadow-card);
+}
+
+@utility shadow-knob {
+    box-shadow: var(--shadow-knob);
+}

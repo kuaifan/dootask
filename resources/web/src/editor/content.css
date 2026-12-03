@@ -1,0 +1,257 @@
+/*
+ * 富文本正文（编辑器输出的 HTML，Tailwind 管不到，集中写在这里；任务描述、文件"文本"、汇报共用，编辑与只读同一套）
+ * 间距同旧版：行高 1.6、段落 .3em、列表 1em 并缩进、标题按浏览器默认比例
+ */
+.rich-content {
+    line-height: 1.6;
+    word-break: break-all;
+    outline: none;
+}
+
+.rich-content p {
+    margin: 0.3em 0;
+}
+
+.rich-content pre,
+.rich-content ul,
+.rich-content ol {
+    margin: 1em 0;
+}
+
+.rich-content ul,
+.rich-content ol {
+    margin-left: 1.5em;
+    padding-left: 1.5em;
+}
+
+.rich-content ul {
+    list-style: disc;
+}
+
+.rich-content ol {
+    list-style: decimal;
+}
+
+.rich-content li {
+    margin: 0.25em 0;
+}
+
+/* 列表项里的段落（Tiptap 包了一层 <p>）不额外占间距，和旧版 <li>文字</li> 一样 */
+.rich-content li > p {
+    margin: 0;
+}
+
+.rich-content h1 { margin: 0.67em 0; font-size: 2em; font-weight: bold; }
+.rich-content h2 { margin: 0.83em 0; font-size: 1.5em; font-weight: bold; }
+.rich-content h3 { margin: 1em 0; font-size: 1.17em; font-weight: bold; }
+.rich-content h4 { margin: 1.33em 0; font-weight: bold; }
+.rich-content h5 { margin: 1.67em 0; font-size: 0.83em; font-weight: bold; }
+.rich-content h6 { margin: 2.33em 0; font-size: 0.67em; font-weight: bold; }
+
+.rich-content a {
+    color: var(--color-link);
+}
+
+.rich-content img {
+    display: inline-block;
+    max-width: 100%;
+}
+
+.rich-content img.ProseMirror-selectednode {
+    outline: 2px solid var(--color-primary);
+}
+
+.rich-content pre {
+    margin: 7px 0;
+    padding: 14px;
+    overflow: auto;
+    border-radius: 5px;
+    background: var(--color-fill);
+}
+
+.rich-content code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.rich-content :not(pre) > code {
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--color-fill);
+}
+
+/* 清单：勾选框在左侧缩进里 */
+.rich-content ul.tox-checklist {
+    padding-left: 0;
+    list-style: none;
+}
+
+.rich-content ul.tox-checklist > li {
+    position: relative;
+    display: flex;
+    gap: 0.5em;
+    margin-left: -1.5em;
+}
+
+.rich-content ul.tox-checklist > li > label {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    height: 1.6em;
+    /* 跟右边第一段的上边距对齐到同一行 */
+    margin-top: 0.3em;
+    user-select: none;
+}
+
+.rich-content ul.tox-checklist > li > div {
+    flex: 1;
+    min-width: 0;
+}
+
+/* 自绘勾选框（同 DooCheckbox）：原生框在浅色主色上会画黑勾、未选时黑边 */
+.rich-content ul.tox-checklist input[type="checkbox"] {
+    display: grid;
+    place-content: center;
+    width: 1em;
+    height: 1em;
+    margin: 0;
+    cursor: pointer;
+    appearance: none;
+    border: 1.5px solid var(--color-border-hover);
+    border-radius: 4px;
+    background-color: var(--color-surface);
+    transition: border-color 0.2s, background-color 0.2s;
+}
+
+.rich-content ul.tox-checklist input[type="checkbox"]::before {
+    content: "";
+    width: 0.7em;
+    height: 0.7em;
+    background-color: var(--color-on-accent);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+    transform: scale(0.6);
+    opacity: 0;
+    transition: transform 0.15s, opacity 0.15s;
+}
+
+.rich-content ul.tox-checklist input[type="checkbox"]:hover {
+    border-color: var(--color-primary);
+}
+
+.rich-content ul.tox-checklist input[type="checkbox"]:checked {
+    border-color: var(--color-primary);
+    background-color: var(--color-primary);
+}
+
+.rich-content ul.tox-checklist input[type="checkbox"]:checked::before {
+    transform: none;
+    opacity: 1;
+}
+
+.rich-content p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    pointer-events: none;
+    color: var(--color-text-4);
+}
+
+.rich-content blockquote {
+    margin: 1em 0;
+    padding-left: 1em;
+    border-left: 3px solid var(--color-border);
+    color: var(--color-text-2);
+}
+
+.rich-content hr {
+    margin: 1em 0;
+    border: none;
+    border-top: 1px solid var(--color-border);
+}
+
+.rich-content hr.ProseMirror-selectednode {
+    border-top-color: var(--color-primary);
+}
+
+/* 表格：同旧版默认带边框、占满宽度 */
+.rich-content table {
+    width: 100%;
+    margin: 1em 0;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+
+.rich-content th,
+.rich-content td {
+    position: relative;
+    min-width: 2em;
+    padding: 0.4em;
+    border: 1px solid var(--color-border);
+    vertical-align: top;
+}
+
+.rich-content th {
+    background: var(--color-fill);
+    font-weight: bold;
+    text-align: left;
+}
+
+.rich-content td > p,
+.rich-content th > p {
+    margin: 0;
+}
+
+.rich-content .selectedCell::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--color-primary-soft);
+}
+
+.rich-content .column-resize-handle {
+    position: absolute;
+    top: 0;
+    right: -2px;
+    bottom: -2px;
+    width: 4px;
+    pointer-events: none;
+    background: var(--color-primary);
+}
+
+.rich-content.resize-cursor {
+    cursor: col-resize;
+}
+
+.rich-content .tableWrapper {
+    overflow-x: auto;
+}
+
+.rich-content video,
+.rich-content iframe {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: bottom;
+}
+
+.rich-content[contenteditable="true"] .rich-video > * {
+    pointer-events: none;
+}
+
+.rich-content .ProseMirror-selectednode > video,
+.rich-content .ProseMirror-selectednode > iframe {
+    outline: 2px solid var(--color-primary);
+}
+
+/* 查找：所有匹配浅色底，当前匹配深一些 */
+.rich-content .find-match {
+    background: var(--color-warning-soft);
+}
+
+.rich-content .find-match-current {
+    background: var(--color-warning);
+    color: var(--color-on-accent);
+}
+
+.rich-content.ProseMirror-hideselection *::selection {
+    background: transparent;
+}

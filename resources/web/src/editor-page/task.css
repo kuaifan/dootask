@@ -1,0 +1,20 @@
+/* 任务描述编辑页：正文样式同网页（editor/content.css），颜色由原生按主题经 CSS 变量传入（bg、text、placeholder、link、fill、primary、primarySoft、onAccent） */
+:root {
+    --color-link: var(--link);
+    --color-primary: var(--primary);
+    --color-primary-soft: var(--primarySoft);
+    --color-surface: var(--bg);
+    --color-fill: var(--fill);
+    --color-border: var(--fill);
+    /* 清单勾选框：未勾选的边框、勾选后的白勾 */
+    --color-border-hover: var(--placeholder);
+    --color-on-accent: var(--onAccent);
+    --color-text-2: var(--text);
+    --color-text-4: var(--placeholder);
+}
+/* 网页 Tailwind 基础重置里正文用到的两条：盒模型含边框，勾选框按正文字号（浏览器默认输入框不继承字号） */
+*, ::before, ::after { box-sizing: border-box; }
+input { font: inherit; }
+html, body { margin: 0; height: 100%; background: var(--bg); -webkit-text-size-adjust: 100%; }
+#editor { height: 100%; color: var(--text); font: 16px -apple-system, system-ui, "PingFang SC", "Helvetica Neue", Roboto, sans-serif; }
+#editor .rich-content { min-height: 100%; box-sizing: border-box; padding: 12px 16px; }

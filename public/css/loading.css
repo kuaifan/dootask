@@ -9,6 +9,27 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    box-sizing: border-box;
+    font-family: "Helvetica Neue", Helvetica, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "微软雅黑", Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+.app-view-loading *,
+.app-view-loading *::before,
+.app-view-loading *::after {
+    box-sizing: border-box;
+}
+/* 深色：首屏在应用样式加载前就要是深色，颜色与 tokens.scss 的 --color-bg 一致 */
+:root[data-theme="dark"] {
+    background-color: #0F0F11;
+}
+:root[data-theme="dark"] .app-view-loading {
+    background-color: rgba(15, 15, 17, 0.7);
+}
+:root[data-app-window] .app-view-loading {
+    display: none;
 }
 micro-app-body .app-view-loading {
     position: absolute !important;

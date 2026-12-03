@@ -1,0 +1,38 @@
+aria-bundle.js is a vendored, esbuild-bundled subset of Playwright's injected
+ariaSnapshot code.
+
+  Playwright
+  Copyright (c) Microsoft Corporation
+  Licensed under the Apache License, Version 2.0
+  https://github.com/microsoft/playwright/blob/main/LICENSE
+
+Included source (from packages/injected/src and packages/isomorphic):
+  ariaSnapshot.ts, roleUtils.ts, domUtils.ts, and @isomorphic helpers
+  (stringUtils, yaml, cssTokenizer, ariaSnapshot).
+
+Regenerate:
+  1. git clone github.com/microsoft/playwright and check out the commit pinned
+     in the aria-bundle.js banner.
+  2. In the clone root, create esm-entry.ts:
+
+       import { generateAriaTree, renderAriaTree } from '@injected/ariaSnapshot';
+       export function buildSnapshot(root?: Element, options?: any) {
+         const o = Object.assign({ mode: 'ai' }, options || {});
+         const tree = generateAriaTree((root || document.body) as Element, o);
+         const rendered = renderAriaTree(tree, o);
+         return { text: rendered.text, elements: tree.elements, refs: tree.refs };
+       }
+       export { generateAriaTree, renderAriaTree };
+
+     and tsconfig.aria.json:
+
+       { "compilerOptions": { "baseUrl": ".", "paths": {
+           "@injected/*": ["./packages/injected/src/*"],
+           "@isomorphic/*": ["./packages/isomorphic/*"] } } }
+
+  3. esbuild esm-entry.ts --bundle --format=esm --platform=browser \
+       --tsconfig=tsconfig.aria.json --outfile=aria-bundle.js
+  4. Keep the banner comment at the top of aria-bundle.js and update aria-bundle.d.ts
+     if the exported shape changes.
+
+This file is provided to comply with the Apache-2.0 NOTICE/attribution requirement.

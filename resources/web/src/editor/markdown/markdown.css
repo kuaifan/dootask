@@ -1,0 +1,85 @@
+/*
+ * md-editor-v3 换成主题 token：编辑器外壳、弹窗、目录用 --md-*，预览（vuepress 主题）用 --md-theme-*
+ * token 自己随深浅色切换，所以浅色、深色选择器写同一组值（选择器带上 [data-theme=dark] 是为了压过库里深色那条）
+ * 代码高亮的配色在 @/ui/markdown/markdown.css（与消息里的 Markdown 共用）
+ */
+
+.md-editor,
+.md-editor[data-theme=dark],
+.md-editor-modal-container,
+.md-editor-modal-container[data-theme=dark],
+.md-editor-catalog[data-theme=dark] {
+    --md-color: var(--color-text);
+    --md-hover-color: var(--color-text);
+    --md-bk-color: var(--color-surface);
+    --md-bk-color-outstand: var(--color-fill);
+    --md-bk-hover-color: var(--color-fill-hover);
+    --md-border-color: var(--color-separator);
+    --md-border-hover-color: var(--color-border-hover);
+    --md-border-active-color: var(--color-primary);
+    --md-modal-mask: var(--color-mask);
+    --md-modal-shadow: var(--shadow-lg);
+    --md-scrollbar-bg-color: transparent;
+    --md-scrollbar-thumb-color: var(--color-scrollbar);
+    --md-scrollbar-thumb-hover-color: var(--color-scrollbar-hover);
+    --md-scrollbar-thumb-active-color: var(--color-scrollbar-hover);
+}
+
+.md-editor .md-editor-preview,
+.md-editor[data-theme=dark] .md-editor-preview,
+.md-editor div.vuepress-theme,
+.md-editor[data-theme=dark] div.vuepress-theme,
+.md-editor.md-editor-dark div.vuepress-theme {
+    --md-theme-color: var(--color-text);
+    --md-theme-heading-color: var(--color-text);
+    --md-theme-link-color: var(--color-link);
+    --md-theme-link-hover-color: var(--color-link-hover);
+    --md-theme-border-color: var(--color-separator);
+    --md-theme-bg-color: var(--color-surface);
+    --md-theme-code-inline-color: var(--color-danger-text);
+    --md-theme-code-inline-bg-color: var(--color-fill);
+    --md-theme-code-block-color: var(--color-text);
+    --md-theme-code-block-bg-color: var(--color-fill);
+    --md-theme-quote-border: 4px solid var(--color-border);
+    --md-theme-table-td-border-color: var(--color-separator);
+    --md-theme-table-stripe-color: var(--color-fill);
+}
+
+/* 预览里的图片点了打开图片查看器 */
+.md-editor-preview img {
+    cursor: zoom-in;
+}
+
+/* 页面全屏：层级取自浮层栈（MarkdownEditor 设 --md-fullscreen-z），让开刘海和底部横条 */
+.md-editor.md-editor-fullscreen,
+.md-editor .md-editor-fullscreen {
+    z-index: var(--md-fullscreen-z, 10000);
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
+}
+
+/* 编辑区和预览区之间的拖动条（库里 2px、和编辑器同色看不见）：中间画 1px 分隔线，悬停 / 拖动时变主色；两侧各放宽 3px 好抓 */
+.md-editor .md-editor-resize-operate {
+    background-color: transparent;
+}
+
+.md-editor .md-editor-resize-operate::before {
+    content: '';
+    position: absolute;
+    inset: 0 -3px;
+}
+
+.md-editor .md-editor-resize-operate::after {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    left: 50%;
+    width: 1px;
+    background-color: var(--color-separator);
+    transition: background-color 150ms;
+}
+
+.md-editor .md-editor-resize-operate:hover::after,
+.md-editor .md-editor-resize-operate:active::after {
+    background-color: var(--color-primary);
+}

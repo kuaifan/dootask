@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="512px" height="512px" viewBox="0 0 512 512" version="1.1" xmlns="http://www.w3.org/2000/svg">
+    <g id="folder" stroke="none" fill="none" fill-rule="evenodd" stroke-width="1">
+        <g transform="translate(0, 36)">
+            <path d="M460.8,51.3333331 L230.4,51.3333331 L179.2,0 L51.2000004,0 C23.0400006,0 0,23.1 0,51.3333331 L0,154 L512,154 L512,102.666666 C512,74.4333331 488.96,51.3333331 460.8,51.3333331 Z" fill="#FFA000" fill-rule="nonzero"></path>
+            <path d="M460.8,52 L51.2000004,52 C23.0400006,52 0,75.0142857 0,103.142857 L0,388.857143 C0,416.985714 23.04,440 51.2000004,440 L460.8,440 C488.959999,440 512,416.985714 512,388.857143 L512,103.142857 C512,75.0142857 488.96,52 460.8,52 L460.8,52 Z" fill="#FFCA28" fill-rule="nonzero"></path>
+        </g>
+    </g>
+</svg>

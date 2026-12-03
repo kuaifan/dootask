@@ -1,0 +1,20 @@
+/* 会话全屏编辑页：颜色由原生按主题经 CSS 变量传入（bg、text、secondary、placeholder、link、quote） */
+html, body { margin: 0; height: 100%; background: var(--bg); -webkit-text-size-adjust: 100%; }
+#editor { height: 100%; color: var(--text); font: 16px/22px -apple-system, system-ui, "PingFang SC", "Helvetica Neue", Roboto, sans-serif; }
+.ProseMirror { min-height: 100%; box-sizing: border-box; padding: 16px; outline: none; word-break: break-word; white-space: pre-wrap; }
+.ProseMirror p { margin: 0; }
+.ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: var(--placeholder); pointer-events: none; }
+.ProseMirror a { color: var(--link); text-decoration: none; }
+.ProseMirror blockquote { margin: 4px 0; padding-left: 12px; border-left: 3px solid var(--quote); color: var(--secondary); }
+.ProseMirror img { max-width: 100%; vertical-align: bottom; }
+/* 列表缩进与原生消息气泡一致：符号占 20、与文字隔 4 */
+.ProseMirror ul, .ProseMirror ol { margin: 0; padding-left: 24px; }
+.ProseMirror li::marker { color: var(--secondary); }
+.ProseMirror li > p { margin: 0; }
+.ProseMirror ul[data-type="taskList"] { padding-left: 0; list-style: none; }
+.ProseMirror ul[data-type="taskList"] > li { display: flex; gap: 4px; }
+.ProseMirror ul[data-type="taskList"] > li > label { flex: none; width: 20px; user-select: none; }
+.ProseMirror ul[data-type="taskList"] > li > label input { margin: 4px 0 0; accent-color: var(--link); }
+.ProseMirror ul[data-type="taskList"] > li > div { flex: 1; min-width: 0; }
+.ProseMirror ul[data-type="taskList"] > li[data-checked="true"] > div { color: var(--secondary); text-decoration: line-through; }
+.ProseMirror .mention { color: var(--link); }

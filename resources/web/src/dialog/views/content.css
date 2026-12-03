@@ -1,0 +1,239 @@
+/*
+ * 消息正文里的富文本（服务端存的 HTML，标签类名来自编辑器，Tailwind 管不到，集中写在这里）
+ * - 列表：编辑器输出的 <ol><li data-list="ordered | bullet | checked | unchecked">，序号用计数器画
+ * - 引用、代码块、图片（点开预览）、@ 提及（@我 主色底）
+ * - 自己的气泡：正文、@ 提及改用 on-accent
+ */
+.message-text {
+    font-size: 14px;
+    line-height: 20px;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    word-break: break-word;
+}
+
+.message-text a {
+    color: var(--color-link);
+}
+
+.message-text ol,
+.message-text ul {
+    padding-left: 1.5em;
+    list-style: none;
+}
+
+.message-text li {
+    position: relative;
+}
+
+.message-text li::before {
+    position: absolute;
+    left: -1.5em;
+    display: flex;
+    justify-content: center;
+    width: 1.5em;
+    color: var(--color-info-text);
+}
+
+.message-text ol {
+    counter-reset: list-0;
+}
+
+.message-text ol li {
+    min-height: 20px;
+}
+
+.message-text ol li[data-list="ordered"] {
+    counter-increment: list-0;
+}
+
+.message-text ol li[data-list="ordered"]::before {
+    content: counter(list-0, decimal) ".";
+}
+
+.message-text ol li[data-list="bullet"]::before,
+.message-text ul li::before {
+    content: "\2022";
+    font-weight: 900;
+}
+
+.message-text ol li[data-list="checked"]::before,
+.message-text ol li[data-list="unchecked"]::before {
+    content: "";
+    top: 3px;
+    height: 14px;
+    background-color: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='m16 9-5.5 5.5L8 12'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.message-text ol li[data-list="unchecked"]::before {
+    color: var(--color-text-3);
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3C/svg%3E");
+}
+
+.message-text blockquote {
+    margin: 5px 0;
+    padding-left: 16px;
+    border-left: 4px solid var(--color-separator);
+}
+
+.message-text pre {
+    margin: 5px 0;
+    padding: 5px 10px;
+    border-radius: 3px;
+    background-color: var(--color-tooltip-bg);
+    color: var(--color-tooltip-text);
+    white-space: pre-wrap;
+}
+
+.message-text img {
+    max-width: 100%;
+    max-height: 220px;
+    border-radius: 6px;
+    vertical-align: bottom;
+    cursor: pointer;
+}
+
+.message-text img.emoticon {
+    max-height: 150px;
+}
+
+.message-text .no-size-image {
+    display: inline-block;
+    max-width: 220px;
+}
+
+.message-text .mention,
+.message-template .mention {
+    color: var(--color-status-end);
+}
+
+.message-text .mention.user,
+.message-text .mention.me,
+.message-template .mention.user,
+.message-template .mention.me {
+    white-space: nowrap;
+}
+
+.message-text .mention.task,
+.message-text .mention.okr {
+    cursor: pointer;
+}
+
+.message-text .mention.file,
+.message-text .mention.report,
+.message-text .mention[data-denotation-char="~"],
+.message-text .mention[data-denotation-char="%"] {
+    color: var(--color-link);
+}
+
+.message-text .mention.me,
+.message-template .mention.me {
+    padding: 3px 4px;
+    border-radius: 4px;
+    background-color: var(--color-primary);
+    color: var(--color-on-accent);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.message-text.is-self .mention {
+    color: var(--color-text);
+}
+
+.message-text.is-self .mention.me {
+    padding: 0;
+    background-color: transparent;
+    font-size: inherit;
+    font-weight: inherit;
+}
+
+/*
+ * 加载失败的图片（见 dialog/image-failed.ts）：灰底 + 居中的破图图标，点击重试
+ * 图标是 data URL 里的 SVG，取不到 CSS 变量，颜色只能写死（同旧版 #D9D9D9）
+ */
+img[data-failed-src] {
+    min-width: 36px;
+    min-height: 36px;
+    background: var(--color-fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23D9D9D9' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 9v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3Cpath d='m16 3 5 5'/%3E%3Cpath d='m21 3-5 5'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3C/svg%3E") center / 36px no-repeat;
+    cursor: pointer;
+}
+
+/*
+ * 投票选项（DooRadio / DooCheckbox 的 Reka 结构）：每行 34 高，多选也画成圆框
+ * 自己的气泡：白描边透明底，选中白底、勾 / 点用主色
+ */
+.vote-content .vote-choices {
+    display: flex;
+    gap: 0;
+    width: 100%;
+    margin-top: 10px;
+    padding: 0;
+}
+
+.vote-content .vote-choices > label {
+    height: 34px;
+}
+
+.vote-content .vote-choices [role="checkbox"] {
+    border-radius: 9999px;
+}
+
+.vote-content.is-self .vote-choices > label {
+    color: var(--color-on-accent);
+}
+
+.vote-content.is-self .vote-choices :is([role="checkbox"], [role="radio"]) {
+    border-color: color-mix(in srgb, var(--color-on-accent) 80%, transparent);
+    background-color: transparent;
+    color: var(--color-primary);
+}
+
+.vote-content.is-self .vote-choices :is([role="checkbox"], [role="radio"])[data-state="checked"] {
+    border-color: var(--color-on-accent);
+    background-color: var(--color-on-accent);
+}
+
+.vote-content.is-self .vote-choices [role="radio"] > span {
+    background-color: var(--color-primary);
+}
+
+/* 自己的气泡里结果进度条改白色，否则满票时的成功色和气泡同色看不见（填充色是行内样式，需 !important） */
+.vote-content.is-self [role="progressbar"] > div {
+    background-color: color-mix(in srgb, var(--color-on-accent) 30%, transparent);
+}
+
+.vote-content.is-self [role="progressbar"] > div > div {
+    background-color: var(--color-on-accent) !important;
+}
+
+/*
+ * 模板消息（机器人回复、审批通知等）里服务端 / 模板拼出的标记
+ * - .mark-color 主色强调，.mark-set 可点的命令，.warning-color 警示
+ * - 自己的气泡：强调色改用正文色
+ */
+.message-template .mark-color {
+    color: var(--color-primary);
+}
+
+.message-template .mark-set {
+    cursor: pointer;
+}
+
+.message-template .mark-set:hover {
+    text-decoration: underline;
+}
+
+.message-template .warning-color {
+    color: var(--color-status-start);
+}
+
+.message-template .mention.task {
+    cursor: pointer;
+}
+
+.message-template.is-self .mark-color,
+.message-template.is-self .mention.task,
+.message-template.is-self .mention.user {
+    color: var(--color-text);
+}

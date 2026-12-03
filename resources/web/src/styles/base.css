@@ -1,0 +1,88 @@
+/*
+ * 全局基础样式（Tailwind preflight 之后的补充），与旧前端 base.scss 的效果保持一致
+ * 写在 base 层：优先级低于所有工具类和组件样式
+ */
+
+@theme {
+    --font-sans: "Helvetica Neue", Helvetica, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "微软雅黑", Arial, sans-serif;
+    --font-mono: Consolas, Menlo, Courier, monospace;
+}
+
+/* 深色变体跟随 data-theme，不跟随系统（"跟随系统"由主题模块换算成 data-theme） */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@layer base {
+    * {
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+        font-size: 14px;
+        line-height: 1.5;
+        background-color: var(--color-surface);
+        color: var(--color-text-2);
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* preflight 把这些元素设成 block，旧前端是浏览器默认的行内显示，界面按行内设计 */
+    img, svg, video, canvas, audio, iframe, embed, object {
+        display: revert;
+        vertical-align: revert;
+    }
+
+    /* preflight 默认边框色是 currentColor，改为 token */
+    *, ::before, ::after, ::backdrop, ::file-selector-button {
+        border-color: var(--color-border);
+    }
+
+    a {
+        color: var(--color-link);
+        cursor: pointer;
+        transition: color .2s ease;
+
+        &[disabled] {
+            color: var(--color-text-4);
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+    }
+
+    textarea {
+        resize: vertical;
+    }
+
+    /*
+     * 触屏（App、手机浏览器）全局不能长按选字、不弹系统长按菜单，免得和界面自己的长按菜单冲突
+     * 要能选的内容加 select-text 放开（同时恢复系统长按菜单）；输入框、编辑器始终可选
+     */
+    @media (pointer: coarse) {
+        body {
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+        }
+
+        input, textarea, [contenteditable="true"], .select-text {
+            -webkit-user-select: text;
+            user-select: text;
+            -webkit-touch-callout: default;
+        }
+    }
+
+    /* 搜索框不要浏览器自带的清除按钮，组件有自己的 clearable */
+    [type="search"]::-webkit-search-cancel-button,
+    [type="search"]::-webkit-search-decoration {
+        -webkit-appearance: none;
+    }
+
+    ::selection {
+        background-color: var(--color-selection);
+    }
+
+    /* 替换浏览器默认的焦点环；:where 不加优先级，各处自己写的 outline 仍然生效 */
+    :where(:focus-visible) {
+        outline: 2px solid var(--color-focus-ring);
+        outline-offset: 2px;
+    }
+}

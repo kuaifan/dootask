@@ -1,0 +1,341 @@
+/*
+ * Doo 组件库公用的变体、安全区与动画
+ * - narrow / wide：窄屏（宽 ≤ 576，与 ui/viewport.ts 的 useNarrow 一致）与宽屏，结构不变只换样式时用
+ * - touch：触屏设备（与 useTouch 一致），控件尺寸调大时用；布局随屏幕宽度变的仍用 narrow
+ * - 安全区：默认取系统 env()，App 壳注入的实际值可以覆盖这两个变量；另提供旧变量名给内嵌微应用
+ * - 系统标题栏：隐藏了标题栏的 Electron 窗口里，--titlebar-left / --titlebar-right 是系统按钮占的宽度，--titlebar-top 是 Windows 系统按钮的高度（见 app/title-bar.ts），
+ *   加 titlebar-drag 的地方空白处拖动窗口；拖动条盖住的标题行加 titlebar-area（自带定位，叠在拖动条上面），里面的按钮、输入框等照常点按，其他要点按 / 悬停的元素加 titlebar-no-drag；挂在 body 下的浮层（抽屉、弹窗、通知）顶部用 --layer-top，同时避开安全区和 Windows 系统按钮
+ * - 动画：Reka 的浮层按 data-state 播放 CSS 动画，播完才移除元素，所以进出场写成 keyframes
+ */
+
+@custom-variant narrow (@media (width <= 576px));
+@custom-variant wide (@media (width > 576px));
+@custom-variant touch (@media (pointer: coarse));
+
+:root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    /* 旧前端的变量名：内嵌（非 iframe）的微应用与主页面共用文档，应用商店等插件靠它们让出状态栏 / 底部手势条 */
+    --status-bar-height: var(--safe-top);
+    --navigation-bar-height: var(--safe-bottom);
+    --titlebar-left: 0px;
+    --titlebar-right: 0px;
+    --titlebar-top: 0px;
+    --layer-top: max(var(--safe-top), var(--titlebar-top));
+}
+
+/* 拖动区里能点的东西照常点；弹窗、浮层（都挂在 body 下、#app 之外）盖住顶栏时不拖动窗口，
+   里面复用的顶栏（如任务弹窗的标题栏）也不拖动，免得盖住弹窗自己的关闭按钮 */
+[data-titlebar] #app .titlebar-drag {
+    -webkit-app-region: drag;
+}
+
+/* 拖动条多是绝对定位、盖在标题行上面的一条，标题行要定位才能叠到它上面，否则里面的输入框、标题被拖动条挡住点不到
+   （no-drag 只让系统不拖窗口，网页里的点击仍落在拖动条上）；拖动条在浏览器里也会渲染，所以不限 Electron */
+.titlebar-area {
+    position: relative;
+}
+
+[data-titlebar] :is(.titlebar-drag, .titlebar-area) :is(button, a, input, textarea, select, [role], [tabindex], [contenteditable], .cursor-pointer),
+[data-titlebar] .titlebar-no-drag,
+[data-titlebar] body > :not(#app) {
+    -webkit-app-region: no-drag;
+}
+
+@theme {
+    /* 弹窗：宽屏缩小淡入，窄屏放大淡入（退场缩小一点），全屏只淡入淡出；外层只用来让 Reka 等到卡片动画播完
+       （进场、离场必须是不同的动画名，同名时 Reka 认为离场没有动画，直接卸载） */
+    --animate-modal-hold-in: doo-hold-in 0.2s;
+    --animate-modal-hold-out: doo-hold-out 0.2s;
+    --animate-modal-wide-in: doo-modal-wide-in 0.2s;
+    --animate-modal-wide-out: doo-modal-wide-out 0.2s forwards;
+    --animate-modal-narrow-in: doo-modal-narrow-in 0.2s;
+    --animate-modal-narrow-out: doo-modal-narrow-out 0.2s forwards;
+    --animate-fade-in: doo-fade-in 0.2s;
+    --animate-fade-out: doo-fade-out 0.2s forwards;
+    --animate-shake: doo-shake 0.5s ease-in-out;
+    --animate-bump: doo-bump 0.28s ease;
+    /* 浮层（气泡、菜单）：从触发元素一侧滑出并略微放大，先快后慢；收起淡出并略微缩小，加速离开 */
+    --animate-popper-in: doo-popper-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+    --animate-popper-out: doo-popper-out 0.11s cubic-bezier(0.4, 0, 1, 1) forwards;
+    /* 底部面板：从底部滑入，先快后慢；收起加速滑出 */
+    --animate-sheet-in: doo-sheet-in 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    --animate-sheet-out: doo-sheet-out 0.2s cubic-bezier(0.4, 0, 1, 1) forwards;
+    /* 抽屉：从右侧 / 底部移入 15% 并淡入 */
+    --animate-drawer-right-in: doo-drawer-right-in 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+    --animate-drawer-right-out: doo-drawer-right-out 0.3s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+    --animate-drawer-bottom-in: doo-drawer-bottom-in 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+    --animate-drawer-bottom-out: doo-drawer-bottom-out 0.3s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+    /* 勾选：对勾从小弹到原大；列表项从右侧淡入（如新加入的已选项） */
+    --animate-tick: doo-tick 0.2s ease;
+    --animate-slide-in: doo-slide-in 0.18s ease;
+    /* 窄屏逐级页面：进入下一级从右侧滑入，返回从左侧滑入 */
+    --animate-page-in: doo-page-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+    --animate-page-back: doo-page-back 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+    --animate-spin-slow: spin 0.8s linear infinite;
+    --animate-spin-fast: spin 0.75s linear infinite;
+}
+
+@keyframes doo-hold-in {
+    from, to {
+        opacity: 1;
+    }
+}
+
+@keyframes doo-hold-out {
+    from, to {
+        opacity: 1;
+    }
+}
+
+@keyframes doo-fade-in {
+    from {
+        opacity: 0;
+    }
+}
+
+@keyframes doo-fade-out {
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes doo-modal-wide-in {
+    from {
+        opacity: 0;
+        transform: scale(0.9);
+    }
+}
+
+@keyframes doo-modal-wide-out {
+    to {
+        opacity: 0;
+        transform: scale(0.9);
+    }
+}
+
+@keyframes doo-modal-narrow-in {
+    from {
+        opacity: 0;
+        transform: scale(1.08);
+    }
+}
+
+@keyframes doo-modal-narrow-out {
+    to {
+        opacity: 0;
+        transform: scale(0.96);
+    }
+}
+
+@keyframes doo-sheet-in {
+    from {
+        transform: translateY(100%);
+    }
+}
+
+@keyframes doo-sheet-out {
+    to {
+        transform: translateY(100%);
+    }
+}
+
+@keyframes doo-drawer-right-in {
+    from {
+        opacity: 0;
+        transform: translateX(15%);
+    }
+}
+
+@keyframes doo-drawer-right-out {
+    to {
+        opacity: 0;
+        transform: translateX(15%);
+    }
+}
+
+@keyframes doo-drawer-bottom-in {
+    from {
+        opacity: 0;
+        transform: translateY(15%);
+    }
+}
+
+@keyframes doo-drawer-bottom-out {
+    to {
+        opacity: 0;
+        transform: translateY(15%);
+    }
+}
+
+@keyframes doo-shake {
+    10%, 90% {
+        transform: translateX(-1px);
+    }
+    20%, 80% {
+        transform: translateX(2px);
+    }
+    30%, 50%, 70% {
+        transform: translateX(-4px);
+    }
+    40%, 60% {
+        transform: translateX(4px);
+    }
+}
+
+@keyframes doo-bump {
+    40% {
+        transform: scale(1.06);
+    }
+}
+
+@keyframes doo-tick {
+    from {
+        transform: scale(0.4);
+    }
+}
+
+@keyframes doo-slide-in {
+    from {
+        opacity: 0;
+        transform: translateX(8px);
+    }
+}
+
+@keyframes doo-page-in {
+    from {
+        opacity: 0.4;
+        transform: translateX(40%);
+    }
+}
+
+@keyframes doo-page-back {
+    from {
+        opacity: 0.4;
+        transform: translateX(-25%);
+    }
+}
+
+/* 方向由元素上的 --popper-dx / --popper-dy 决定（data-side 对应的那一侧） */
+@keyframes doo-popper-in {
+    from {
+        opacity: 0;
+        transform: translate(var(--popper-dx, 0), var(--popper-dy, 0)) scale(0.97);
+    }
+}
+
+@keyframes doo-popper-out {
+    to {
+        opacity: 0;
+        transform: scale(0.98);
+    }
+}
+
+/* 浮层的缩放原点（Reka 按实际方向给出）与滑入方向 */
+.doo-popper {
+    transform-origin: var(--reka-popper-transform-origin);
+
+    &[data-side="bottom"] {
+        --popper-dy: -6px;
+    }
+
+    &[data-side="top"] {
+        --popper-dy: 6px;
+    }
+
+    &[data-side="right"] {
+        --popper-dx: -6px;
+    }
+
+    &[data-side="left"] {
+        --popper-dx: 6px;
+    }
+
+    &[data-state="open"] {
+        animation: var(--animate-popper-in);
+    }
+
+    &[data-state="closed"] {
+        animation: var(--animate-popper-out);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        --popper-dx: 0;
+        --popper-dy: 0;
+    }
+}
+
+/* 文字提示（v-tooltip 全页共用一个）：淡入淡出 + 朝触发元素一侧滑 4px；出现先快后慢，收起加速且更短 */
+.doo-tooltip {
+    position: fixed;
+    top: 0;
+    left: 0;
+    max-width: 240px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    /* 不透明底：半透明时箭头与提示框重叠处会叠深 */
+    background-color: var(--color-tooltip-bg);
+    color: var(--color-tooltip-text);
+    font-size: 12px;
+    line-height: 18px;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+    visibility: hidden;
+    opacity: 0;
+    transform: translate(var(--tooltip-dx, 0), var(--tooltip-dy, 0));
+    transition: opacity 0.1s cubic-bezier(0.4, 0, 1, 1), transform 0.1s cubic-bezier(0.4, 0, 1, 1), visibility 0s linear 0.1s;
+
+    &[data-side="top"] {
+        --tooltip-dy: 4px;
+    }
+
+    &[data-side="bottom"] {
+        --tooltip-dy: -4px;
+    }
+
+    &[data-side="left"] {
+        --tooltip-dx: 4px;
+    }
+
+    &[data-side="right"] {
+        --tooltip-dx: -4px;
+    }
+
+    &[data-visible] {
+        visibility: visible;
+        opacity: 1;
+        transform: none;
+        transition: opacity 0.15s cubic-bezier(0.16, 1, 0.3, 1), transform 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    > .doo-tooltip-arrow {
+        position: absolute;
+        width: 8px;
+        height: 8px;
+        border-radius: 1px;
+        background: inherit;
+        transform: rotate(45deg);
+    }
+
+    &[data-side="top"] > .doo-tooltip-arrow {
+        bottom: -3px;
+    }
+
+    &[data-side="bottom"] > .doo-tooltip-arrow {
+        top: -3px;
+    }
+
+    &[data-side="left"] > .doo-tooltip-arrow {
+        right: -3px;
+    }
+
+    &[data-side="right"] > .doo-tooltip-arrow {
+        left: -3px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        --tooltip-dx: 0;
+        --tooltip-dy: 0;
+    }
+}

@@ -1,0 +1,355 @@
+<script setup lang="ts">
+/**
+ * 文件编辑器外框：加载内容、头部、保存；高度占满父元素
+ * - 加载：file/content，超过 600ms 才显示加载圈；Office 直接用文件信息（编辑器自己按地址下载）
+ * - 后端返回 preview: true 的走在线预览 iframe（加载完才隐藏加载圈）
+ * - 头部（Office、在线预览没有；移动端只留返回和名称）：
+ *   - 有未保存修改时名称前显示"[未保存*]"，点开可放弃（重新加载）或保存；Esc、点外面只收起
+ *   - 正在看这个文件的成员头像（最多 11 个，再多显示人数），来自 WebSocket path 推送
+ *   - 文本横屏时切换 MD / 文本编辑器（改扩展名，保存时一起提交）
+ *   - 思维导图：操作提示（横屏）、导出 PNG / PDF
+ *   - 可编辑时：文件链接、历史版本（浮层，打开时内容区加遮罩，还原后重新加载）、保存（没修改时禁用）
+ *   - 竖屏文本默认只读：编辑 → 没改动时取消 / 有改动时保存，保存后回到只读
+ * - 保存：提交整段内容的 JSON，成功后更新缓存里的大小（和切换后的扩展名）；失败报错并重新加载
+ * - Ctrl / ⌘ + S 保存；编辑器内部的保存快捷键在没有修改时提示"没有任何修改！"
+ * - Office 编辑器里的自定义菜单：就绪时让它创建菜单；"文件链接"打开链接弹窗；"历史版本"在它给出的按钮位置弹历史版本浮层
+ * - 他人保存了这个文件：确认后重新加载
+ * - Electron 子窗口：有未保存修改时关闭窗口要确认
+ * - confirmDiscard()：关闭前调用，有未保存修改时确认放弃，返回能不能关
+ */
+import {computed, onScopeDispose, ref, useTemplateRef, watch} from 'vue'
+import {useEventListener} from '@vueuse/core'
+import {ChevronDown, Clock, Link} from 'lucide-vue-next'
+import {alertApiError} from '@/api/feedback'
+import {onWindowClose} from '@/app/electron-shell'
+import {windowState} from '@/app/window-state'
+import {$L} from '@/i18n'
+import {electronSend} from '@/platform/electron'
+import {isElectron} from '@/platform/env'
+import {onSocket} from '@/realtime/socket'
+import {dialog} from '@/ui/dialog'
+import type DooPopover from '@/ui/DooPopover.vue'
+import {toast} from '@/ui/toast'
+import UserAvatar from '@/user/UserAvatar.vue'
+import {useUserStore} from '@/user/store'
+import {dayjs} from '@/utils/dayjs'
+import FileLinkModal from '../FileLinkModal.vue'
+import {fileFullName} from '../list'
+import {useFileStore, type FileItem} from '../store'
+import {fetchContent, isOffice, previewUrl, saveContent, type FileContentData} from './content'
+import FileBody from './FileBody.vue'
+import FileFrame from './FileFrame.vue'
+import FileHistory from './FileHistory.vue'
+
+const LOADING_DELAY = 600
+const MAX_VIEWERS = 11
+
+const {file} = defineProps<{
+    file: FileItem
+}>()
+
+defineSlots<{
+    /** 头部最左边（移动端返回按钮） */
+    back?(): unknown
+}>()
+
+const store = useFileStore()
+const user = useUserStore()
+const body = useTemplateRef<InstanceType<typeof FileBody>>('body')
+const bodyBox = useTemplateRef<HTMLElement>('bodyBox')
+const officeHistory = useTemplateRef<InstanceType<typeof DooPopover>>('officeHistory')
+
+const detail = ref<FileContentData | null>(null)
+/** 上次加载 / 保存时的内容，用来判断有没有修改 */
+const saved = ref('')
+const loading = ref(0)
+const loadingShown = ref(false)
+const saving = ref(0)
+const frameLoaded = ref(false)
+/** 切换编辑器后的扩展名，保存时一起提交 */
+const ext = ref('')
+const editing = ref(!windowState.portrait)
+const viewers = ref([user.userId])
+const unsavedOpen = ref(false)
+const historyOpen = ref(false)
+const linkOpen = ref(false)
+const mindExports = [
+    {label: $L('导出PNG图片'), command: 'png'},
+    {label: $L('导出PDF文件'), command: 'pdf'},
+]
+
+const office = computed(() => isOffice(file.type))
+const dirty = computed(() => !!detail.value && JSON.stringify(detail.value) !== saved.value)
+const name = computed(() => fileFullName(ext.value ? {...file, ext: ext.value} : file))
+const isPreview = computed(() => detail.value?.preview === true)
+/** Office 有自己的工具栏、在线预览不能编辑：只在移动端（有返回按钮）显示返回和名称 */
+const fullHeader = computed(() => !office.value && !isPreview.value)
+const frameUrl = computed(() => isPreview.value ? previewUrl(detail.value!) : '')
+const editable = computed(() => !file.only_view)
+/** 竖屏文本点了"编辑"才能改 */
+const readonly = computed(() => file.type === 'document' && !editing.value)
+const spinning = computed(() => loadingShown.value || (isPreview.value && !frameLoaded.value))
+
+let loadingTimer: ReturnType<typeof setTimeout> | undefined
+let requestKey = 0
+
+function setDetail(data: FileContentData) {
+    detail.value = data
+    saved.value = JSON.stringify(data)
+}
+
+async function load() {
+    if (office.value) {
+        setDetail({...file})
+        return
+    }
+    const key = ++requestKey
+    loading.value++
+    clearTimeout(loadingTimer)
+    loadingTimer = setTimeout(() => loadingShown.value = loading.value > 0, LOADING_DELAY)
+    try {
+        const data = await fetchContent(file.id)
+        if (key === requestKey) {
+            frameLoaded.value = false
+            setDetail(data)
+        }
+    } catch (error) {
+        alertApiError(error)
+    } finally {
+        loading.value--
+        if (loading.value === 0) {
+            clearTimeout(loadingTimer)
+            loadingShown.value = false
+        }
+    }
+}
+
+async function save() {
+    if (!editable.value || !detail.value) {
+        return
+    }
+    const content = JSON.stringify(detail.value)
+    saved.value = content
+    saving.value++
+    try {
+        const {size, msg} = await saveContent(file.id, content)
+        toast.success(msg)
+        store.save({...file, size, ...ext.value ? {ext: ext.value} : {}})
+        ext.value = ''
+        editing.value = !windowState.portrait
+    } catch (error) {
+        alertApiError(error)
+        void load()
+    } finally {
+        saving.value--
+    }
+}
+
+/** 保存快捷键：有修改且不在保存中才保存 */
+function requestSave() {
+    if (dirty.value && saving.value === 0) {
+        void save()
+    } else {
+        toast.warning($L('没有任何修改！'))
+    }
+}
+
+function discard() {
+    unsavedOpen.value = false
+    ext.value = ''
+    void load()
+}
+
+function saveFromTip() {
+    unsavedOpen.value = false
+    void save()
+}
+
+/** MD / 文本编辑器切换：改的是扩展名 */
+function setTextType(type: 'md' | 'text') {
+    if (!detail.value) {
+        return
+    }
+    ext.value = type
+    detail.value = {...detail.value, type}
+}
+
+function onRestore() {
+    historyOpen.value = false
+    detail.value = null
+    void load()
+}
+
+function confirmDiscard(): Promise<boolean> {
+    if (!dirty.value) {
+        return Promise.resolve(true)
+    }
+    return dialog.confirm({
+        content: $L('修改的内容尚未保存，确定要放弃修改吗？'),
+        okText: $L('放弃'),
+        okType: 'danger',
+    })
+}
+
+watch(() => file.id, () => {
+    detail.value = null
+    ext.value = ''
+    viewers.value = [user.userId]
+    void load()
+}, {immediate: true})
+
+// Office 编辑器里的自定义菜单（消息来自编辑器 iframe，按钮位置相对内容区）
+useEventListener(window, 'message', ({data, source}: MessageEvent) => {
+    if (!office.value || data?.source !== 'onlyoffice') {
+        return
+    }
+    switch (data.action) {
+        case 'ready':
+            (source as Window | null)?.postMessage('createMenu', '*')
+            break
+        case 'link':
+            linkOpen.value = true
+            break
+        case 'history': {
+            if (historyOpen.value) {
+                historyOpen.value = false
+                return
+            }
+            const box = bodyBox.value?.getBoundingClientRect()
+            const {top, left, width, height} = data.rect as DOMRect
+            officeHistory.value?.openAt({x: (box?.left ?? 0) + left, y: (box?.top ?? 0) + top, width, height})
+            break
+        }
+    }
+})
+
+useEventListener(document, 'keydown', event => {
+    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyS' && !event.defaultPrevented) {
+        event.preventDefault()
+        requestSave()
+    }
+})
+
+onScopeDispose(onSocket('path', ({data}) => {
+    if (data.path === `/single/file/${file.id}`) {
+        viewers.value = data.userids
+    }
+}))
+
+onScopeDispose(onSocket('file', message => {
+    if (message.action !== 'content' || Number(message.data.id) !== file.id) {
+        return
+    }
+    void dialog.confirm({
+        title: $L('更新提示'),
+        content: [
+            $L('团队成员「(*)」更新了内容，', message.nickname),
+            $L('更新时间：(*)。', dayjs.unix(message.time).format('YYYY-MM-DD HH:mm:ss')),
+            '',
+            $L('点击【确定】加载最新内容。'),
+        ].join('<br>'),
+        onOk: () => void load(),
+    })
+}))
+
+if (isElectron) {
+    onScopeDispose(onWindowClose(() => {
+        if (!dirty.value) {
+            return false
+        }
+        void confirmDiscard().then(ok => ok && electronSend('windowDestroy'))
+        return true
+    }))
+}
+
+onScopeDispose(() => clearTimeout(loadingTimer))
+
+defineExpose({confirmDiscard, dirty})
+</script>
+
+<template>
+    <div class="relative flex h-full min-h-0 flex-col">
+        <template v-if="detail">
+            <header
+                v-if="fullHeader || $slots.back"
+                class="flex h-14 shrink-0 items-center gap-3 border-b border-separator px-4"
+            >
+                <slot name="back" />
+                <div class="flex min-w-0 flex-1 items-center text-[16px] font-medium text-text">
+                    <DooPopover v-if="dirty" v-model:open="unsavedOpen" placement="bottom-start">
+                        <span class="mr-1 shrink-0 cursor-pointer whitespace-nowrap text-warning-text">[{{ $L('未保存') }}*]</span>
+                        <template #content>
+                            <div class="p-3">
+                                <p class="text-[14px] text-text">{{ $L('未保存当前修改内容？') }}</p>
+                                <div class="mt-3 flex justify-end gap-2">
+                                    <DooButton size="small" @click="discard">{{ $L('放弃') }}</DooButton>
+                                    <DooButton size="small" type="primary" @click="saveFromTip">{{ $L('保存') }}</DooButton>
+                                </div>
+                            </div>
+                        </template>
+                    </DooPopover>
+                    <span class="truncate select-text">{{ name }}</span>
+                </div>
+                <template v-if="fullHeader">
+                    <ul v-if="viewers.length > 1" class="flex shrink-0 items-center gap-0.5">
+                        <li v-for="id in viewers.slice(0, MAX_VIEWERS)" :key="id" class="-ml-1.5 flex rounded-full ring-2 ring-surface first:ml-0">
+                            <UserAvatar :userid="id" :size="28" />
+                        </li>
+                        <li
+                            v-if="viewers.length > MAX_VIEWERS"
+                            class="-ml-1.5 flex size-7 items-center justify-center rounded-full bg-fill text-[12px] text-text-2 ring-2 ring-surface"
+                            :title="String(viewers.length)"
+                        >
+                            {{ viewers.length > 999 ? '...' : viewers.length }}
+                        </li>
+                    </ul>
+                    <DooButtonGroup v-if="file.type === 'document' && windowState.landscape" size="small" class="shrink-0">
+                        <DooButton :type="detail.type === 'md' ? 'primary' : 'default'" @click="setTextType('md')">{{ $L('MD编辑器') }}</DooButton>
+                        <DooButton :type="detail.type !== 'md' ? 'primary' : 'default'" @click="setTextType('text')">{{ $L('文本编辑器') }}</DooButton>
+                    </DooButtonGroup>
+                    <template v-if="file.type === 'mind'">
+                        <span v-if="windowState.landscape" class="min-w-0 shrink truncate text-[13px] text-text-3">{{ $L('选中节点，按enter键添加同级节点，tab键添加子节点') }}</span>
+                        <DooDropdown :items="mindExports" @command="type => body?.exportMind(type as 'png' | 'pdf')">
+                            <button type="button" class="flex shrink-0 cursor-pointer items-center gap-0.5 text-[14px] text-link">
+                                {{ $L('导出') }}<DooIcon :icon="ChevronDown" />
+                            </button>
+                        </DooDropdown>
+                    </template>
+                    <template v-if="editable">
+                        <div class="flex shrink-0 items-center text-[18px] text-text-2">
+                            <button v-tooltip="$L('文件链接')" type="button" class="flex size-8 cursor-pointer items-center justify-center rounded-md hover:bg-fill-hover hover:text-text" @click="linkOpen = true">
+                                <DooIcon :icon="Link" />
+                            </button>
+                            <DooPopover v-model:open="historyOpen" placement="bottom-end">
+                                <button v-tooltip="historyOpen ? '' : $L('历史版本')" type="button" class="flex size-8 cursor-pointer items-center justify-center rounded-md hover:bg-fill-hover hover:text-text">
+                                    <DooIcon :icon="Clock" />
+                                </button>
+                                <template #content>
+                                    <FileHistory class="p-3" :file @restore="onRestore" />
+                                </template>
+                            </DooPopover>
+                        </div>
+                        <template v-if="windowState.portrait && file.type === 'document'">
+                            <DooButton v-if="!editing" size="small" type="primary" @click="editing = true">{{ $L('编辑') }}</DooButton>
+                            <DooButton v-else-if="!dirty" size="small" @click="editing = false">{{ $L('取消') }}</DooButton>
+                            <DooButton v-else size="small" type="primary" :loading="saving > 0" @click="save">{{ $L('保存') }}</DooButton>
+                        </template>
+                        <DooButton v-else size="small" type="primary" :disabled="!dirty" :loading="saving > 0" @click="save">{{ $L('保存') }}</DooButton>
+                    </template>
+                </template>
+            </header>
+            <div ref="bodyBox" class="relative min-h-0 flex-1 select-text">
+                <FileFrame v-if="isPreview" :src="frameUrl" @load="frameLoaded = true" />
+                <FileBody v-else ref="body" v-model="detail" :file :readonly @save="requestSave" />
+                <div v-if="historyOpen" class="absolute inset-0 z-10" />
+                <DooPopover v-if="office" ref="officeHistory" v-model:open="historyOpen" trigger="manual" placement="bottom-end">
+                    <template #content>
+                        <FileHistory class="p-3" :file @restore="onRestore" />
+                    </template>
+                </DooPopover>
+            </div>
+        </template>
+        <div v-if="spinning" class="absolute inset-0 z-20 flex items-center justify-center"><DooSpin /></div>
+        <FileLinkModal v-model:open="linkOpen" :file />
+    </div>
+</template>

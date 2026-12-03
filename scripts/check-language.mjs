@@ -14,17 +14,16 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const babelParser = require("@babel/parser");
 const babelTraverse = require("@babel/traverse").default;
-const vueTemplateCompiler = require("vue-template-compiler");
+const {parse: parseSfc} = require("@vue/compiler-sfc");
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const FRONTEND_DIR = join(ROOT, "resources", "assets", "js");
+const FRONTEND_DIR = join(ROOT, "resources", "web", "src");
 const ORIGINAL_WEB_FILE = join(ROOT, "language", "original-web.txt");
 const TRANSLATE_FILE = join(ROOT, "language", "translate.json");
 const PUBLIC_WEB_DIR = join(ROOT, "public", "language", "web");
 const LANGUAGE_FIELDS = ["key", "zh", "zh-CHT", "en", "ko", "ja", "de", "fr", "id", "ru"];
-const EXCLUDED_TEMPLATE_FILES = new Set([
-    "resources/assets/js/pages/manage/components/MCPHelper.vue",
-]);
+// 开发验收用的预览页，文字不走翻译
+const EXCLUDED_TEMPLATE_FILES = new Set(["resources/web/src/ui/preview/UiKitPage.vue"]);
 const ACTUAL_SOURCE_ROOTS = [
     "app",
     "bootstrap/app.php",
@@ -32,8 +31,7 @@ const ACTUAL_SOURCE_ROOTS = [
     "config",
     "database",
     "electron",
-    "resources/assets/js",
-    "resources/assets/sass",
+    "resources/web/src",
     "resources/views",
     "routes",
     "bin",
@@ -46,12 +44,12 @@ const EXCLUDED_SOURCE_DIRECTORIES = new Set([
     ".git", "node_modules", "vendor", "ai-kb", "coverage", "dist", "build", "platforms", "plugins",
 ]);
 const BABEL_PLUGINS = [
+    "typescript",
     "classProperties",
     "classPrivateProperties",
     "classPrivateMethods",
     "decorators-legacy",
     "dynamicImport",
-    "jsx",
     "nullishCoalescingOperator",
     "objectRestSpread",
     "optionalChaining",
@@ -575,23 +573,16 @@ function scanPhpStrings(content, rel, result) {
     }
 }
 
-function extractTemplateTexts(content) {
-    let block;
-    try {
-        block = vueTemplateCompiler.parseComponent(content, { deindent: false }).template;
-    } catch {
-        return [];
-    }
-    if (!block) return [];
+// Vue 3 模板 AST 节点类型（@vue/compiler-core NodeTypes）
+const NODE_ELEMENT = 1;
+const NODE_TEXT = 2;
+const NODE_INTERPOLATION = 5;
 
-    let ast;
-    try {
-        ast = vueTemplateCompiler.compile(block.content, { outputSourceRange: true }).ast;
-    } catch {
-        return [];
-    }
-    if (!ast) return [];
-
+/**
+ * 找出模板里没走 $L 的中文可见文本
+ * 相邻的文本与插值合并为一段（如「共{{ n }}条」），插值部分不算可见文本
+ */
+function extractTemplateTexts(content, template) {
     const results = [];
     const visibleTextInfo = (raw) => {
         let text = "";
@@ -612,27 +603,31 @@ function extractTemplateTexts(content) {
         text = text.replace(/\s+/g, " ").trim();
         return text && firstChineseIndex !== -1 ? { text, firstChineseIndex } : null;
     };
-    const visited = new Set();
-    const visit = (node) => {
-        if (!node || visited.has(node)) return;
-        visited.add(node);
-        if (node.type === 2 || node.type === 3) {
-            const info = visibleTextInfo(node.text || "");
-            if (info) {
-                const nodeStart = typeof node.start === "number" ? node.start : 0;
-                results.push({ text: shortenText(info.text), offset: (block.start || 0) + nodeStart + info.firstChineseIndex });
-            }
-        }
-        for (const child of node.children || []) visit(child);
-        for (const condition of node.ifConditions || []) visit(condition.block);
-        for (const slot of Object.values(node.scopedSlots || {})) visit(slot);
+    const flush = (run) => {
+        if (!run.length || !run.some(node => node.type === NODE_TEXT)) return;
+        const start = run[0].loc.start.offset;
+        const info = visibleTextInfo(content.slice(start, run[run.length - 1].loc.end.offset));
+        if (info) results.push({ text: shortenText(info.text), offset: start + info.firstChineseIndex });
     };
-    visit(ast);
+    const visit = (node) => {
+        let run = [];
+        for (const child of node.children || []) {
+            if (child.type === NODE_TEXT || child.type === NODE_INTERPOLATION) {
+                run.push(child);
+                continue;
+            }
+            flush(run);
+            run = [];
+            if (child.type === NODE_ELEMENT) visit(child);
+        }
+        flush(run);
+    };
+    visit(template.ast);
     return results;
 }
 
 function scanFrontendSources() {
-    const files = collectFiles(FRONTEND_DIR, file => /\.(js|vue)$/.test(file));
+    const files = collectFiles(FRONTEND_DIR, file => /\.(ts|vue)$/.test(file) && !/\.(test|spec)\.ts$/.test(file));
     const result = {
         files,
         literalUsages: new Map(),
@@ -648,34 +643,25 @@ function scanFrontendSources() {
     for (const file of files) {
         const rel = normalizePath(relative(ROOT, file));
         const content = readFileSync(file, "utf8");
-        if (file.endsWith(".js")) {
+        if (file.endsWith(".ts")) {
             parseJavaScript(content, rel, 1, result);
             continue;
         }
 
-        let descriptor;
-        try {
-            descriptor = vueTemplateCompiler.parseComponent(content, { deindent: false });
-        } catch (error) {
-            result.parserWarnings.push(`${rel}:1 Vue SFC 解析失败：${error.message}`);
+        const { descriptor, errors } = parseSfc(content, { filename: rel });
+        if (errors.length) {
+            result.parserWarnings.push(`${rel}:1 Vue SFC 解析失败：${errors[0].message}`);
             continue;
         }
-        if (descriptor.script) {
-            const scriptOffset = content.indexOf(descriptor.script.content);
-            parseJavaScript(descriptor.script.content, rel, lineAt(content, Math.max(scriptOffset, 0)), result);
+        for (const block of [descriptor.script, descriptor.scriptSetup]) {
+            if (block) parseJavaScript(block.content, rel, block.loc.start.line, result);
         }
         if (descriptor.template) {
-            const templateOffset = content.indexOf(descriptor.template.content);
-            scanVueTemplateCalls(
-                descriptor.template.content,
-                rel,
-                lineAt(content, Math.max(templateOffset, 0)),
-                result,
-            );
-        }
-        if (!EXCLUDED_TEMPLATE_FILES.has(rel)) {
-            for (const item of extractTemplateTexts(content)) {
-                result.templateTexts.push({ rel, line: lineAt(content, item.offset), text: item.text });
+            scanVueTemplateCalls(descriptor.template.content, rel, descriptor.template.loc.start.line, result);
+            if (!EXCLUDED_TEMPLATE_FILES.has(rel)) {
+                for (const item of extractTemplateTexts(content, descriptor.template)) {
+                    result.templateTexts.push({ rel, line: lineAt(content, item.offset), text: item.text });
+                }
             }
         }
     }

@@ -1,0 +1,10 @@
+{
+    "extends": "@vue/tsconfig/tsconfig.json",
+    "compilerOptions": {
+        "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.e2e.tsbuildinfo",
+        "lib": ["ES2023", "DOM"],
+        "types": ["node"],
+        "noEmit": true
+    },
+    "include": ["tests/e2e/**/*.ts", "tests/e2e/**/*.mts"]
+}

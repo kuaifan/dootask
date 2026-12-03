@@ -14,7 +14,6 @@
     @if($style)
         <link rel="stylesheet" type="text/css" href="{{ $style }}">
     @endif
-    <link rel="stylesheet" type="text/css" href="{{ asset_main('css/iview.css') }}?v={{ $version }}">
     <link rel="stylesheet" type="text/css" href="{{ asset_main('css/loading.css') }}?v={{ $version }}">
     <script src="{{ asset_main('js/loading-theme.js') }}?v={{ $version }}"></script>
     <script>
@@ -36,7 +35,7 @@
 
 @extends('ie')
 <div id="app" data-preload="init">
-    <div class="app-view-loading no-dark-content">
+    <div class="app-view-loading">
         <div>
             <div>PAGE LOADING</div>
             <span></span>

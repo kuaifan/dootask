@@ -1,0 +1,667 @@
+/*
+ * Markdown 渲染结果的排版（GitHub 风格，颜色换成主题 token），以及：
+ * - 代码块：语言名 + 复制按钮，高亮配色见 tokens.css 的 --hljs-*（Markdown 编辑器 / 预览 .md-editor-preview 共用这组配色）
+ * - AI 回复：思考过程、采纳 / 忽略按钮、深链胶囊、流式未出字时的闪烁光标
+ * - 气泡里（.is-self 自己的气泡）正文改用 on-accent，表格保持正文色
+ */
+
+.markdown-body {
+    -ms-text-size-adjust: 100%;
+    -webkit-text-size-adjust: 100%;
+    margin: 0;
+    color: var(--color-text);
+    background-color: var(--color-surface);
+    font-family: -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif,"Apple Color Emoji","Segoe UI Emoji";
+    font-size: 16px;
+    line-height: 1.5;
+    word-wrap: break-word;
+}
+
+.markdown-body summary {
+    display: list-item;
+}
+
+.markdown-body [hidden] {
+    display: none !important;
+}
+
+.markdown-body a {
+    background-color: transparent;
+    color: var(--color-link);
+    text-decoration: none;
+}
+
+.markdown-body b,
+.markdown-body strong {
+    font-weight: var(--base-text-weight-semibold, 600);
+}
+
+.markdown-body h1 {
+    margin: .67em 0;
+    font-weight: var(--base-text-weight-semibold, 600);
+    padding-bottom: .3em;
+    font-size: 2em;
+    border-bottom: 1px solid var(--color-separator);
+}
+
+.markdown-body mark {
+    background-color: var(--color-warning-soft);
+    color: var(--color-text);
+}
+
+.markdown-body small {
+    font-size: 90%;
+}
+
+.markdown-body sub,
+.markdown-body sup {
+    font-size: 75%;
+    line-height: 0;
+    position: relative;
+    vertical-align: baseline;
+}
+
+.markdown-body sub {
+    bottom: -0.25em;
+}
+
+.markdown-body sup {
+    top: -0.5em;
+}
+
+.markdown-body img {
+    border-style: none;
+    max-width: 100%;
+    box-sizing: content-box;
+    background-color: var(--color-surface);
+}
+
+.markdown-body hr {
+    box-sizing: content-box;
+    overflow: hidden;
+    background: transparent;
+    border-bottom: 1px solid var(--color-separator);
+    height: .25em;
+    padding: 0;
+    margin: 24px 0;
+    background-color: var(--color-border);
+    border: 0;
+}
+
+.markdown-body [type=checkbox],
+.markdown-body [type=radio] {
+    box-sizing: border-box;
+    padding: 0;
+}
+
+.markdown-body a:hover {
+    text-decoration: underline;
+}
+
+.markdown-body hr::before {
+    display: table;
+    content: "";
+}
+
+.markdown-body hr::after {
+    display: table;
+    clear: both;
+    content: "";
+}
+
+.markdown-body table {
+    border-spacing: 0;
+    border-collapse: collapse;
+    display: block;
+    width: max-content;
+    max-width: 100%;
+    overflow: auto;
+}
+
+.markdown-body td,
+.markdown-body th {
+    padding: 0;
+}
+
+.markdown-body details summary {
+    cursor: pointer;
+}
+
+.markdown-body details:not([open])>*:not(summary) {
+    display: none !important;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+    margin-top: 24px;
+    margin-bottom: 16px;
+    font-weight: var(--base-text-weight-semibold, 600);
+    line-height: 1.25;
+}
+
+.markdown-body h2 {
+    font-weight: var(--base-text-weight-semibold, 600);
+    padding-bottom: .3em;
+    font-size: 1.5em;
+    border-bottom: 1px solid var(--color-separator);
+}
+
+.markdown-body h3 {
+    font-weight: var(--base-text-weight-semibold, 600);
+    font-size: 1.25em;
+}
+
+.markdown-body h4 {
+    font-weight: var(--base-text-weight-semibold, 600);
+    font-size: 1em;
+}
+
+.markdown-body h5 {
+    font-weight: var(--base-text-weight-semibold, 600);
+    font-size: .875em;
+}
+
+.markdown-body h6 {
+    font-weight: var(--base-text-weight-semibold, 600);
+    font-size: .85em;
+    color: var(--color-text-2);
+}
+
+.markdown-body p {
+    margin-top: 0;
+    margin-bottom: 10px;
+}
+
+.markdown-body blockquote {
+    margin: 0;
+    padding: 0 1em;
+    color: var(--color-text-2);
+    border-left: .25em solid var(--color-border);
+}
+
+.markdown-body ul,
+.markdown-body ol {
+    margin-top: 0;
+    margin-bottom: 0;
+    padding-left: 2em;
+}
+
+.markdown-body ol ol,
+.markdown-body ul ol {
+    list-style-type: lower-roman;
+}
+
+.markdown-body ul ul ol,
+.markdown-body ul ol ol,
+.markdown-body ol ul ol,
+.markdown-body ol ol ol {
+    list-style-type: lower-alpha;
+}
+
+.markdown-body dd {
+    margin-left: 0;
+}
+
+.markdown-body pre {
+    margin-top: 0;
+    margin-bottom: 0;
+    font-family: ui-monospace,SFMono-Regular,SF Mono,Menlo,Consolas,Liberation Mono,monospace;
+    font-size: 12px;
+    word-wrap: normal;
+}
+
+.markdown-body::before {
+    display: table;
+    content: "";
+}
+
+.markdown-body::after {
+    display: table;
+    clear: both;
+    content: "";
+}
+
+.markdown-body>*:first-child {
+    margin-top: 0 !important;
+}
+
+.markdown-body>*:last-child {
+    margin-bottom: 0 !important;
+}
+
+.markdown-body a:not([href]) {
+    color: inherit;
+    text-decoration: none;
+}
+
+.markdown-body p,
+.markdown-body blockquote,
+.markdown-body ul,
+.markdown-body ol,
+.markdown-body dl,
+.markdown-body table,
+.markdown-body pre,
+.markdown-body details {
+    margin-top: 0;
+    margin-bottom: 16px;
+}
+
+.markdown-body blockquote>:first-child {
+    margin-top: 0;
+}
+
+.markdown-body blockquote>:last-child {
+    margin-bottom: 0;
+}
+
+.markdown-body h1 tt,
+.markdown-body h1 code,
+.markdown-body h2 tt,
+.markdown-body h2 code,
+.markdown-body h3 tt,
+.markdown-body h3 code,
+.markdown-body h4 tt,
+.markdown-body h4 code,
+.markdown-body h5 tt,
+.markdown-body h5 code,
+.markdown-body h6 tt,
+.markdown-body h6 code {
+    padding: 0 .2em;
+    font-size: inherit;
+}
+
+.markdown-body summary h1,
+.markdown-body summary h2,
+.markdown-body summary h3,
+.markdown-body summary h4,
+.markdown-body summary h5,
+.markdown-body summary h6 {
+    display: inline-block;
+}
+
+.markdown-body summary h1,
+.markdown-body summary h2 {
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.markdown-body div>ol:not([type]) {
+    list-style-type: decimal;
+}
+
+.markdown-body ul ul,
+.markdown-body ul ol,
+.markdown-body ol ol,
+.markdown-body ol ul {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+.markdown-body li>p {
+    margin-top: 16px;
+}
+
+.markdown-body li+li {
+    margin-top: .25em;
+}
+
+.markdown-body dl {
+    padding: 0;
+}
+
+.markdown-body dl dt {
+    padding: 0;
+    margin-top: 16px;
+    font-size: 1em;
+    font-style: italic;
+    font-weight: var(--base-text-weight-semibold, 600);
+}
+
+.markdown-body dl dd {
+    padding: 0 16px;
+    margin-bottom: 16px;
+}
+
+.markdown-body table th {
+    font-weight: var(--base-text-weight-semibold, 600);
+}
+
+.markdown-body table th,
+.markdown-body table td {
+    padding: 6px 13px;
+    border: 1px solid var(--color-border);
+}
+
+.markdown-body table tr {
+    background-color: var(--color-surface);
+    border-top: 1px solid var(--color-separator);
+}
+
+.markdown-body table tr:nth-child(2n) {
+    background-color: var(--color-surface-2);
+}
+
+.markdown-body table img {
+    background-color: transparent;
+}
+
+.markdown-body code,
+.markdown-body tt {
+    padding: .2em .4em;
+    margin: 0;
+    font-size: 85%;
+    white-space: break-spaces;
+    background-color: var(--color-fill-pressed);
+    border-radius: 6px;
+}
+
+.markdown-body code br,
+.markdown-body tt br {
+    display: none;
+}
+
+.markdown-body del code {
+    text-decoration: inherit;
+}
+
+.markdown-body pre code {
+    font-size: 100%;
+}
+
+.markdown-body pre>code {
+    padding: 0;
+    margin: 0;
+    word-break: normal;
+    white-space: pre;
+    background: transparent;
+    border: 0;
+}
+
+.markdown-body pre {
+    padding: 16px;
+    overflow: auto;
+    font-size: 85%;
+    line-height: 1.45;
+    border-radius: 6px;
+}
+
+.markdown-body pre code,
+.markdown-body pre tt {
+    display: inline;
+    max-width: auto;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+    line-height: inherit;
+    word-wrap: normal;
+    background-color: transparent;
+    border: 0;
+}
+
+/* —— 本项目的调整 —— */
+.markdown-body {
+    overflow: auto;
+    background-color: transparent;
+    color: var(--color-text);
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: break-word;
+}
+
+.markdown-body p {
+    white-space: pre-wrap;
+}
+
+.markdown-body ol {
+    list-style-type: decimal;
+}
+
+.markdown-body ul {
+    list-style-type: disc;
+}
+
+.markdown-body pre {
+    background-color: var(--color-surface);
+}
+
+.markdown-body pre code {
+    line-height: 1.65;
+}
+
+.markdown-body table th,
+.markdown-body table td {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.markdown-body .image-box {
+    display: inline-block;
+    max-width: 100%;
+}
+
+.markdown-body .image-box img {
+    max-height: 220px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.markdown-body.is-self {
+    color: var(--color-on-accent);
+}
+
+.markdown-body.is-self table {
+    color: var(--color-text);
+}
+
+/* 代码块 */
+.markdown-body .code-block {
+    position: relative;
+    padding-top: 24px;
+}
+
+.markdown-body .code-block-header {
+    position: absolute;
+    top: 5px;
+    right: 0;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 0 16px;
+    color: var(--color-text-4);
+}
+
+.markdown-body .code-block-copy {
+    cursor: pointer;
+    user-select: none;
+}
+
+.markdown-body .code-block-copy:hover {
+    color: var(--color-primary);
+}
+
+.markdown-body code.hljs {
+    display: block;
+    overflow-x: auto;
+    padding: 0;
+    background: var(--color-surface);
+    color: var(--color-text);
+}
+
+.markdown-body code.hljs::-webkit-scrollbar {
+    height: 4px;
+}
+
+:is(.markdown-body, .md-editor-preview) .hljs-comment,
+:is(.markdown-body, .md-editor-preview) .hljs-quote {
+    color: var(--hljs-comment);
+    font-style: italic;
+}
+
+:is(.markdown-body, .md-editor-preview) .hljs-doctag,
+:is(.markdown-body, .md-editor-preview) .hljs-formula,
+:is(.markdown-body, .md-editor-preview) .hljs-keyword {
+    color: var(--hljs-keyword);
+}
+
+:is(.markdown-body, .md-editor-preview) .hljs-deletion,
+:is(.markdown-body, .md-editor-preview) .hljs-name,
+:is(.markdown-body, .md-editor-preview) .hljs-section,
+:is(.markdown-body, .md-editor-preview) .hljs-selector-tag,
+:is(.markdown-body, .md-editor-preview) .hljs-subst {
+    color: var(--hljs-name);
+}
+
+:is(.markdown-body, .md-editor-preview) .hljs-literal {
+    color: var(--hljs-literal);
+}
+
+:is(.markdown-body, .md-editor-preview) .hljs-addition,
+:is(.markdown-body, .md-editor-preview) .hljs-attribute,
+:is(.markdown-body, .md-editor-preview) .hljs-meta .hljs-string,
+:is(.markdown-body, .md-editor-preview) .hljs-regexp,
+:is(.markdown-body, .md-editor-preview) .hljs-string {
+    color: var(--hljs-string);
+}
+
+:is(.markdown-body, .md-editor-preview) .hljs-attr,
+:is(.markdown-body, .md-editor-preview) .hljs-number,
+:is(.markdown-body, .md-editor-preview) .hljs-selector-attr,
+:is(.markdown-body, .md-editor-preview) .hljs-selector-class,
+:is(.markdown-body, .md-editor-preview) .hljs-selector-pseudo,
+:is(.markdown-body, .md-editor-preview) .hljs-template-variable,
+:is(.markdown-body, .md-editor-preview) .hljs-type,
+:is(.markdown-body, .md-editor-preview) .hljs-variable {
+    color: var(--hljs-variable);
+}
+
+:is(.markdown-body, .md-editor-preview) .hljs-bullet,
+:is(.markdown-body, .md-editor-preview) .hljs-link,
+:is(.markdown-body, .md-editor-preview) .hljs-meta,
+:is(.markdown-body, .md-editor-preview) .hljs-selector-id,
+:is(.markdown-body, .md-editor-preview) .hljs-symbol,
+:is(.markdown-body, .md-editor-preview) .hljs-title {
+    color: var(--hljs-title);
+}
+
+:is(.markdown-body, .md-editor-preview) .hljs-built_in,
+:is(.markdown-body, .md-editor-preview) .hljs-class .hljs-title,
+:is(.markdown-body, .md-editor-preview) .hljs-title.class_ {
+    color: var(--hljs-built-in);
+}
+
+:is(.markdown-body, .md-editor-preview) .hljs-emphasis {
+    font-style: italic;
+}
+
+:is(.markdown-body, .md-editor-preview) .hljs-strong {
+    font-weight: 700;
+}
+
+:is(.markdown-body, .md-editor-preview) .hljs-link {
+    text-decoration: underline;
+}
+
+.markdown-body .katex-block {
+    padding: 10px;
+    border-radius: 6px;
+}
+
+/* 思考过程 */
+.markdown-body .reasoning {
+    margin: 0 0 12px;
+    padding-left: 13px;
+    border-left: 2px solid var(--color-fill-pressed);
+    line-height: 26px;
+}
+
+.markdown-body .reasoning-label {
+    margin-bottom: 4px;
+    opacity: 0.9;
+}
+
+.markdown-body .reasoning-content {
+    opacity: 0.5;
+}
+
+.markdown-body .reasoning-content > p:last-child {
+    margin-bottom: 0;
+}
+
+/* AI 建议按钮、深链胶囊 */
+.markdown-body .ai-actions {
+    display: inline-flex;
+    gap: 4px;
+}
+
+.markdown-body .ai-actions a {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 4px;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.markdown-body .ai-actions .ai-apply {
+    color: var(--color-success);
+}
+
+.markdown-body .ai-actions .ai-dismiss {
+    color: var(--color-text-3);
+}
+
+.markdown-body .ai-status {
+    display: inline-block;
+    margin-left: 8px;
+    color: var(--color-text-3);
+}
+
+.markdown-body .deeplink-chip {
+    margin: 0 1px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--color-link) 8%, transparent);
+    color: var(--color-link);
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.markdown-body .deeplink-chip:hover {
+    background: color-mix(in srgb, var(--color-link) 16%, transparent);
+}
+
+/* 流式消息还没出字 */
+.markdown-body .input-blink {
+    position: relative;
+    width: 10px;
+    height: 20px;
+}
+
+.markdown-body .input-blink::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    width: 2px;
+    height: 16px;
+    transform: translateY(-50%);
+    animation: markdown-blink 1.2s infinite steps(1, start);
+}
+
+@keyframes markdown-blink {
+    0%,
+    100% {
+        background-color: currentColor;
+    }
+
+    50% {
+        background-color: transparent;
+    }
+}
