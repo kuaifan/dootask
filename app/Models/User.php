@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Exceptions\ApiException;
+use App\Module\AccessToken;
+use App\Module\AppToken;
 use App\Module\Base;
 use App\Module\Doo;
 use App\Module\Apps;
@@ -821,6 +823,13 @@ class User extends AbstractModel
      */
     public static function generateToken($userinfo, $refresh = false)
     {
+        $delegate = AppToken::current() ?? AccessToken::current();
+        if ($delegate !== null) {
+            // 应用令牌、访问令牌请求只拿回请求用的令牌，不刷新也不交出登录 token
+            unset($userinfo->encrypt);
+            unset($userinfo->password);
+            return $userinfo->token = $delegate['token'];
+        }
         if (!$refresh) {
             if (Doo::userId() != $userinfo->userid
                 || Doo::userEmail() != $userinfo->email

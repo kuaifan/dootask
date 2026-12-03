@@ -4,6 +4,8 @@ namespace App\Http\Middleware;
 
 @error_reporting(E_ALL & ~E_NOTICE & ~E_WARNING);
 
+use App\Module\AccessToken;
+use App\Module\AppToken;
 use App\Module\Base;
 use App\Module\Doo;
 use App\Services\RequestContext;
@@ -27,6 +29,18 @@ class WebApi
 
         // 更新请求的基本URL
         RequestContext::updateBaseUrl($request);
+
+        // 应用令牌：校验接口权限，并以令牌对应的用户身份继续
+        $appToken = AppToken::fromRequest($request);
+        if ($appToken !== '' && $request->is('api/*')) {
+            AppToken::authorize($appToken, $request->path());
+        }
+
+        // 个人访问令牌：以令牌主人的身份继续（帐号安全相关接口除外）
+        $accessToken = AccessToken::fromRequest($request);
+        if ($accessToken !== '' && $request->is('api/*')) {
+            AccessToken::authorize($accessToken, $request->path());
+        }
 
         // 加载Doo类
         Doo::load();
@@ -58,6 +72,13 @@ class WebApi
 
         // 执行下一个中间件
         $response = $next($request);
+
+        // 应用令牌、访问令牌请求不交出背后的登录 token，响应里出现的换回请求用的令牌
+        $delegate = AppToken::current() ?? AccessToken::current();
+        if ($delegate !== null && $delegate['user_token'] !== '' && $content = $response->getContent()) {
+            $userToken = $delegate['user_token'];
+            $response->setContent(str_replace([$userToken, str_replace('/', '\/', $userToken)], $delegate['token'], $content));
+        }
 
         // 加密返回内容
         if ($encrypt['client_type'] === 'pgp' && $content = $response->getContent()) {

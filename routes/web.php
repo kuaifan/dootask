@@ -19,8 +19,12 @@ use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\ComplaintController;
 use App\Http\Controllers\Api\SearchController;
 use App\Http\Controllers\Api\AppsController;
+use App\Http\Controllers\Api\AccesstokenController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\EmployeeController;
+use App\Http\Controllers\Api\ProactiveController;
+use App\Http\Controllers\Api\MemoryController;
 use App\Http\Controllers\Api\ProjectTaskHandoffController;
 
 /*
@@ -51,6 +55,14 @@ Route::prefix('api')->middleware(['webapi'])->group(function () {
     Route::any('project/{method}',                      ProjectController::class);
     Route::any('project/{method}/{action}',             ProjectController::class);
     Route::any('projecttaskhandoff/{method}',              ProjectTaskHandoffController::class);
+    // AI 员工
+    Route::any('employee/{method}',                     EmployeeController::class);
+    Route::any('employee/{method}/{action}',            EmployeeController::class);
+    // AI 关注与记忆
+    Route::any('memory/{method}',                       MemoryController::class);
+    // AI 主动消息
+    Route::any('proactive/{method}',                    ProactiveController::class);
+    Route::any('proactive/{method}/{action}',           ProactiveController::class);
     // 仪表盘
     Route::any('dashboard/{method}',                    DashboardController::class);
     Route::any('dashboard/{method}/{action}',           DashboardController::class);
@@ -88,6 +100,8 @@ Route::prefix('api')->middleware(['webapi'])->group(function () {
     // 应用相关
     Route::any('apps/{method}',                         AppsController::class);
     Route::any('apps/{method}/{action}',                AppsController::class);
+
+    Route::any('accesstoken/{method}',                  AccesstokenController::class);
     // 测试
     Route::any('test/{method}',                         TestController::class);
     Route::any('test/{method}/{action}',                TestController::class);
@@ -95,11 +109,18 @@ Route::prefix('api')->middleware(['webapi'])->group(function () {
 
 /**
  * WebDAV 协议入口（必须位于页面兜底路由之前）
+ * 每个请求走 Basic Auth，不需要 Session/Cookie/CSRF（Finder 列目录逐条目请求，省去每次开 Session）
  */
 Route::match([
     'OPTIONS', 'PROPFIND', 'PROPPATCH', 'HEAD', 'GET', 'PUT',
     'MKCOL', 'COPY', 'MOVE', 'DELETE', 'LOCK', 'UNLOCK',
-], 'dav/{path?}', WebDavProtocolController::class)->where('path', '.*');
+], 'dav/{path?}', WebDavProtocolController::class)->where('path', '.*')->withoutMiddleware([
+    \Illuminate\Cookie\Middleware\EncryptCookies::class,
+    \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+    \Illuminate\Session\Middleware\StartSession::class,
+    \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+    \Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class,
+]);
 
 /**
  * 页面

@@ -59,7 +59,6 @@ return [
     ],
 
     // 在线授权：appstore 授权中心地址（OnlineLicense；默认中央，测试可指向 dev appstore）
-    // [调试中] 临时指向本地 dev appstore，发版前改回 'https://appstore.dootask.com'
     'online_license_appstore_url' => env('ONLINE_LICENSE_APPSTORE_URL', 'https://appstore.dootask.com'),
 
     // 在线授权：租约剩余不足该天数时触发续期（OnlineLicense）
@@ -70,5 +69,20 @@ return [
 
     // 在线授权：冻结（租约过期）后到吊销的宽限天数（OnlineLicense）
     'online_license_grace_days' => env('ONLINE_LICENSE_GRACE_DAYS', 14),
+
+    // 应用最低版本：低于这里登记版本的应用不打开窗口、不加载扩展，提示需要更新（appid => 版本号）
+    // 官方应用改用新协议发版后，在这里登记对应版本
+    'app_min_versions' => [
+        'ai' => '0.7.0',
+        'approve' => '0.3.0',
+        'asset-hub' => '0.2.0',
+        'crm' => '0.2.0',
+        'kpi' => '0.2.0',
+        'mcp' => '0.2.0',
+        'memos' => '0.29.5',
+        'okr' => '0.7.0',
+        'payslip' => '0.2.0',
+        'search' => '29.9.1',
+    ],
 
 ];

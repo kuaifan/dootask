@@ -125,30 +125,33 @@ class TodoRemindTest extends TestCase
         $this->assertTrue($this->remindGateAllow($dialog, 'open', $member->userid, [$owner->userid]));     // open→放行
     }
 
-    public function test_build_remind_text_produces_mention_spans()
+    public function test_build_remind_msg_has_mentions()
     {
         $a = $this->makeUser('rt_a@test.local');
         $b = $this->makeUser('rt_b@test.local');
 
-        $text = TodoRemindTask::buildRemindText([$a->userid, $b->userid]);
+        $msg = TodoRemindTask::buildRemindMsg([$a->userid, $b->userid]);
 
-        $this->assertStringContainsString("<span class=\"mention user\" data-id=\"{$a->userid}\">@{$a->nickname}</span>", $text);
-        $this->assertStringContainsString("<span class=\"mention user\" data-id=\"{$b->userid}\">@{$b->nickname}</span>", $text);
-        $this->assertStringContainsString('你有一条待办到提醒时间啦', $text);
+        $this->assertSame('content', $msg['type']);
+        $this->assertSame('你有一条待办到提醒时间啦', $msg['content'][0]['content']);
+        $this->assertEquals([
+            ['userid' => $a->userid, 'nickname' => $a->nickname],
+            ['userid' => $b->userid, 'nickname' => $b->nickname],
+        ], $msg['mentions']);
     }
 
-    public function test_msg_join_group_extracts_text_mention_from_spans()
+    public function test_msg_join_group_extracts_template_mentions()
     {
         $owner = $this->makeUser('tx_o@test.local');
         $a = $this->makeUser('tx_a@test.local');
         $b = $this->makeUser('tx_b@test.local');
-        $dialog = WebSocketDialog::createGroup('Test_text_mention', [$owner->userid, $a->userid, $b->userid], 'user', $owner->userid)->fresh();
+        $dialog = WebSocketDialog::createGroup('Test_template_mention', [$owner->userid, $a->userid, $b->userid], 'user', $owner->userid)->fresh();
 
         $msg = new \App\Models\WebSocketDialogMsg();
         $msg->dialog_id = $dialog->id;
         $msg->userid = $owner->userid;
-        $msg->type = 'text';
-        $msg->msg = ['text' => TodoRemindTask::buildRemindText([$a->userid, $b->userid])];
+        $msg->type = 'template';
+        $msg->msg = TodoRemindTask::buildRemindMsg([$a->userid, $b->userid]);
 
         $result = $msg->msgJoinGroup($dialog);
         $mentions = array_map('intval', $result['mentions']);

@@ -170,11 +170,12 @@ class Report extends AbstractModel
      * @param $type
      * @param $offset
      * @param Carbon|null $time
+     * @param User|null $user 不传取当前登录用户
      * @return string
      */
-    public static function generateSign($type, $offset, Carbon $time = null): string
+    public static function generateSign($type, $offset, ?Carbon $time = null, ?User $user = null): string
     {
-        $user = User::auth();
+        $user = $user ?: User::auth();
         $now_dt = $time === null ? Carbon::now() : $time;
         $time_s = match ($type) {
             Report::WEEKLY => function() use ($now_dt, $offset) {

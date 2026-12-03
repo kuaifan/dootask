@@ -41,8 +41,26 @@ class DooSo
                 char* pgpEncrypt(char* plainText, char* publicKey);
                 char* pgpDecrypt(char* cipherText, char* privateKey, char* passphrase);
             EOF, "/usr/lib/doo/doo.so");
-        $this->so->initialize("/var/www", $token, $language);
+        $this->so->initialize("/var/www", self::validToken($token), $language);
         return $this->so;
+    }
+
+    /**
+     * 令牌格式不对时返回 null（当作未登录）
+     * - doo.so 解码令牌时，base64url 解出的长度不是 8 的倍数会 panic，整个 worker 进程随之退出；任何人带个非法令牌就能打崩，所以调用前先校验
+     * @param mixed $token
+     * @return string|null
+     */
+    private static function validToken(mixed $token): ?string
+    {
+        if (!is_string($token) || !preg_match('/^[A-Za-z0-9_-]+$/', $token)) {
+            return null;
+        }
+        $bytes = base64_decode(strtr($token, '-_', '+/'), true);
+        if ($bytes === false || $bytes === '' || strlen($bytes) % 8 !== 0) {
+            return null;
+        }
+        return $token;
     }
 
     /**
@@ -231,8 +249,10 @@ class DooSo
      */
     public function tokenDecode($token): array
     {
-        $array = Base::json2array(self::string($this->so->tokenDecode($token)));
-        $array['expired_at'] = $array['expired_at'] === 'forever' ? null : $array['expired_at'];
+        $token = self::validToken($token);
+        $array = $token === null ? [] : Base::json2array(self::string($this->so->tokenDecode($token)));
+        $expiredAt = $array['expired_at'] ?? null;
+        $array['expired_at'] = $expiredAt === 'forever' ? null : $expiredAt;
         return $array;
     }
 

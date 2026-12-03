@@ -105,7 +105,6 @@ class SystemController extends AbstractController
                     'file_upload_limit',
                     'unclaimed_task_reminder',
                     'unclaimed_task_reminder_time',
-                    'task_ai_auto_analyze',
                     'department_owner_project_view',
                     'project_task_handoff',
                     'project_task_handoff_role',
@@ -172,7 +171,6 @@ class SystemController extends AbstractController
             'file_upload_limit' => '',
             'unclaimed_task_reminder' => 'close',
             'unclaimed_task_reminder_time' => '',
-            'task_ai_auto_analyze' => 'open',
             'department_owner_project_view' => 'open',
         ];
         foreach ($defaults as $key => $default) {
@@ -464,6 +462,8 @@ class SystemController extends AbstractController
                 $all['key'] = md5(Base::generatePassword(32));
                 $all['face_key'] = md5(Base::generatePassword(32));
             } else {
+                // 人脸识别机的密钥不经前端，沿用已保存的值，避免每次保存都重新生成
+                $all['face_key'] = Base::setting('checkinSetting')['face_key'] ?? '';
                 $botUser = User::botGetOrCreate('check-in');
                 if (!$botUser) {
                     return Base::retError('创建签到机器人失败');
@@ -1118,7 +1118,7 @@ class SystemController extends AbstractController
                     'title' => '...',
                     'path' => substr(substr($path, 0, -1), 0, strripos(substr($path, 0, -1), '/')),
                     'url' => '',
-                    'thumb' => Base::fillUrl('images/other/dir.png'),
+                    'thumb' => Base::fillUrl('images/other/dir.svg'),
                     'inode' => 0,
                 ];
             }
@@ -1135,7 +1135,7 @@ class SystemController extends AbstractController
                     'title' => $filename,
                     'path' => $pathTemp,
                     'url' => Base::fillUrl($pathTemp),
-                    'thumb' => Base::fillUrl('images/other/dir.png'),
+                    'thumb' => Base::fillUrl('images/other/dir.svg'),
                     'inode' => filemtime($v),
                 ];
             } elseif (!Base::isThumb($filename)) {
@@ -1461,7 +1461,6 @@ class SystemController extends AbstractController
                 ];
                 WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
                     'type' => 'content',
-                    'title' => $content[0]['content'],
                     'content' => $content,
                 ], $botUser->userid, true, false, true);
                 return;
@@ -1479,12 +1478,12 @@ class SystemController extends AbstractController
             $res = $export->store($filePath . "/" . $fileName);
             if ($res != 1) {
                 $content[] = [
-                    'content' => "导出失败，{$fileName}！",
+                    'content' => '导出失败，(*)！',
+                    'args' => [$fileName],
                     'style' => 'color: #ff0000;',
                 ];
                 WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
                     'type' => 'content',
-                    'title' => $content[0]['content'],
                     'content' => $content,
                 ], $botUser->userid, true, false, true);
                 return;
@@ -1519,7 +1518,6 @@ class SystemController extends AbstractController
                 ];
                 WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
                     'type' => 'content',
-                    'title' => $content[0]['content'],
                     'content' => $content,
                 ], $botUser->userid, true, false, true);
             }

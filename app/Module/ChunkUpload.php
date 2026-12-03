@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\Redis;
  * Redis key:
  *   upload:{upload_id}                  → JSON 元数据  (TTL 24h)
  *   upload:{upload_id}:chunks           → SET 已收分片 index  (TTL 24h)
- *   upload:hash:{userid}:{hash}         → upload_id 反查（续传 / 同 hash 复用） (TTL 24h)
+ *   upload:hash:{userid}:{hash}:{target} → upload_id 反查（续传：同文件发到同一目标才复用） (TTL 24h)
  *
  * 磁盘：
  *   uploads/tmp/chunks/{userid}/{upload_id}/{index}
@@ -40,7 +40,8 @@ class ChunkUpload
     /**
      * 启动上传。
      *   - 同用户同 hash 命中 files 表 → 秒传
-     *   - 同用户同 hash 命中 upload 反查 → 续传
+     *   - 同用户同文件发到同一目标（场景、文件名、场景参数都相同）命中 upload 反查 → 续传；
+     *     目标不同必须开新会话：合并时按会话里的参数入库，复用会发到旧目标
      *   - 否则新建 upload_id
      *
      * @param User $user
@@ -88,8 +89,8 @@ class ChunkUpload
             return Base::retSuccess('success', $hit);
         }
 
-        // 2) 续传：同用户同 hash 有未完成上传
-        $reuseKey = self::keyHashIndex($user->userid, $hash);
+        // 2) 续传：同用户同文件同目标有未完成上传
+        $reuseKey = self::keyReuse($user->userid, $hash, $size, $name, $scene, $sceneParams);
         $existingId = Redis::get($reuseKey);
         if ($existingId) {
             $meta = self::loadMeta($existingId);
@@ -164,7 +165,7 @@ class ChunkUpload
         Redis::sadd(self::keyChunks($uploadId), $index);
         Redis::expire(self::keyChunks($uploadId), self::STATE_TTL);
         Redis::expire(self::keyMeta($uploadId), self::STATE_TTL);
-        Redis::expire(self::keyHashIndex($user->userid, $meta['hash']), self::STATE_TTL);
+        Redis::expire(self::keyReuseOf($meta), self::STATE_TTL);
 
         return Base::retSuccess('success', [
             'upload_id' => $uploadId,
@@ -233,7 +234,7 @@ class ChunkUpload
             $result = self::dispatch($user, $meta, $mergedPath);
 
             // 清理（无论成功失败都清，失败用户重新启 upload）
-            self::cleanup($user->userid, $uploadId, $meta['hash']);
+            self::cleanup($uploadId, $meta);
 
             return $result;
         }, 60000, 60000);
@@ -248,20 +249,18 @@ class ChunkUpload
         if (!$meta || intval($meta['userid'] ?? 0) !== $user->userid) {
             return;
         }
-        self::cleanup($user->userid, $uploadId, $meta['hash'] ?? '');
+        self::cleanup($uploadId, $meta);
     }
 
     /**
      * 清理一个 upload_id 的所有状态。
      */
-    public static function cleanup(int $userid, string $uploadId, string $hash = ''): void
+    public static function cleanup(string $uploadId, array $meta): void
     {
         Redis::del(self::keyMeta($uploadId));
         Redis::del(self::keyChunks($uploadId));
-        if ($hash) {
-            Redis::del(self::keyHashIndex($userid, $hash));
-        }
-        $dir = self::chunkDir($userid, $uploadId);
+        Redis::del(self::keyReuseOf($meta));
+        $dir = self::chunkDir($meta['userid'], $uploadId);
         if (is_dir($dir)) {
             Base::deleteDirAndFile($dir);
         }
@@ -470,9 +469,32 @@ class ChunkUpload
         return "upload:{$uploadId}:chunks";
     }
 
-    protected static function keyHashIndex(int $userid, string $hash): string
+    /**
+     * 续传反查 key：文件和目标都相同才命中
+     */
+    protected static function keyReuse(int $userid, string $hash, int $size, string $name, string $scene, array $sceneParams): string
     {
-        return "upload:hash:{$userid}:{$hash}";
+        self::sortKeys($sceneParams);
+        $target = md5(json_encode([$size, $name, $scene, $sceneParams], JSON_UNESCAPED_UNICODE));
+        return "upload:hash:{$userid}:{$hash}:{$target}";
+    }
+
+    protected static function keyReuseOf(array $meta): string
+    {
+        return self::keyReuse($meta['userid'], $meta['hash'], $meta['size'], $meta['name'], $meta['scene'], $meta['scene_params']);
+    }
+
+    /**
+     * 递归按键排序：参数顺序不同不算不同目标
+     */
+    protected static function sortKeys(array &$data): void
+    {
+        ksort($data);
+        foreach ($data as &$value) {
+            if (is_array($value)) {
+                self::sortKeys($value);
+            }
+        }
     }
 
     protected static function chunkDir(int $userid, string $uploadId): string

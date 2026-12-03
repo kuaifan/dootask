@@ -45,7 +45,7 @@ class DavFile extends File
 
     public function getSize()
     {
-        return intval($this->file->size);
+        return $this->files->size($this->file);
     }
 
     public function getETag()

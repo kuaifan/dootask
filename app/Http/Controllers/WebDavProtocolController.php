@@ -6,6 +6,7 @@ use App\Models\WebDavOperationLog;
 use App\Services\RequestContext;
 use App\Services\WebDav\WebDavAuthenticator;
 use App\Services\WebDav\WebDavConfig;
+use App\Services\WebDav\WebDavMetadataFile;
 use App\Services\WebDav\WebDavServerFactory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -17,6 +18,11 @@ class WebDavProtocolController extends Controller
 {
     public function __invoke(Request $request, string $path = ''): Response
     {
+        // Finder 对每个条目都会探测 ._* 元数据文件，这类文件不存储，免认证直接 404 且不记审计日志
+        if (in_array($request->getMethod(), ['PROPFIND', 'GET', 'HEAD'], true) && WebDavMetadataFile::matchesPath($path)) {
+            return response('', 404);
+        }
+
         $startedAt = microtime(true);
         RequestContext::set('start_time', $startedAt);
         $requestId = RequestContext::getCurrentRequestId();

@@ -7,6 +7,7 @@ use Request;
 use Redirect;
 use Cache;
 use Carbon\Carbon;
+use App\Module\AiEmployee\EmployeeService;
 use App\Tasks\PushTask;
 use App\Module\AI;
 use App\Module\Doo;
@@ -18,7 +19,6 @@ use App\Module\Timer;
 use App\Models\Setting;
 use App\Module\Extranet;
 use App\Module\TimeRange;
-use App\Module\MsgTool;
 use App\Models\FileContent;
 use App\Models\ProjectTask;
 use App\Models\ProjectTaskUser;
@@ -36,6 +36,7 @@ use App\Models\WebSocketDialogSession;
 use App\Models\UserRecentItem;
 use App\Services\CollaborationFileService;
 use App\Module\Table\OnlineData;
+use App\Module\LongText;
 use App\Module\Manticore\ManticoreMsg;
 use Hhxsv5\LaravelS\Swoole\Task\Task;
 
@@ -136,6 +137,7 @@ class DialogController extends AbstractController
         if (count($list) < $take && Base::judgeClientVersion("0.21.60")) {
             $users = User::select(User::$basicField)
                 ->searchByKeyword($key)
+                ->whereNotIn('userid', EmployeeService::hiddenBotIds($user))
                 ->orderBy('userid')
                 ->take($take - count($list))
                 ->get();
@@ -256,7 +258,7 @@ class DialogController extends AbstractController
      */
     public function user()
     {
-        User::auth();
+        $user = User::auth();
         //
         $dialog_id = intval(Request::input('dialog_id'));
         $getuser = intval(Request::input('getuser', 0));
@@ -268,8 +270,10 @@ class DialogController extends AbstractController
             $array = array_filter($data->toArray(), function ($item) {
                 return $item['userid'] > 0;
             });
+            $unmentionable = $dialog->type === 'group' ? EmployeeService::hiddenBotIds($user, true) : [];
             foreach ($array as &$item) {
                 $item['online'] = $item['bot'] || OnlineData::live($item['userid']) > 0;
+                $item['mentionable'] = !in_array($item['userid'], $unmentionable);
             }
         } else {
             $data = WebSocketDialogUser::select(['web_socket_dialog_users.*', 'users.bot'])
@@ -413,7 +417,8 @@ class DialogController extends AbstractController
         //
         $add = null;
         $res = WebSocketDialogMsg::sendMsg(null, $dialog->id, 'notice', [
-            'notice' => $user->nickname . " 查看了 " . $dialogUser->nickname . " 的联系电话"
+            'notice' => '(*)查看了(*)的联系电话',
+            'args' => [$user->nickname, $dialogUser->nickname],
         ]);
         if (Base::isSuccess($res)) {
             $add = $res['data'];
@@ -591,7 +596,9 @@ class DialogController extends AbstractController
         //
         if ($list->isNotEmpty()) {
             $list->transform(function (WebSocketDialogMsg $item) {
-                $item->todo_done = $item->isTodoDone();
+                foreach ($item->todoState() as $key => $value) {
+                    $item->$key = $value;
+                }
                 $item->next_id = 0;
                 $item->prev_id = 0;
                 return $item;
@@ -790,19 +797,31 @@ class DialogController extends AbstractController
                 $item->readSuccess($user->userid);
                 $dialogIds[$item->dialog_id] = $item->dialog_id;
                 if ($ids[$item->id] == $item->dialog_id) {
-                    $markIds[$item->dialog_id] = min($item->id, $markIds[$item->dialog_id] ?? 0);
+                    // AI 私聊的分段各自已读：只标记同一分段里之后的消息
+                    $key = $item->dialog_id . ':' . intval($item->session_id);
+                    $markIds[$key] = min($item->id, $markIds[$key] ?? $item->id);
                 }
             }
         });
         //
-        foreach ($markIds as $dialogId => $msgId) {
-            WebSocketDialogMsgRead::whereDialogId($dialogId)
+        foreach ($markIds as $key => $msgId) {
+            [$dialogId, $sessionId] = array_map('intval', explode(':', $key));
+            $query = WebSocketDialogMsgRead::whereDialogId($dialogId)
                 ->whereUserid($user->userid)
                 ->whereReadAt(null)
-                ->where('msg_id', '>=', $msgId)
-                ->chunkById(100, function ($list) {
-                    WebSocketDialogMsgRead::onlyMarkRead($list);
+                ->where('msg_id', '>=', $msgId);
+            if ($sessionId > 0) {
+                $query->whereIn('msg_id', function ($sub) use ($dialogId, $sessionId, $msgId) {
+                    $sub->select('id')
+                        ->from((new WebSocketDialogMsg())->getTable())
+                        ->where('dialog_id', $dialogId)
+                        ->where('session_id', $sessionId)
+                        ->where('id', '>=', $msgId);
                 });
+            }
+            $query->chunkById(100, function ($list) {
+                WebSocketDialogMsgRead::onlyMarkRead($list);
+            });
         }
         //
         $data = [];
@@ -1017,7 +1036,6 @@ class DialogController extends AbstractController
      * @apiParam {String} [silence]         是否静默发送
      * - no: 正常发送（默认）
      * - yes: 静默发送
-     * @apiParam {String} [model_name]      模型名称（仅AI机器人支持）
      *
      * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
      * @apiSuccess {String} msg     返回信息（错误描述）
@@ -1038,7 +1056,6 @@ class DialogController extends AbstractController
         $key = trim(Request::input('key'));
         $text_type = strtolower(trim(Request::input('text_type')));
         $silence = in_array(strtolower(trim(Request::input('silence'))), ['yes', 'true', '1']);
-        $model_name = trim(Request::input('model_name'));
         $markdown = in_array($text_type, ['md', 'markdown']);
         //
         $result = [];
@@ -1071,64 +1088,26 @@ class DialogController extends AbstractController
             if (!$markdown) {
                 $text = WebSocketDialogMsg::formatMsg($text, $dialog_id);
             }
-            $strlen = mb_strlen($text);
-            $reallen = mb_strlen(preg_replace("/<img[^>]*?>/i", "", $text));
-            if ($strlen < 1) {
+            if ($text === '') {
                 return Base::retError('消息内容不能为空');
             }
-            if ($reallen > 200000) {
+            if (mb_strlen(preg_replace("/<img[^>]*?>/i", "", $text)) > 200000) {
                 return Base::retError('消息内容最大不能超过200000字');
             }
-            if ($reallen > 5000) {
+            if (LongText::exceeds($text)) {
                 // 内容过长转成文件发送
-                $path = "uploads/chat/" . date("Ym") . "/" . $dialog_id . "/";
-                Base::makeDir(public_path($path));
-                $path = $path . md5($text) . ".htm";
-                $file = public_path($path);
-                file_put_contents($file, $text);
-                $size = filesize(public_path($path));
-                if (empty($size)) {
+                $msgData = LongText::store($dialog_id, $text, $markdown);
+                if (!$msgData) {
                     return Base::retError('消息发送保存失败');
                 }
-                $type = $markdown ? 'md' : 'htm';
-                $desc = $text;
-                if ($markdown) {
-                    $desc = preg_replace("/:::\s*reasoning[\s\S]*?:::/", "", $desc);
-                    $desc = Base::markdown2html($desc);
-                }
-                $desc = strip_tags($desc);
-                $desc = mb_substr(WebSocketDialogMsg::filterEscape($desc), 0, 200);
-                $text = MsgTool::truncateText($text, 500, $type);
-                $msgData = [
-                    'type' => $type,    // 内容类型
-                    'desc' => $desc,    // 描述内容
-                    'text' => $text,    // 简要内容
-                    'file' => [
-                        'name' => "LongText-{$strlen}.{$type}",
-                        'size' => $size,
-                        'file' => $file,
-                        'path' => $path,
-                        'url' => Base::fillUrl($path),
-                        'thumb' => '',
-                        'width' => -1,
-                        'height' => -1,
-                        'ext' => $type,
-                    ],
-                ];
                 if (empty($key)) {
-                    $key = $desc;
-                }
-                if ($model_name) {
-                    $msgData['model_name'] = $model_name;
+                    $key = $msgData['desc'];
                 }
                 $result = WebSocketDialogMsg::sendMsg($action, $dialog_id, 'longtext', $msgData, $user->userid, false, false, $silence, $key);
             } else {
                 $msgData = ['text' => $text];
                 if ($markdown) {
                     $msgData['type'] = 'md';
-                }
-                if ($model_name) {
-                    $msgData['model_name'] = $model_name;
                 }
                 $result = WebSocketDialogMsg::sendMsg($action, $dialog_id, 'text', $msgData, $user->userid, false, false, $silence, $key);
             }
@@ -2719,7 +2698,7 @@ class DialogController extends AbstractController
         $upData = [
             'id' => $msg->id,
             'todo' => $msg->todo,
-            'todo_done' => $msg->isTodoDone(true),
+            ...$msg->todoState(true),
             'dialog_id' => $msg->dialog_id,
         ];
         $dialog->pushMsg('update', $upData);
@@ -2800,7 +2779,7 @@ class DialogController extends AbstractController
                 $msg->webSocketDialog?->pushMsg('update', [
                     'id' => $msg->id,
                     'todo' => $msg->todo,
-                    'todo_done' => $msg->isTodoDone(true),
+                    ...$msg->todoState(true),
                     'dialog_id' => $msg->dialog_id,
                 ]);
             }
@@ -3823,7 +3802,8 @@ class DialogController extends AbstractController
             ]
         )) {
             WebSocketDialogMsg::sendMsg(null, $dialog_id, 'notice', [
-                'notice' => $value ? ("修改提示词：" . Base::cutStr($value, 100)) : "取消提示词",
+                'notice' => $value ? '修改提示词：(*)' : '取消提示词',
+                'args' => $value ? [Base::cutStr($value, 100)] : [],
             ], User::userid(), true, true);
         }
 
@@ -3864,8 +3844,9 @@ class DialogController extends AbstractController
         //
         $previousSessionId = intval($dialog->session_id);
         //
-        $session = WebSocketDialogSession::whereDialogId($dialog->id)->whereTitle('')->first();
-        if ($session) {
+        // 复用还没聊过的空会话（只看标题不够：只发过文件等非文本消息的会话也没有标题）
+        $session = WebSocketDialogSession::whereDialogId($dialog->id)->whereTitle('')->orderByDesc('id')->first();
+        if ($session && !WebSocketDialogMsg::whereDialogId($dialog->id)->whereSessionId($session->id)->exists()) {
             $dialog->session_id = $session->id;
             $dialog->save();
             return Base::retSuccess('success', $session);
@@ -3908,15 +3889,15 @@ class DialogController extends AbstractController
         //
         $dialog = WebSocketDialog::checkDialog($dialog_id);
         //
+        // 按最近活动排；还没说过话的分段按建立时间（刚开的新分段在最前，以前留下的空分段沉到后面）
         $sessions = WebSocketDialogSession::whereDialogId($dialog->id)
+            ->orderByRaw('COALESCE(last_at, created_at) DESC')
             ->orderByDesc('id')
             ->paginate(Base::getPaginate(100, 10));
-        $sessions->transform(function ($item) use ($dialog) {
-            if ($item->id === $dialog->session_id) {
-                $item->is_open = 1;
-            } else {
-                $item->is_open = 0;
-            }
+        $unread = WebSocketDialogSession::unreadCounts($dialog->id, User::userid(), $sessions->getCollection()->pluck('id')->all());
+        $sessions->transform(function ($item) use ($dialog, $unread) {
+            $item->is_open = $item->id === $dialog->session_id ? 1 : 0;
+            $item->unread = intval($unread[$item->id] ?? 0);
             return $item;
         });
         //

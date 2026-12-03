@@ -191,7 +191,8 @@ class UserDepartment extends AbstractModel
                         'deputy_ids' => $dialog->fresh()->deputy_ids,
                     ]);
                     WebSocketDialogMsg::sendMsg(null, $dialog->id, 'notice', [
-                        'notice' => User::nickname() . " 将此群改为部门群"
+                        'notice' => '(*)将此群改为部门群',
+                        'args' => [User::nickname()],
                     ], User::userid(), true, true);
                 }
                 $this->dialog_id = $dialog->id;

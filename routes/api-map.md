@@ -2,7 +2,7 @@
 
 > 此文件由 `php artisan doc:api-map` 生成，勿手改。
 
-接口总数：334
+接口总数：391
 
 ## 路由规则
 
@@ -30,7 +30,6 @@ API 使用动态路由（见 `routes/web.php`），URL 段映射为控制器方�
 | api/users/editdata | editdata() | get | 修改自己的资料 |
 | api/users/editpass | editpass() | get | 修改自己的密码 |
 | api/users/search | search() | get | 搜索会员列表 |
-| api/users/search/ai | search__ai() | get | 获取AI机器人 |
 | api/users/basic | basic() | get | 获取指定会员基础信息 |
 | api/users/extra | extra() | get | 获取会员扩展信息 |
 | api/users/lists | lists() | get | 会员列表（限管理员） |
@@ -181,6 +180,51 @@ API 使用动态路由（见 `routes/web.php`），URL 段映射为控制器方�
 | api/projecttaskhandoff/lists | lists() | get | 任务流转记录 |
 | api/projecttaskhandoff/options | options() | get | 任务指派人员与权限 |
 | api/projecttaskhandoff/assign | assign() | post | 指派任务负责人并附带留言 |
+
+## employee（EmployeeController）
+
+| URL | 方法名 | HTTP | 说明 |
+| --- | --- | --- | --- |
+| api/employee/lists | lists() | get | 全部员工（限管理员） |
+| api/employee/available | available() | get | 我能用的员工 |
+| api/employee/create | create() | post | 新建员工（限管理员） |
+| api/employee/update | update() | post | 修改员工（限管理员），只改传了的字段 |
+| api/employee/dialog | dialog() | get | 员工私聊的状态：是否只读、可切换的模型和权限模式 |
+| api/employee/model | model() | post | 在员工私聊里切换模型（按会话记住） |
+| api/employee/mode | mode() | post | 在员工私聊里切换权限模式（按会话记住） |
+| api/employee/regenerate | regenerate() | post | 在员工私聊里重新生成 / 编辑问题 |
+| api/employee/background | background() | get | 后台功能用的模型（限管理员） |
+| api/employee/background/save | background__save() | post | 保存后台功能用的模型（限管理员） |
+| api/employee/usage | usage() | get | AI 用量（限管理员） |
+| api/employee/project | project() | get | 项目里的员工（限项目负责人） |
+| api/employee/project/save | project__save() | post | 放进 / 换掉 / 移除项目里的员工（限项目负责人），保存的人成为开启人 |
+| api/employee/task | task() | get | 交给 AI 员工的任务（任务详情用） |
+| api/employee/task/assign | task__assign() | post | 把任务交给 AI 员工（能改这个任务的人；限未完成的主任务） |
+| api/employee/task/review | task__review() | post | 审阅员工的产出（限任务负责人或指派人） |
+| api/employee/task/cancel | task__cancel() | post | 收回：停止运行并结束指派（限任务负责人或指派人） |
+
+## memory（MemoryController）
+
+| URL | 方法名 | HTTP | 说明 |
+| --- | --- | --- | --- |
+| api/memory/lists | lists() | get | 我的记忆和关注 |
+| api/memory/add | add() | post | 记一条 |
+| api/memory/delete | delete() | post | 删一条 |
+| api/memory/clear | clear() | post | 清空我的全部记忆 |
+| api/memory/focus | focus() | post | 保存我的关注 |
+
+## proactive（ProactiveController）
+
+| URL | 方法名 | HTTP | 说明 |
+| --- | --- | --- | --- |
+| api/proactive/settings | settings() | get | 我的主动消息设置 |
+| api/proactive/toggle | toggle() | post | 开关 |
+| api/proactive/custom/save | custom__save() | post | 新建或修改自定义项 |
+| api/proactive/custom/delete | custom__delete() | post | 删除自定义项 |
+| api/proactive/runs | runs() | get | 我的运行记录（最近 30 天） |
+| api/proactive/today | today() | get | 仪表盘「AI 今日」卡 |
+| api/proactive/setting | setting() | get | 管理员设置（限管理员） |
+| api/proactive/setting/save | setting__save() | post | 保存管理员设置（限管理员） |
 
 ## dashboard（DashboardController）
 
@@ -408,6 +452,25 @@ API 使用动态路由（见 `routes/web.php`），URL 段映射为控制器方�
 | api/assistant/session/list | session__list() | any |  |
 | api/assistant/session/save | session__save() | any |  |
 | api/assistant/session/delete | session__delete() | any |  |
+| api/assistant/chat/open | chat__open() | get | 打开浮窗 |
+| api/assistant/chat/sessions | chat__sessions() | get | 浮窗历史（私聊分段） |
+| api/assistant/chat/messages | chat__messages() | get | 分段消息 |
+| api/assistant/chat/read | chat__read() | post | 分段已读 |
+| api/assistant/chat/send | chat__send() | post | 浮窗发问 |
+| api/assistant/chat/regenerate | chat__regenerate() | post | 重新生成 / 编辑问题 |
+| api/assistant/chat/delete | chat__delete() | post | 删除分段 |
+| api/assistant/chat/fork | chat__fork() | post | AI 搜索转为浮窗对话 |
+| api/assistant/conversation/open | conversation__open() | get | 打开嵌入式会话 |
+| api/assistant/conversation/messages | conversation__messages() | get | 嵌入式会话消息 |
+| api/assistant/upload | upload() | post | 上传对话图片 |
+| api/assistant/send | send() | post | 嵌入式生成发送 |
+| api/assistant/regenerate | regenerate() | post | 嵌入式重新生成 / 编辑问题 |
+| api/assistant/cancel | cancel() | post | 停止生成 |
+| api/assistant/resume | resume() | post | 确认或拒绝操作 |
+| api/assistant/run/stream | run__stream() | get | 重新订阅事件流 |
+| api/assistant/run/callback | run__callback() | post | Run 结果回调（AI 插件调用） |
+| api/assistant/message/feedback | message__feedback() | post | 回复反馈 |
+| api/assistant/card/action | card__action() | post | 记录结果卡片动作 |
 
 ## complaint（ComplaintController）
 
@@ -435,6 +498,20 @@ API 使用动态路由（见 `routes/web.php`），URL 段映射为控制器方�
 | api/apps/badge/clear | badge__clear() | post | 清除角标（当前用户 token 鉴权） |
 | api/apps/badge/list | badge__list() | get | 拉取自己全部角标 |
 | api/apps/functions | functions() | get | 获取系统功能开关 |
+| api/apps/token | token() | get | 签发应用令牌 |
+| api/apps/min_versions | min_versions() | get | 应用最低版本 |
+| api/apps/launch | launch() | post | 签发启动码 |
+| api/apps/launch/exchange | launch__exchange() | post | 用启动码换令牌 |
+| api/apps/bridge/token | bridge__token() | get | 桥接页换应用令牌 |
+| api/apps/bridge/command | bridge__command() | post | 转发主程序操作 |
+
+## accesstoken（AccesstokenController）
+
+| URL | 方法名 | HTTP | 说明 |
+| --- | --- | --- | --- |
+| api/accesstoken/lists | lists() | get | 访问令牌列表 |
+| api/accesstoken/create | create() | post | 创建访问令牌 |
+| api/accesstoken/delete | delete() | post | 删除访问令牌 |
 
 ## test（TestController）
 

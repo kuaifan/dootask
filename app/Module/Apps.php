@@ -91,19 +91,180 @@ class Apps
     }
 
     /**
-     * 将单个 menu_items 项映射为角标用的菜单配置。
+     * 已安装应用的安装标记：每次安装、更新都会变，用来让旧的应用令牌失效。
      *
-     * @param array $menu
-     * @param mixed $visibleDefault 应用级默认可见范围
-     * @return array ['key'=>string,'visible'=>array,'badge_clear_on_open'=>bool]
+     * @param string $appId
+     * @return string|null 未安装返回 null
      */
-    private static function mapMenuItem(array $menu, $visibleDefault): array
+    public static function installMark(string $appId): ?string
     {
-        return [
-            'key' => trim((string)($menu['key'] ?? '')),
-            'visible' => Setting::normalizeCustomMicroVisible($menu['visible_to'] ?? $visibleDefault),
-            'badge_clear_on_open' => (bool)($menu['badge_clear_on_open'] ?? false),
-        ];
+        $config = self::loadInstalledConfig($appId);
+        if ($config === null) {
+            return null;
+        }
+        return ($config['install_version'] ?? '') . '#' . ($config['install_num'] ?? '') . '#' . ($config['install_at'] ?? '');
+    }
+
+    /**
+     * 读取已安装版本的包配置（docker/appstore/apps/{appid}/{version}/config.yml），
+     * 和应用商店一样先用安装参数（缺省取包里 .env 的默认值）替换 `${字段名}`。
+     *
+     * @param string $appId
+     * @return array|null 未安装或读不到返回 null
+     */
+    public static function packageConfig(string $appId): ?array
+    {
+        $key = 'app_package_config_' . $appId;
+        if (RequestContext::has($key)) {
+            return RequestContext::get($key);
+        }
+        $result = null;
+        $config = self::loadInstalledConfig($appId);
+        $version = trim((string)($config['install_version'] ?? ''));
+        $file = self::appstorePath("apps/{$appId}/{$version}/config.yml");
+        if ($version !== '' && is_readable($file)) {
+            $params = self::readEnvDefaults(self::appstorePath("apps/{$appId}/{$version}/.env"));
+            foreach ((array)($config['params'] ?? []) as $name => $value) {
+                $params[$name] = is_scalar($value) ? (string)$value : '';
+            }
+            try {
+                $parsed = Yaml::parse(self::substituteParams((string)file_get_contents($file), $params));
+                $result = is_array($parsed) ? $parsed : null;
+            } catch (\Throwable) {
+                $result = null;
+            }
+        }
+        return RequestContext::save($key, $result);
+    }
+
+    /**
+     * 已安装的应用 ID（不含应用商店）
+     *
+     * @return string[]
+     */
+    public static function installedIds(): array
+    {
+        $list = [];
+        foreach (glob(self::appstorePath('config/*/config.yml')) ?: [] as $file) {
+            $appId = basename(dirname($file));
+            if (self::loadInstalledConfig($appId) !== null) {
+                $list[] = $appId;
+            }
+        }
+        return $list;
+    }
+
+    /**
+     * 应用页面所在的域名（origin）：包配置登记的 origins 加上各入口地址的域名，同前端 microapp/config.ts
+     *
+     * @param string $appId
+     * @return string[]
+     */
+    public static function origins(string $appId): array
+    {
+        $pkg = self::packageConfig($appId) ?? [];
+        $urls = (array)($pkg['origins'] ?? []);
+        foreach ((array)($pkg['menu_items'] ?? []) as $menu) {
+            if (is_array($menu) && is_string($menu['url'] ?? null)) {
+                $urls[] = $menu['url'];
+            }
+        }
+        $server = parse_url(Base::getSchemeAndHost());
+        $list = [];
+        foreach ($urls as $url) {
+            if (!is_string($url)) {
+                continue;
+            }
+            // `:端口/路径` 是主程序所在主机的另一个端口
+            $url = preg_replace_callback('/^:(\d+)/', fn($m) => ($server['scheme'] ?? 'http') . '://' . ($server['host'] ?? '') . ':' . $m[1], ltrim(trim($url), '/'));
+            $origin = self::originOf(str_replace('{system_base_url}', Base::getSchemeAndHost(), $url));
+            if ($origin !== null && !in_array($origin, $list)) {
+                $list[] = $origin;
+            }
+        }
+        return $list;
+    }
+
+    /**
+     * 地址的 origin（协议 + 主机 + 非默认端口），不是 http(s) 绝对地址返回 null
+     *
+     * @param string $url
+     * @return string|null
+     */
+    public static function originOf(string $url): ?string
+    {
+        $parts = parse_url($url);
+        $scheme = strtolower($parts['scheme'] ?? '');
+        if (!in_array($scheme, ['http', 'https']) || empty($parts['host'])) {
+            return null;
+        }
+        $port = $parts['port'] ?? null;
+        $default = $scheme === 'https' ? 443 : 80;
+        return $scheme . '://' . strtolower($parts['host']) . ($port && $port != $default ? ':' . $port : '');
+    }
+
+    /**
+     * 读取包里 .env 的默认参数。
+     *
+     * @param string $file
+     * @return array<string, string>
+     */
+    private static function readEnvDefaults(string $file): array
+    {
+        $params = [];
+        if (!is_readable($file)) {
+            return $params;
+        }
+        foreach (file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) {
+                continue;
+            }
+            [$name, $value] = array_map('trim', explode('=', $line, 2));
+            if (strlen($value) >= 2 && ($value[0] === '"' || $value[0] === "'") && str_ends_with($value, $value[0])) {
+                $value = substr($value, 1, -1);
+            }
+            $params[$name] = $value;
+        }
+        return $params;
+    }
+
+    /**
+     * 按 compose 写法替换 `${NAME}`、`${NAME:-默认值}`、`${NAME-默认值}`；没有值也没有默认值的保留原文（同应用商店）。
+     *
+     * @param string $content
+     * @param array<string, string> $params
+     * @return string
+     */
+    private static function substituteParams(string $content, array $params): string
+    {
+        return preg_replace_callback('/\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?-)([^}]*))?\}/', function ($m) use ($params) {
+            $name = $m[1];
+            $operator = $m[2] ?? '';
+            if (array_key_exists($name, $params)) {
+                $value = $params[$name];
+                if ($operator === ':-' && $value === '') {
+                    return $m[3];
+                }
+                return $value;
+            }
+            return $operator !== '' ? $m[3] : $m[0];
+        }, $content);
+    }
+
+    /**
+     * 插件 menu_items.visible_to 转成角标用的可见范围：没写是所有人，空值谁都看不到。
+     *
+     * @param mixed $value
+     * @return array
+     */
+    private static function pluginMenuVisible($value): array
+    {
+        if ($value === null) {
+            return ['all'];
+        }
+        $list = array_values(array_filter(array_map('trim', explode(',', (string)$value)), fn($item) => $item !== ''));
+        return in_array('all', $list) ? ['all'] : $list;
     }
 
     /**
@@ -159,10 +320,9 @@ class Apps
         // 插件应用
         $config = self::loadInstalledConfig($appId);
         if ($config !== null) {
-            $version = trim((string)($config['install_version'] ?? ''));
             return [
                 'source' => 'plugin',
-                'menus' => self::readPluginMenus($appId, $version),
+                'menus' => self::readPluginMenus($appId),
             ];
         }
         // 自定义微应用
@@ -178,7 +338,11 @@ class Apps
                     if (!is_array($menu)) {
                         continue;
                     }
-                    $menus[] = self::mapMenuItem($menu, $appVisibleDefault);
+                    $menus[] = [
+                        'key' => trim((string)($menu['key'] ?? '')),
+                        'visible' => Setting::normalizeCustomMicroVisible($menu['visible_to'] ?? $appVisibleDefault),
+                        'badge_clear_on_open' => !isset($menu['badge_clear_on_open']) || (bool)$menu['badge_clear_on_open'],
+                    ];
                 }
                 return ['source' => 'custom', 'menus' => $menus];
             }
@@ -190,38 +354,21 @@ class Apps
      * 读取插件包 config.yml 的菜单配置。
      *
      * @param string $appId
-     * @param string $version 已安装版本
      * @return array
      */
-    private static function readPluginMenus(string $appId, string $version): array
+    private static function readPluginMenus(string $appId): array
     {
-        $paths = [];
-        if ($version !== '') {
-            $paths[] = self::appstorePath("apps/{$appId}/{$version}/config.yml");
-        }
-        $paths[] = self::appstorePath("apps/{$appId}/config.yml");
-        $pkg = null;
-        foreach ($paths as $p) {
-            if (file_exists($p) && is_readable($p)) {
-                try {
-                    $pkg = Yaml::parseFile($p);
-                } catch (\Throwable $e) {
-                    $pkg = null;
-                }
-                if (is_array($pkg)) {
-                    break;
-                }
-            }
-        }
+        $pkg = self::packageConfig($appId);
         $menus = [];
-        if (is_array($pkg) && !empty($pkg['menu_items']) && is_array($pkg['menu_items'])) {
-            $appVisibleDefault = $pkg['visible_to'] ?? 'all';
-            foreach ($pkg['menu_items'] as $menu) {
-                if (!is_array($menu)) {
-                    continue;
-                }
-                $menus[] = self::mapMenuItem($menu, $appVisibleDefault);
+        foreach ((array)($pkg['menu_items'] ?? []) as $menu) {
+            if (!is_array($menu)) {
+                continue;
             }
+            $menus[] = [
+                'key' => trim((string)($menu['key'] ?? '')),
+                'visible' => self::pluginMenuVisible($menu['visible_to'] ?? null),
+                'badge_clear_on_open' => (bool)($menu['badge_clear_on_open'] ?? true),
+            ];
         }
         if (empty($menus)) {
             // 读不到包配置（权限/缺失）时退化为单一默认菜单，仍可对第一个菜单设角标

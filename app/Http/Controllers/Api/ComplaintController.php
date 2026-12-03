@@ -148,7 +148,7 @@ class ComplaintController extends AbstractController
                     WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
                         'type' => 'content',
                         'title' => '收到新的举报信息',
-                        'content' => "收到新的举报信息：{$reason} (请前往应用查看详情)"
+                        'content' => [['content' => '收到新的举报信息：(*)(请前往应用查看详情)', 'args' => [$reason]]],
                     ], $botUser->userid);
                 }
             });

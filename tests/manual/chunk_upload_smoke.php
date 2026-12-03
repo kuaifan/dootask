@@ -5,7 +5,7 @@
  * 在 dootask-php-3bed84 容器内执行：
  *   docker exec dootask-php-3bed84 php /var/www/tests/manual/chunk_upload_smoke.php
  *
- * 步骤：新文件分片上传 → 秒传命中 → 续传场景 → 清理
+ * 步骤：新文件分片上传 → 秒传命中 → 续传场景 → 不同目标不复用会话 → 清理
  */
 require '/var/www/vendor/autoload.php';
 $app = require_once '/var/www/bootstrap/app.php';
@@ -75,7 +75,6 @@ function makeBlob(string $path, string $name): UploadedFile
 // 4) 清理可能的残留
 $existing = FileModel::whereHash($hash)->whereUserid($user->userid)->forceDelete();
 out("清理残留 files 记录: $existing 条");
-Redis::del("upload:hash:{$user->userid}:{$hash}");
 
 // 5) 找一个根目录 pid=0 作为 file_cabinet 上传位置
 $sceneParams = [
@@ -188,6 +187,38 @@ if ($res['ret'] !== 1) {
     fail("续传 merge 失败: " . json_encode($res));
 }
 out("续传 merge OK");
+
+// === 测试 4：同一文件发到不同目标不复用会话 ===
+out("--- 测试 4: 不同目标不复用会话 ---");
+FileModel::whereHash($hash)->whereUserid($user->userid)->forceDelete();
+$dialogStart = fn(array $params, string $name = 'cu_smoke_test.bin') => ChunkUpload::start($user, [
+    'hash' => $hash,
+    'size' => $size,
+    'name' => $name,
+    'scene' => 'dialog_file',
+    'scene_params' => $params,
+])['data']['upload_id'];
+$first = $dialogStart(['dialog_ids' => [1], 'reply_id' => 0]);
+if ($dialogStart(['reply_id' => 0, 'dialog_ids' => [1]]) !== $first) {
+    fail("同一目标（参数顺序不同）应复用会话");
+}
+$others = [
+    $dialogStart(['dialog_ids' => [2], 'reply_id' => 0]),
+    $dialogStart(['dialog_ids' => [1], 'reply_id' => 9]),
+    $dialogStart(['dialog_ids' => [1], 'reply_id' => 0], 'cu_smoke_other.bin'),
+];
+if (count(array_unique([$first, ...$others])) !== 4) {
+    fail("目标不同应开新会话: " . json_encode([$first, ...$others]));
+}
+foreach ([$first, ...$others] as $id) {
+    ChunkUpload::cancelByUser($user, $id);
+}
+$again = $dialogStart(['dialog_ids' => [1], 'reply_id' => 0]);
+ChunkUpload::cancelByUser($user, $again);
+if ($again === $first) {
+    fail("取消后不应再命中旧会话");
+}
+out("不同目标 OK");
 
 // 清理
 $final = FileModel::whereHash($hash)->whereUserid($user->userid)->first();

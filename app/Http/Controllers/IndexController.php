@@ -24,9 +24,12 @@ use App\Tasks\CloseMeetingRoomTask;
 use App\Tasks\ManticoreSyncTask;
 use App\Tasks\UnclaimedTaskRemindTask;
 use App\Tasks\TodoRemindTask;
+use App\Tasks\AiProactiveTask;
 use App\Tasks\AiTaskLoopTask;
+use App\Tasks\AiTaskWorkTask;
 use App\Tasks\MessageAttachmentBackfillTask;
 use Hhxsv5\LaravelS\Swoole\Task\Task;
+use App\Module\AppBridge;
 use App\Module\PatchedAvatar as Avatar;
 
 
@@ -37,6 +40,16 @@ use App\Module\PatchedAvatar as Avatar;
  */
 class IndexController extends InvokeController
 {
+    /**
+     * 前端入口（与 vite.config.mts 的 entry 一致，manifest 按它取产物）
+     */
+    const WEB_ENTRY = 'resources/web/src/main.ts';
+
+    /**
+     * 桥接页入口（浏览器里的 external 应用嵌入的 /bridge）
+     */
+    const BRIDGE_ENTRY = 'resources/web/src/bridge/main.ts';
+
     public function __invoke($method, $action = '', $child = '')
     {
         $app = $method ?: 'main';
@@ -58,25 +71,48 @@ class IndexController extends InvokeController
      */
     public function main()
     {
-        $hotFile = public_path('hot');
-        $manifestFile = public_path('manifest.json');
-        if (file_exists($hotFile)) {
-            $array = Base::json2array(file_get_contents($hotFile));
-            $style = null;
-            // 开发模式：vite 经 nginx 反代在同源的 base 路径下（见 vite.config.js devProxyPlugin）
-            $script = asset_main(trim($array['base'] ?? '/__vite/', '/') . "/resources/assets/js/app.js");
-        } else {
-            $array = Base::json2array(file_get_contents($manifestFile));
-            $style = asset_main($array['resources/assets/js/app.js']['css'][0]);
-            $script = asset_main($array['resources/assets/js/app.js']['file']);
-        }
         return response()->view('main', [
             'system_alias' => Base::settingFind('system', 'system_alias', 'WebPage'),
             'login_logo' => Base::fillUrl(Base::settingFind('system', 'login_logo')),
             'version' => Base::getVersion(),
-            'style' => $style,
-            'script' => $script,
+            ...$this->entryAssets(self::WEB_ENTRY),
         ]);
+    }
+
+    /**
+     * 桥接页：浏览器里的 external 应用页面隐藏嵌入，代为调用主程序能力（contract 第 3.4 节）
+     * 只允许已安装应用登记的域名嵌入
+     * @return \Illuminate\Http\Response
+     */
+    public function bridge()
+    {
+        return response()->view('bridge', [
+            'system_alias' => Base::settingFind('system', 'system_alias', 'WebPage'),
+            'version' => Base::getVersion(),
+            ...$this->entryAssets(self::BRIDGE_ENTRY),
+        ])->header('Content-Security-Policy', 'frame-ancestors ' . AppBridge::frameAncestors());
+    }
+
+    /**
+     * 前端入口的脚本和样式：开发模式取 vite（经 nginx 反代在同源的 base 路径下，见 vite.config.mts devProxyPlugin），否则按 manifest
+     * @param string $entry
+     * @return array{style: ?string, script: string}
+     */
+    private function entryAssets(string $entry): array
+    {
+        $hotFile = public_path('hot');
+        if (file_exists($hotFile)) {
+            $array = Base::json2array(file_get_contents($hotFile));
+            return [
+                'style' => null,
+                'script' => asset_main(trim($array['base'] ?? '/__vite/', '/') . "/" . $entry),
+            ];
+        }
+        $array = Base::json2array(file_get_contents(public_path('manifest.json')));
+        return [
+            'style' => asset_main($array[$entry]['css'][0]),
+            'script' => asset_main($array[$entry]['file']),
+        ];
     }
 
     /**
@@ -279,6 +315,10 @@ class IndexController extends InvokeController
         Task::deliver(new ManticoreSyncTask());
         // AI 任务建议
         Task::deliver(new AiTaskLoopTask());
+        // AI 主动消息
+        Task::deliver(new AiProactiveTask());
+        // 交给 AI 员工的任务：对账超时
+        Task::deliver(new AiTaskWorkTask());
         // 聊天附件历史索引回填
         Task::deliver(new MessageAttachmentBackfillTask());
 

@@ -35,7 +35,7 @@ class WebDavCredential extends AbstractModel
             'public_id' => 'dtw_' . strtolower((string) Str::ulid()),
             'userid' => $user->userid,
             'name' => $name,
-            'password_hash' => Hash::make($secret),
+            'password_hash' => self::hashSecret($secret),
             'password_suffix' => substr($secret, -4),
             'expires_at' => $expireDays ? now()->addDays($expireDays) : null,
         ]);
@@ -50,9 +50,30 @@ class WebDavCredential extends AbstractModel
             && ($this->expires_at === null || $this->expires_at->isFuture());
     }
 
+    /**
+     * 应用密码为 256 位随机密钥，SHA-256 即可防暴力破解；bcrypt 每次校验约 70ms，
+     * 而 WebDAV 每个请求都要认证（Finder 列目录会逐条目发请求），故不用 bcrypt
+     */
+    public static function hashSecret(string $secret): string
+    {
+        return hash('sha256', $secret);
+    }
+
     public function verify(string $secret): bool
     {
-        return $this->isActive() && Hash::check($secret, $this->password_hash);
+        if (!$this->isActive()) {
+            return false;
+        }
+        // 旧版 bcrypt 哈希：校验通过后升级为 SHA-256
+        if (str_starts_with($this->password_hash, '$')) {
+            if (!Hash::check($secret, $this->password_hash)) {
+                return false;
+            }
+            $this->password_hash = self::hashSecret($secret);
+            $this->save();
+            return true;
+        }
+        return hash_equals($this->password_hash, self::hashSecret($secret));
     }
 
     public function revoke(): void

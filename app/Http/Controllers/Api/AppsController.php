@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\User;
+use App\Module\AppBridge;
+use App\Module\AppToken;
 use App\Module\Badge;
 use App\Module\Base;
 use App\Module\SystemFunctions;
@@ -16,6 +18,12 @@ use Request;
  *   api/apps/badge/clear   -> badge__clear()  当前用户 token 鉴权，清除自己的角标
  *   api/apps/badge/list    -> badge__list()   当前用户 token 鉴权，拉取自己全部角标（初始同步）
  *   api/apps/functions     -> functions()     当前用户 token 鉴权，获取「系统功能」应用的功能开关
+ *   api/apps/token         -> token()         当前用户 token 鉴权，签发某个应用的应用令牌
+ *   api/apps/min_versions  -> min_versions()  各应用要求的最低版本
+ *   api/apps/launch        -> launch()        当前用户 token 鉴权，打开浏览器里的 external 应用前签发 launch_code
+ *   api/apps/launch/exchange -> launch__exchange()  桥接页用 launch_code 换应用令牌和桥接令牌
+ *   api/apps/bridge/token  -> bridge__token()   桥接令牌鉴权，换新的应用令牌
+ *   api/apps/bridge/command -> bridge__command() 桥接令牌鉴权，把操作转给在线的客户端主窗口
  */
 class AppsController extends AbstractController
 {
@@ -113,5 +121,148 @@ class AppsController extends AbstractController
     {
         User::auth();
         return Base::retSuccess('success', SystemFunctions::status());
+    }
+
+    /**
+     * @api {get} api/apps/token 签发应用令牌
+     *
+     * @apiDescription 需要token身份。给当前用户签发某个已安装应用的应用令牌，有效期 2 小时；
+     *  应用拿它调用自己的后端和主程序接口（Authorization: Bearer），只能调用应用 permissions 声明过的接口。
+     *  用户退出登录、应用卸载或更新后令牌失效。应用令牌本身不能调用此接口（应用商店除外）。
+     * @apiVersion 1.0.0
+     * @apiGroup apps
+     * @apiName token
+     *
+     * @apiParam {String} appid     应用ID
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息
+     * @apiSuccess {Object} data    返回数据
+     * @apiSuccess {String} data.token          应用令牌
+     * @apiSuccess {String} data.expired_at     过期时间
+     * @apiSuccess {Number} data.expires_in     剩余有效秒数
+     */
+    public function token()
+    {
+        $user = User::auth();
+        return Base::retSuccess('success', AppToken::issue((int)$user->userid, trim(Request::input('appid', ''))));
+    }
+
+    /**
+     * @api {get} api/apps/min_versions 应用最低版本
+     *
+     * @apiDescription 返回主程序要求的各应用最低版本，低于这个版本的应用不能打开窗口、不加载扩展。
+     * @apiVersion 1.0.0
+     * @apiGroup apps
+     * @apiName min_versions
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息
+     * @apiSuccess {Object} data    返回数据（{appid: 最低版本}）
+     */
+    public function min_versions()
+    {
+        return Base::retSuccess('success', (object)config('dootask.app_min_versions', []));
+    }
+
+    /**
+     * @api {post} api/apps/launch 签发启动码
+     *
+     * @apiDescription 需要token身份。在浏览器里打开 external 应用前调用，返回 60 秒内有效、只能用一次的 launch_code，
+     *  拼在打开地址的 dootask_launch 参数上，由应用页面里的 SDK 交给桥接页换取应用令牌。打开的地址必须在应用登记的域名里。
+     * @apiVersion 1.0.0
+     * @apiGroup apps
+     * @apiName launch
+     *
+     * @apiParam {String} appid     应用ID
+     * @apiParam {String} key       入口 key
+     * @apiParam {String} url       打开的地址
+     * @apiParam {String} [theme]       当前主题（light、dark），桥接页照这个显示
+     * @apiParam {String} [language]    当前语言
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息
+     * @apiSuccess {Object} data    返回数据
+     * @apiSuccess {String} data.code   启动码
+     */
+    public function launch()
+    {
+        $user = User::auth();
+        $code = AppBridge::launch((int)$user->userid, trim(Request::input('appid', '')), trim(Request::input('key', '')), trim(Request::input('url', '')), [
+            'theme' => Request::input('theme') === 'dark' ? 'dark' : 'light',
+            'language' => trim(Request::input('language', '')),
+        ]);
+        return Base::retSuccess('success', ['code' => $code]);
+    }
+
+    /**
+     * @api {post} api/apps/launch/exchange 用启动码换令牌
+     *
+     * @apiDescription 桥接页（/bridge）调用，不需要登录。校验启动码没过期、没用过，应用页面的域名和打开时一致；
+     *  通过后返回应用令牌（交给应用）和桥接令牌（桥接页自己用，有效期 7 天，换应用令牌时顺延）。失败返回 ret=-1。
+     * @apiVersion 1.0.0
+     * @apiGroup apps
+     * @apiName launch__exchange
+     *
+     * @apiParam {String} code      启动码
+     * @apiParam {String} origin    应用页面的 origin
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息
+     * @apiSuccess {Object} data    返回数据
+     * @apiSuccess {String} data.appid          应用ID
+     * @apiSuccess {String} data.key            入口 key
+     * @apiSuccess {String} data.origin         应用页面的 origin
+     * @apiSuccess {String} data.theme          打开时的主题
+     * @apiSuccess {String} data.language       打开时的语言
+     * @apiSuccess {String} data.token          应用令牌
+     * @apiSuccess {Number} data.expires_in     应用令牌剩余有效秒数
+     * @apiSuccess {String} data.bridge_token   桥接令牌
+     */
+    public function launch__exchange()
+    {
+        return Base::retSuccess('success', AppBridge::exchange(trim(Request::input('code', '')), trim(Request::input('origin', ''))));
+    }
+
+    /**
+     * @api {get} api/apps/bridge/token 桥接页换应用令牌
+     *
+     * @apiDescription 桥接令牌鉴权（Authorization: Bearer）。给桥接令牌所属的应用换一个新的应用令牌，同时顺延桥接令牌。
+     * @apiVersion 1.0.0
+     * @apiGroup apps
+     * @apiName bridge__token
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息
+     * @apiSuccess {Object} data    返回数据
+     * @apiSuccess {String} data.token          应用令牌
+     * @apiSuccess {String} data.expired_at     过期时间
+     * @apiSuccess {Number} data.expires_in     剩余有效秒数
+     */
+    public function bridge__token()
+    {
+        return Base::retSuccess('success', AppBridge::renew());
+    }
+
+    /**
+     * @api {post} api/apps/bridge/command 转发主程序操作
+     *
+     * @apiDescription 桥接令牌鉴权（Authorization: Bearer）。把打开任务、会话等操作经 WebSocket 转给用户在线的客户端主窗口；
+     *  返回送达的窗口数，为 0 时桥接页改为打开主程序的深度链接。
+     * @apiVersion 1.0.0
+     * @apiGroup apps
+     * @apiName bridge__command
+     *
+     * @apiParam {String} name      命令名（task.open、task.add、dialog.open、dialog.openUser、group.create、meeting.create、meeting.join、search.open、ai.open、microapp.open）
+     * @apiParam {Object} [arg]     命令参数
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息
+     * @apiSuccess {Object} data    返回数据
+     * @apiSuccess {Number} data.delivered  送达的窗口数
+     */
+    public function bridge__command()
+    {
+        return Base::retSuccess('success', ['delivered' => AppBridge::command(trim(Request::input('name', '')), Request::input('arg'))]);
     }
 }

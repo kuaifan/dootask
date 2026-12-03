@@ -324,7 +324,7 @@ class AppPushTest extends TestCase
         $this->assertSame('Bearer dp_ts_new', $client->requests[1]['headers']['Authorization']);
         $this->assertSame(['token' => 'apns-token'], $client->requests[1]['body']);
         // 以 DooPush 返回的设备ID为准，不信任客户端自报。
-        $row = AppPushDevice::whereChannel(AppPush::CHANNEL_SYSTEM)->sole();
+        $row = AppPushDevice::whereChannel(AppPush::CHANNEL_SYSTEM)->whereUserid($user->userid)->sole();
         $this->assertSame('77001', $row->device_id);
         $this->assertSame($user->userid, $row->userid);
         $this->assertFalse(AppPushDevice::whereDeviceId('94101')->exists());

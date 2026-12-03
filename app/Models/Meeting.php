@@ -44,6 +44,29 @@ class Meeting extends AbstractModel
     const CACHE_EXPIRED_TIME = 6; // 小时
 
     /**
+     * 声网 uid 只有 32 位：成员为 userid × 1000 + 随机数（同一人多端入会不撞号），访客从 40 亿起
+     * 前端按同样规则从 uid 还原 userid（MeetingManager/uid.js）
+     */
+    const UID_TOURIST_MIN = 4000000000;
+    const UID_USER_SPAN = 1000;
+
+    /**
+     * 生成入会 uid；userid 超出范围时返回 null
+     * @param int|null $userid 访客传 null
+     * @return int|null
+     */
+    public static function agoraUid(?int $userid): ?int
+    {
+        if ($userid === null) {
+            return self::UID_TOURIST_MIN + random_int(0, 0xffffffff - self::UID_TOURIST_MIN);
+        }
+        if ($userid <= 0 || $userid >= self::UID_TOURIST_MIN / self::UID_USER_SPAN) {
+            return null;
+        }
+        return $userid * self::UID_USER_SPAN + random_int(0, self::UID_USER_SPAN - 1);
+    }
+
+    /**
      * 获取分享链接
      * @return mixed
      */

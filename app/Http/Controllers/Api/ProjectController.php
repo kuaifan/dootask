@@ -308,7 +308,6 @@ class ProjectController extends AbstractController
      * @apiParam {String} [desc]            项目介绍
      * @apiParam {String} [archive_method]  归档方式
      * @apiParam {Number} [archive_days]    自动归档天数
-     * @apiParam {String} [ai_auto_analyze] AI自动分析（open|close）
      * @apiParam {String} [task_template_share] 共享模板（open|close）
      * @apiParam {String} [department_owner_view] 部门负责人视角可见（open|close）
      *
@@ -325,7 +324,6 @@ class ProjectController extends AbstractController
         $desc = trim(Request::input('desc', ''));
         $archive_method = Request::input('archive_method');
         $archive_days = intval(Request::input('archive_days'));
-        $ai_auto_analyze = Request::input('ai_auto_analyze');
         $task_template_share = Request::input('task_template_share');
         $department_owner_view = Request::input('department_owner_view');
         if (mb_strlen($name) < 2) {
@@ -343,7 +341,7 @@ class ProjectController extends AbstractController
         }
         //
         $project = Project::userProject($project_id, true, true);
-        AbstractModel::transaction(function () use ($archive_days, $archive_method, $ai_auto_analyze, $task_template_share, $department_owner_view, $desc, $name, $project) {
+        AbstractModel::transaction(function () use ($archive_days, $archive_method, $task_template_share, $department_owner_view, $desc, $name, $project) {
             if ($project->name != $name) {
                 $project->addLog("修改项目名称", [
                     'change' => [$project->name, $name]
@@ -368,12 +366,6 @@ class ProjectController extends AbstractController
                     'change' => [$project->archive_days, $archive_days]
                 ]);
                 $project->archive_days = $archive_days;
-            }
-            if (in_array($ai_auto_analyze, ['open', 'close']) && $project->ai_auto_analyze != $ai_auto_analyze) {
-                $project->addLog("修改AI自动分析", [
-                    'change' => [$project->ai_auto_analyze, $ai_auto_analyze]
-                ]);
-                $project->ai_auto_analyze = $ai_auto_analyze;
             }
             if (in_array($task_template_share, ['open', 'close']) && $project->task_template_share != $task_template_share) {
                 $project->addLog("修改共享模板", [
@@ -1955,7 +1947,6 @@ class ProjectController extends AbstractController
                 ];
                 WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
                     'type' => 'content',
-                    'title' => $content[0]['content'],
                     'content' => $content,
                 ], $botUser->userid, true, false, true);
                 return;
@@ -1984,12 +1975,12 @@ class ProjectController extends AbstractController
             $res = $export->store($filePath . "/" . $fileName);
             if ($res != 1) {
                 $content[] = [
-                    'content' => "导出失败，{$fileName}！",
+                    'content' => '导出失败，(*)！',
+                    'args' => [$fileName],
                     'style' => 'color: #ff0000;',
                 ];
                 WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
                     'type' => 'content',
-                    'title' => $content[0]['content'],
                     'content' => $content,
                 ], $botUser->userid, true, false, true);
                 return;
@@ -2025,7 +2016,6 @@ class ProjectController extends AbstractController
                 ];
                 WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
                     'type' => 'content',
-                    'title' => $content[0]['content'],
                     'content' => $content,
                 ], $botUser->userid, true, false, true);
             }
@@ -2136,7 +2126,6 @@ class ProjectController extends AbstractController
                 ];
                 WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
                     'type' => 'content',
-                    'title' => $content[0]['content'],
                     'content' => $content,
                 ], $botUser->userid, true, false, true);
                 return;
@@ -2153,12 +2142,12 @@ class ProjectController extends AbstractController
             $res = $export->store($filePath . "/" . $fileName);
             if ($res != 1) {
                 $content[] = [
-                    'content' => "导出失败，{$fileName}！",
+                    'content' => '导出失败，(*)！',
+                    'args' => [$fileName],
                     'style' => 'color: #ff0000;',
                 ];
                 WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
                     'type' => 'content',
-                    'title' => $content[0]['content'],
                     'content' => $content,
                 ], $botUser->userid, true, false, true);
                 return;
@@ -2193,7 +2182,6 @@ class ProjectController extends AbstractController
                 ];
                 WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
                     'type' => 'content',
-                    'title' => $content[0]['content'],
                     'content' => $content,
                 ], $botUser->userid, true, false, true);
             }

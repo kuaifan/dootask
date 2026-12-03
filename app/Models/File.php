@@ -83,6 +83,28 @@ class File extends AbstractModel
     ];
 
     /**
+     * 无扩展名时也按代码文件处理的常见文件名（小写、去掉前导点）
+     */
+    const codeFileNames = [
+        'dockerfile', 'makefile', 'gnumakefile', 'ocamlmakefile',
+        'guardfile', 'rakefile', 'gemfile',
+        'bashrc', 'htaccess', 'htgroups', 'htpasswd', 'gitignore',
+    ];
+
+    /**
+     * 判断是否为支持代码编辑的文件（有扩展名看扩展名，无扩展名看常见文件名）
+     */
+    public static function isCodeFile(?string $ext, ?string $name = ''): bool
+    {
+        $ext = strtolower(trim((string) $ext));
+        if ($ext !== '') {
+            return in_array($ext, self::codeExt, true);
+        }
+        $base = strtolower(ltrim(trim((string) $name), '.'));
+        return $base !== '' && in_array($base, self::codeFileNames, true);
+    }
+
+    /**
      * office文件
      */
     const officeExt = [
@@ -441,6 +463,9 @@ class File extends AbstractModel
             'rp' => "axure",
             default => "",
         };
+        if ($type === '' && self::isCodeFile($data['ext'] ?? '', $data['name'] ?? '')) {
+            $type = 'code';
+        }
         if ($data['ext'] == 'markdown') {
             $data['ext'] = 'md';
         }
@@ -462,7 +487,8 @@ class File extends AbstractModel
             $file->handleDuplicateName();
         }
         return AbstractModel::transaction(function () use ($overwrite, $addItem, $webkitRelativePath, $type, $user, $data, $file, $hash) {
-            $file->size = $data['size'] * 1024;
+            // $data['size'] 是保留两位小数的 KB，乘回字节有误差，优先取真实字节数
+            $file->size = is_file($data['file'] ?? '') ? filesize($data['file']) : $data['size'] * 1024;
             if ($hash) {
                 $file->hash = $hash;
             }
@@ -961,7 +987,7 @@ class File extends AbstractModel
                 break;
 
             default:
-                if (in_array($fileExt, self::codeExt) && $fileSize < 2 * 1024 * 1024)
+                if (self::isCodeFile($fileExt, $fileName) && $fileSize < 2 * 1024 * 1024)
                 {
                     // 文本预览，限制2M内的文件
                     $data['content'] = [

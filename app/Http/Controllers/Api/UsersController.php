@@ -7,6 +7,7 @@ use Cache;
 use Captcha;
 use Request;
 use Carbon\Carbon;
+use App\Module\AiEmployee\EmployeeService;
 use App\Module\Doo;
 use App\Models\File;
 use App\Models\User;
@@ -721,6 +722,10 @@ class UsersController extends AbstractController
         } elseif (intval($keys['bot']) == 1) {
             $builder->where("bot", 1);
         }
+        if (intval($keys['bot']) != 0) {
+            // 成员只看到自己能用的 AI 员工；@ 候选再去掉不能被 @ 的
+            $builder->whereNotIn('userid', EmployeeService::hiddenBotIds($user, intval($keys['mention'] ?? 0) === 1));
+        }
         if ($updatedTime > 0) {
             $builder->where("updated_at", ">=", Carbon::createFromTimestamp($updatedTime));
         }
@@ -804,37 +809,6 @@ class UsersController extends AbstractController
             return $userInfo;
         });
         return Base::retSuccess('success', $list);
-    }
-
-    /**
-     * @api {get} api/users/search/ai 获取AI机器人
-     *
-     * @apiDescription 搜索会员列表
-     * @apiVersion 1.0.0
-     * @apiGroup users
-     * @apiName search__ai
-     *
-     * @apiParam {String} type          AI 类型（比如：openai）
-     *
-     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
-     * @apiSuccess {String} msg     返回信息（错误描述）
-     * @apiSuccess {Object} data    返回数据
-     */
-    public function search__ai()
-    {
-        User::auth();
-        //
-        $type = trim(Request::input('type'));
-        $botName = "ai-{$type}";
-        if (!UserBot::systemBotName($botName)) {
-            return Base::retError('AI机器人不存在');
-        }
-        //
-        $botUser = User::botGetOrCreate($botName);
-        if (empty($botUser)) {
-            return Base::retError('AI机器人不存在');
-        }
-        return Base::retSuccess('success', $botUser);
     }
 
     /**
@@ -929,7 +903,7 @@ class UsersController extends AbstractController
             $introduction = $deleted->cache['introduction'] ?? null;
         }
 
-        $tagMeta = UserTag::listWithMeta($userid, $user);
+        $tagMeta = UserTag::listWithMeta($userid, $viewer);
 
         $worksContext = UserDepartment::userWorksContext($viewer, $userid);
 
@@ -1122,6 +1096,7 @@ class UsersController extends AbstractController
      * @apiParam {String} [password]            新的密码
      * @apiParam {String} [nickname]            昵称
      * @apiParam {String} [profession]          职位
+     * @apiParam {String} [introduction]        个人简介
      * @apiParam {String} [checkin_macs]        自动签到mac地址
      * @apiParam {String} [checkin_face]        人脸图片地址
      * @apiParam {String} [department]          部门
@@ -1219,6 +1194,7 @@ class UsersController extends AbstractController
 
             case 'setdisable':
                 $msg = '操作成功';
+                EmployeeService::assertAccountRemovable($userInfo);
                 if ($userInfo->userid === $user->userid) {
                     return Base::retError('不能操作自己离职');
                 }
@@ -1258,6 +1234,7 @@ class UsersController extends AbstractController
                 if (empty($data['delete_reason'])) {
                     return Base::retError('请填写删除原因');
                 }
+                EmployeeService::assertAccountRemovable($userInfo);
                 $userInfo->deleteUser($data['delete_reason']);
                 break;
         }
@@ -1321,6 +1298,14 @@ class UsersController extends AbstractController
                 $upArray['profession'] = $profession;
                 $upLdap['employeeType'] = $profession;
             }
+        }
+        // 个人简介
+        if (Arr::exists($data, 'introduction')) {
+            $introduction = trim((string) $data['introduction']);
+            if (mb_strlen($introduction) > 500) {
+                return Base::retError('个人简介最多只能设置500个字');
+            }
+            $upArray['introduction'] = $introduction ?: null;
         }
         if ($upArray) {
             AbstractModel::transaction(function() use ($upLdap, $user, $type, $upArray, $userInfo, $transferUser) {
@@ -1588,9 +1573,9 @@ class UsersController extends AbstractController
         if (empty($meetingSetting['appid']) || empty($meetingSetting['app_certificate'])) {
             return Base::retError('会议功能配置错误，请联系管理员');
         }
-        $uid = intval(str_pad(Base::generatePassword(4, 1), 9, 8, STR_PAD_LEFT));
-        if ($user) {
-            $uid = intval(str_pad(Base::generatePassword(5, 1), 6, 9, STR_PAD_LEFT) . $user->userid);
+        $uid = Meeting::agoraUid($user?->userid);
+        if ($uid === null) {
+            return Base::retError('会议令牌创建失败');
         }
         try {
             $service = new AgoraTokenGenerator($meetingSetting['appid'], $meetingSetting['app_certificate'], $meeting->channel, $uid);
@@ -2138,6 +2123,10 @@ class UsersController extends AbstractController
      * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
      * @apiSuccess {String} msg     返回信息（错误描述）
      * @apiSuccess {Object} data    返回数据
+     * @apiSuccessExample {json} data:
+     * {
+     *     "id": 12          // 部门ID（新建时为新部门ID）
+     * }
      */
     public function department__add()
     {
@@ -2201,7 +2190,9 @@ class UsersController extends AbstractController
         ], $dialog_useid);
         Cache::forever("UserDepartment::rand", Base::generatePassword());
         //
-        return Base::retSuccess($id > 0 ? '保存成功' : '新建成功');
+        return Base::retSuccess($id > 0 ? '保存成功' : '新建成功', [
+            'id' => $userDepartment->id,
+        ]);
     }
 
     /**

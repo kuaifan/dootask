@@ -127,7 +127,8 @@ class WebSocketDialogMsgTask extends AbstractTask
                     'dot' => $dot,
                 ]);
                 if ($msgRead->saveOrIgnore()) {
-                    if ($dialog->session_id && $dialog->session_id != $msg->session_id) {
+                    // 非当前分段的消息直接算已读；AI 员工私聊的分段可以并行，回复落在哪段都要提醒
+                    if ($dialog->session_id && $dialog->session_id != $msg->session_id && !$dialog->isAiDialog()) {
                         $msgRead->read_at = Carbon::now();
                         $msgRead->save();
                     }

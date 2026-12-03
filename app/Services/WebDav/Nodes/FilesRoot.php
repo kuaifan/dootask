@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\FileSystem\FileSystemService;
 use Sabre\DAV\Collection;
 use App\Services\WebDav\WebDavExceptionMapper;
+use App\Services\WebDav\WebDavMetadataFile;
 use Sabre\DAV\Exception\NotFound;
 use Sabre\DAV\IMoveTarget;
 use Sabre\DAV\INode;
@@ -25,6 +26,7 @@ class FilesRoot extends Collection implements IMoveTarget
     {
         try {
             return $this->files->children($this->user, null, 'files')
+                ->reject(fn(File $file) => WebDavMetadataFile::matches($file->name))
                 ->map(fn(File $file) => NodeFactory::make($this->files, $this->user, $file))
                 ->all();
         } catch (ApiException $e) {
@@ -34,6 +36,7 @@ class FilesRoot extends Collection implements IMoveTarget
 
     public function getChild($name)
     {
+        if (WebDavMetadataFile::matches($name)) throw new NotFound('File not found');
         try {
             $file = $this->files->child($this->user, null, $name, 'files');
         } catch (ApiException $e) {
@@ -45,6 +48,7 @@ class FilesRoot extends Collection implements IMoveTarget
 
     public function childExists($name)
     {
+        if (WebDavMetadataFile::matches($name)) return false;
         try {
             return $this->files->child($this->user, null, $name, 'files') !== null;
         } catch (ApiException) {
@@ -63,6 +67,7 @@ class FilesRoot extends Collection implements IMoveTarget
 
     public function createFile($name, $data = null)
     {
+        if (WebDavMetadataFile::matches($name)) return null;
         try {
             $file = $this->files->createFile($this->user, null, $name, $data, 'files');
             return $this->files->etag($file);

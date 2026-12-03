@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\User;
+use App\Module\AiEmployee\EmployeeService;
 use App\Models\WebSocketDialog;
 use App\Models\WebSocketDialogUser;
 use Carbon\Carbon;
@@ -214,8 +215,7 @@ class WebSocketDialogsTableSeeder extends Seeder
                 WebSocketDialogUser::whereDialogId($dialog->id)->change(['last_at' => Carbon::now()->subSecond()]);
             }
         }
-        User::botGetOrCreate('ai-openai');
-        User::botGetOrCreate('ai-claude');
+        EmployeeService::ensureAssistant();
 
         $userids = User::whereBot(0)->whereNull('disable_at')->pluck('userid')->toArray();
         WebSocketDialog::createGroup(WebSocketDialog::ALL_GROUP_DEFAULT_NAME, $userids, 'all');

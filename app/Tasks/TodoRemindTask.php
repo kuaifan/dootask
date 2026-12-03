@@ -6,11 +6,10 @@ use App\Models\User;
 use App\Models\WebSocketDialog;
 use App\Models\WebSocketDialogMsg;
 use App\Models\WebSocketDialogMsgTodo;
-use App\Module\Doo;
 use Carbon\Carbon;
 
 /**
- * 待办提醒：到点由 todo-alert 机器人在原会话发一条「引用原消息 + @被指派成员」的普通文本
+ * 待办提醒：到点由 todo-alert 机器人在原会话发一条「引用原消息 + @被指派成员」的模板消息
  * （同一消息同批到点的成员合并一条）。
  */
 class TodoRemindTask extends AbstractTask
@@ -21,19 +20,15 @@ class TodoRemindTask extends AbstractTask
     }
 
     /**
-     * 构造提醒文本：每个被提醒成员一个 @ span + 提示语。
-     * 直接拼 <span class="mention user" data-id> 是因为 sendMsg 不会调用 formatMsg，
-     * 文本会原样入库，msgJoinGroup 据此 span 正则提取 @。
+     * 提醒消息：模板「通用文字」存中文原文（客户端按当前语言翻译），@ 被提醒的成员（msgJoinGroup 据 mentions 提醒）
      */
-    public static function buildRemindText(array $mentionUserids): string
+    public static function buildRemindMsg(array $mentionUserids): array
     {
-        $nicknames = User::whereIn('userid', $mentionUserids)->pluck('nickname', 'userid');
-        $mentionText = '';
-        foreach ($mentionUserids as $uid) {
-            $name = $nicknames[$uid] ?? $uid;
-            $mentionText .= "<span class=\"mention user\" data-id=\"{$uid}\">@{$name}</span> ";
-        }
-        return $mentionText . Doo::translate('你有一条待办到提醒时间啦');
+        return [
+            'type' => 'content',
+            'content' => [['content' => '你有一条待办到提醒时间啦']],
+            'mentions' => WebSocketDialogMsg::templateMentions($mentionUserids),
+        ];
     }
 
     public function start()
@@ -68,8 +63,8 @@ class TodoRemindTask extends AbstractTask
             $res = WebSocketDialogMsg::sendMsg(
                 "reply-{$msg->id}",                          // 引用原消息 → reply_data 自动填充
                 $dialog->id,
-                'text',                                      // 普通文本
-                ['text' => self::buildRemindText($mentionUserids)],
+                'template',
+                self::buildRemindMsg($mentionUserids),
                 $botUser->userid,
                 false, false, false                          // push_self / push_retry / push_silence
             );

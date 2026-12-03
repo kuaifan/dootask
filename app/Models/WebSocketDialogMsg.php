@@ -224,7 +224,7 @@ class WebSocketDialogMsg extends AbstractModel
                 break;
 
             case 'template':
-                if ($msg['data']['thumb']) {
+                if (!empty($msg['data']['thumb'])) {
                     $msg['data']['thumb']['url'] = Base::fillUrl($msg['data']['thumb']['url']);
                 }
                 break;
@@ -351,20 +351,23 @@ class WebSocketDialogMsg extends AbstractModel
     }
 
     /**
-     * 是否完成所有待办
+     * 待办状态：是否全部完成及完成、未完成人数
      * @param bool $noCache 是否禁止缓存
-     * @return int 1=已完成 0=未完成
+     * @return array{todo_done: int, todo_done_num: int, todo_undone_num: int} todo_done：1=已完成 0=未完成
      */
-    public function isTodoDone(?bool $noCache = false): int
+    public function todoState(?bool $noCache = false): array
     {
         if ($noCache) {
-            Cache::forget('todo_done_' . $this->id);
+            Cache::forget('todo_state_' . $this->id);
         }
         if ($this->todo <= 0) {
-            return 1;
+            return ['todo_done' => 1, 'todo_done_num' => 0, 'todo_undone_num' => 0];
         }
-        return (int) Cache::remember('todo_done_' . $this->id, Carbon::now()->addDays(), function () {
-            return WebSocketDialogMsgTodo::whereMsgId($this->id)->whereDoneAt(null)->exists() ? 0 : 1;
+        return Cache::remember('todo_state_' . $this->id, Carbon::now()->addDays(), function () {
+            $count = WebSocketDialogMsgTodo::whereMsgId($this->id)->selectRaw('count(*) as total, count(done_at) as done')->first();
+            $done = intval($count?->done);
+            $undone = intval($count?->total) - $done;
+            return ['todo_done' => $undone > 0 ? 0 : 1, 'todo_done_num' => $done, 'todo_undone_num' => $undone];
         });
     }
 
@@ -481,7 +484,7 @@ class WebSocketDialogMsg extends AbstractModel
         $upData = [
             'id' => $this->id,
             'todo' => $this->todo,
-            'todo_done' => $this->isTodoDone(true),
+            ...$this->todoState(true),
             'dialog_id' => $this->dialog_id,
         ];
         $dialog->pushMsg('update', $upData);
@@ -845,8 +848,7 @@ class WebSocketDialogMsg extends AbstractModel
                 return "[{$action}] " . self::previewMsg($data['msg']['data']);
 
             case 'notice':
-                $notice = $data['msg']['source'] === 'api' ? $data['msg']['notice'] : Doo::translate($data['msg']['notice']);
-                return Base::cutStr($notice, 50);
+                return Base::cutStr(self::presetText($data['msg']['notice'] ?? '', $data['msg']['args'] ?? [], ($data['msg']['source'] ?? '') === 'api'), 50);
 
             case 'template':
                 return self::previewTemplateMsg($data['msg']);
@@ -871,9 +873,22 @@ class WebSocketDialogMsg extends AbstractModel
      */
     public static function previewTextMsg($msgData, $preserveHtml = false)
     {
+        // AI 回复生成中：正文里还只有过程（思考、工具行），显示运行状态
+        $aiStatus = $msgData['ai']['status'] ?? '';
+        if (in_array($aiStatus, ['queued', 'running', 'waiting_confirm'], true)) {
+            return Doo::translate($aiStatus === 'waiting_confirm' ? '等待确认' : '正在处理...');
+        }
         $text = $msgData['text'] ?? '';
+        // 没出字就结束（停止）：正文仍是占位符
+        if ($aiStatus !== '' && $text === '...') {
+            if ($aiStatus === 'error') {
+                return Base::cutStr(Doo::translate(($msgData['ai']['error'] ?? '') ?: '运行失败'), 50);
+            }
+            return $aiStatus === 'cancelled' ? Doo::translate('已停止') : '';
+        }
         if (!$text) return '';
         if ($msgData['type'] === 'md') {
+            $text = preg_replace('/^>\s*<tool-use>[^<]*<\/tool-use>\s*$/m', '', $text);
             $text = preg_replace('/<\/?tool-use[^>]*>/', '', $text);
             $text = preg_replace("/:::\s*reasoning[\s\S]*?:::/", "", $text);
             if (preg_match('/:::\s*reasoning\s+/', $text)) {
@@ -930,18 +945,65 @@ class WebSocketDialogMsg extends AbstractModel
         if (!empty($msg['title_raw'])) {
             return $msg['title_raw'];
         }
+        $title = self::presetText($msg['title'] ?? '', $msg['title_args'] ?? [], ($msg['source'] ?? '') === 'api');
         if ($msg['type'] === 'task_list' && count($msg['list']) === 1) {
-            $title = $msg['source'] === 'api' ? $msg['title'] : Doo::translate($msg['title']);
             return $title . ": " . Base::cutStr($msg['list'][0]['name'], 50);
         }
-        if (!empty($msg['title'])) {
-            return $msg['source'] === 'api' ? $msg['title'] : Doo::translate($msg['title']);
+        if ($title !== '') {
+            return $title;
         }
-        if ($msg['type'] === 'content' && is_string($msg['content']) && $msg['content'] !== '') {
-            $content = $msg['source'] === 'api' ? $msg['content'] : Doo::translate($msg['content']);
-            return Base::cutStr($content, 50);
+        if ($msg['type'] === 'content' && $line = self::templateLine($msg)) {
+            $names = array_map(fn($item) => '@' . ($item['nickname'] ?? ''), is_array($msg['mentions'] ?? null) ? $msg['mentions'] : []);
+            return Base::cutStr(implode(' ', [...$names, $line]), 50);
         }
         return Doo::translate('未知的消息');
+    }
+
+    /**
+     * 模板消息要 @ 的人（msg.mentions），客户端显示在第一段开头，msgJoinGroup 据此提醒
+     * @param int[] $userids
+     * @return array [{userid, nickname}]
+     */
+    public static function templateMentions(array $userids): array
+    {
+        $names = User::whereIn('userid', $userids)->pluck('nickname', 'userid');
+        return array_values(array_map(fn($userid) => ['userid' => intval($userid), 'nickname' => (string)($names[$userid] ?? $userid)], $userids));
+    }
+
+    /**
+     * 模板消息「通用文字」的第一段
+     * - content 为字符串，或 {content, args, language} 及其数组；language 为 false 时不翻译
+     * - 要 @ 的人在 msg.mentions（[{userid, nickname}]），预览时放在前面
+     * @param array $msg
+     * @return string
+     */
+    private static function templateLine($msg): string
+    {
+        $item = is_array($msg['content'] ?? null) && array_is_list($msg['content']) ? ($msg['content'][0] ?? null) : ($msg['content'] ?? null);
+        $item = is_string($item) ? ['content' => $item] : (is_array($item) ? $item : []);
+        return self::presetText($item['content'] ?? '', $item['args'] ?? [], ($item['language'] ?? true) === false || ($msg['source'] ?? '') === 'api');
+    }
+
+    /**
+     * 系统预设文字（同前端 dialog/preset-text.ts）：存中文原文，动态值在 args 里依次代入 (*)
+     * - 先代入再整句翻译，语言包按 (%T1)/(%M1) 匹配，(%M) 的参数也会翻译
+     * - 接口发来的（source 为 api）或 language 为 false 的不翻译
+     * @param mixed $text
+     * @param mixed $args
+     * @param bool $raw 不翻译
+     * @return string
+     */
+    private static function presetText($text, $args, bool $raw): string
+    {
+        $text = is_string($text) ? $text : '';
+        foreach (is_array($args) ? $args : [] as $arg) {
+            $pos = strpos($text, '(*)');
+            if ($pos === false) {
+                break;
+            }
+            $text = substr_replace($text, is_string($arg) || is_numeric($arg) ? (string)$arg : '', $pos, 3);
+        }
+        return $raw || $text === '' ? $text : Doo::translate($text);
     }
 
     /**
@@ -1078,7 +1140,7 @@ class WebSocketDialogMsg extends AbstractModel
                 ], $result);
 
                 // 转成 markdown
-                if ($this->msg['type'] !== 'md') {
+                if (($this->msg['type'] ?? '') !== 'md') {
                     $result = Base::html2markdown($result);
                 }
                 break;
@@ -1375,9 +1437,10 @@ class WebSocketDialogMsg extends AbstractModel
      * @param bool|null $push_silence   推送-静默
      * - type = [text|file|record|meeting]  默认为：false
      * @param string|null $search_key   搜索关键词（用于搜索，留空则自动生成）
+     * @param int|null $session_id      写入的会话分段（默认会话当前分段；AI 私聊的回复要落在发问时的分段）
      * @return array
      */
-    public static function sendMsg($action, $dialog_id, $type, $msg, $sender = null, $push_self = false, $push_retry = false, $push_silence = null, $search_key = null)
+    public static function sendMsg($action, $dialog_id, $type, $msg, $sender = null, $push_self = false, $push_retry = false, $push_silence = null, $search_key = null, $session_id = null)
     {
         $link = 0;
         $mtype = $type;
@@ -1515,7 +1578,7 @@ class WebSocketDialogMsg extends AbstractModel
             $dialogMsg = self::createInstance([
                 'dialog_id' => $dialog_id,
                 'dialog_type' => $dialog->type,
-                'session_id' => $dialog->session_id,
+                'session_id' => $session_id ?: $dialog->session_id,
                 'reply_id' => $reply_id,
                 'forward_id' => $forward_id,
                 'userid' => $sender,
@@ -1530,6 +1593,7 @@ class WebSocketDialogMsg extends AbstractModel
                 $dialogMsg->send = 1;
                 $dialogMsg->generateKeyAndSave($search_key);
                 //
+                WebSocketDialogSession::touchActivity($dialogMsg->session_id);
                 WebSocketDialogSession::updateTitle($dialogMsg->session_id, $dialogMsg);
                 //
                 if ($dialogMsg->type === 'meeting') {
@@ -1635,6 +1699,9 @@ class WebSocketDialogMsg extends AbstractModel
             if ($matchs) {
                 $mentions = array_values(array_filter(array_unique($matchs[1])));
             }
+        } elseif ($this->type === 'template' && is_array($this->msg['mentions'] ?? null)) {
+            // 模板消息要 @ 的人单独存在 mentions 里（正文是待翻译的原文）
+            $mentions = array_values(array_filter(array_unique(array_map(fn($item) => strval(intval($item['userid'] ?? 0)), $this->msg['mentions']))));
         }
 
         // 将会话以外的成员加入会话内

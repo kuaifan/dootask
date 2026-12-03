@@ -19,6 +19,7 @@ class ProjectTaskHandoffController extends AbstractController
      * @apiGroup projecttaskhandoff
      * @apiParam {Number} task_id 任务ID
      * @apiParam {Number} [before_id] 上一页最后一条记录ID
+     * @apiParam {Number} [pagesize] 每页条数，10～30，默认 20
      * @apiParam {String} [department_owner_ids] 所选管理部门ID
      */
     public function lists()
@@ -30,7 +31,8 @@ class ProjectTaskHandoffController extends AbstractController
         if ($beforeId > 0) {
             $query->where('id', '<', $beforeId);
         }
-        $rows = $query->orderByDesc('id')->limit(21)->get();
+        $pagesize = min(max((int)Request::input('pagesize', 20), 10), 30);
+        $rows = $query->orderByDesc('id')->limit($pagesize + 1)->get();
         try {
             ProjectTaskHandoffService::policy($task);
             $canAssign = true;
@@ -38,8 +40,8 @@ class ProjectTaskHandoffController extends AbstractController
             $canAssign = false;
         }
         return Base::retSuccess('success', [
-            'lists' => $rows->take(20)->values(),
-            'has_more' => $rows->count() > 20,
+            'lists' => $rows->take($pagesize)->values(),
+            'has_more' => $rows->count() > $pagesize,
             'can_assign' => $canAssign,
         ]);
     }

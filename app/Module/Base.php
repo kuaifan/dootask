@@ -1908,7 +1908,7 @@ class Base
         $base64 = $param['base64'];
         if (preg_match('/^(data:\s*audio\/(\w+);base64,)/', $base64, $res)) {
             $extension = $res[2];
-            if (!in_array($extension, ['mp3', 'wav'])) {
+            if (!in_array($extension, ['mp3', 'wav', 'm4a'])) {
                 return Base::retError('语音格式错误');
             }
             $saveName = 'record_' . md5($base64) . '.' . $extension;

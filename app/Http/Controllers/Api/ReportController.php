@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api;
 
 use App\Exceptions\ApiException;
 use App\Models\AbstractModel;
-use App\Models\ProjectTask;
 use App\Models\Report;
 use App\Models\ReportAnalysis;
 use App\Models\ReportLink;
@@ -12,7 +11,7 @@ use App\Models\ReportReceive;
 use App\Models\User;
 use App\Models\WebSocketDialogMsg;
 use App\Module\Base;
-use App\Module\Doo;
+use App\Module\ReportTemplate;
 use App\Tasks\PushTask;
 use Carbon\Carbon;
 use Hhxsv5\LaravelS\Swoole\Task\Task;
@@ -312,182 +311,14 @@ class ReportController extends AbstractController
      */
     public function template(): array
     {
-        $user = User::auth();
-        $type = trim(Request::input("type"));
-        $offset = abs(intval(Request::input("offset", 0)));
-        $id = intval(Request::input("offset", 0));
-        $now_dt = trim(Request::input("date")) ? Carbon::parse(Request::input("date")) : Carbon::now();
-
-        // 获取开始时间
-        if ($type === Report::DAILY) {
-            $start_time = Carbon::today();
-            if ($offset > 0) {
-                // 将当前时间调整为偏移量当天结束
-                $now_dt->subDays($offset)->endOfDay();
-                // 开始时间偏移量计算
-                $start_time->subDays($offset);
-            }
-            $end_time = Carbon::instance($start_time)->endOfDay();
-        } else {
-            $start_time = Carbon::now();
-            if ($offset > 0) {
-                // 将当前时间调整为偏移量当周结束
-                $now_dt->subWeeks($offset)->endOfDay();
-                // 开始时间偏移量计算
-                $start_time->subWeeks($offset);
-            }
-            $start_time->startOfWeek();
-            $end_time = Carbon::instance($start_time)->endOfWeek();
-        }
-        // 周报时预计算下一周期时间范围（下周）
-        $next_start_time = null;
-        $next_end_time = null;
-        if ($type === Report::WEEKLY) {
-            $next_start_time = Carbon::instance($start_time)->copy()->addWeek();
-            $next_end_time = Carbon::instance($end_time)->copy()->addWeek();
-        }
-
-        // 生成唯一标识
-        $sign = Report::generateSign($type, 0, Carbon::instance($start_time));
-        $one = Report::whereSign($sign)->whereType($type)->first();
-
-        // 如果已经提交了相关汇报
-        if ($one && $id > 0) {
-            return Base::retSuccess('success', [
-                "id" => $one->id,
-                "sign" => $one->sign,
-                "title" => $one->title,
-                "content" => $one->content,
-            ]);
-        }
-
-        // 表格头部
-        $labels = [
-            Doo::translate('项目'),
-            Doo::translate('任务'),
-            Doo::translate('负责人'),
-            Doo::translate('备注'),
-        ];
-
-        // 已完成的任务
-        $completeDatas = [];
-        $complete_task = ProjectTask::query()
-            ->whereNotNull("complete_at")
-            ->whereBetween("complete_at", [$start_time->toDateTimeString(), $end_time->toDateTimeString()])
-            ->whereHas("taskUser", function ($query) use ($user) {
-                $query->where("userid", $user->userid);
-            })
-            ->orderByDesc("id")
-            ->get();
-        if ($complete_task->isNotEmpty()) {
-            foreach ($complete_task as $task) {
-                // 排除取消态任务：不将已取消任务计入“已完成工作”
-                if (ProjectTask::isCanceledFlowName($task->flow_item_name)) {
-                    continue;
-                }
-                $complete_at = Carbon::parse($task->complete_at);
-                $remark = $type == Report::WEEKLY ? ('<div style="text-align:center">[' . Doo::translate('周' . ['日', '一', '二', '三', '四', '五', '六'][$complete_at->dayOfWeek]) . ']</div>') : '&nbsp;';
-                $completeDatas[] = [
-                    $task->project->name,
-                    $task->name,
-                    $task->taskUser->where("owner", 1)->map(function ($item) {
-                        return User::userid2nickname($item->userid);
-                    })->implode(", "),
-                    $remark,
-                ];
-            }
-        }
-
-        // 未完成的任务
-        $unfinishedDatas = [];
-        $unfinished_task = ProjectTask::buildUnfinishedTaskQuery($user->userid, $start_time, $end_time, true)->get();
-        if ($unfinished_task->isNotEmpty()) {
-            foreach ($unfinished_task as $task) {
-                empty($task->end_at) || $end_at = Carbon::parse($task->end_at);
-                $remark = (!empty($end_at) && $end_at->lt($now_dt)) ? '<div style="color:#ff0000;text-align:center">[' . Doo::translate('超期') . ']</div>' : '&nbsp;';
-                $unfinishedDatas[] = [
-                    $task->project->name,
-                    $task->name,
-                    $task->taskUser->where("owner", 1)->map(function ($item) {
-                        return User::userid2nickname($item->userid);
-                    })->implode(", "),
-                    $remark,
-                ];
-            }
-        }
-
-        // 生成标题
-        if ($type === Report::WEEKLY) {
-            $title = $user->nickname . "的周报[" . $start_time->format("m/d") . "-" . $end_time->format("m/d") . "]";
-            $title .= "[" . $start_time->month . "月第" . $start_time->weekOfMonth . "周]";
-            $unfinishedTitle = '本周未完成的工作';
-        } else {
-            $title = $user->nickname . "的日报[" . $start_time->format("Y/m/d") . "]";
-            $unfinishedTitle = '今日未完成的工作';
-        }
-        $title = Doo::translate($title);
-
-        // 生成内容
-        $contents = [];
-        $contents[] = '<h2>' . Doo::translate('已完成工作') . '</h2>';
-        $contents[] = view('report', [
-            'labels' => $labels,
-            'datas' => $completeDatas,
-        ])->render();
-
-        $contents[] = '<p>&nbsp;</p>';
-        $contents[] = '<h2>' . Doo::translate($unfinishedTitle) . '</h2>';
-        $contents[] = view('report', [
-            'labels' => $labels,
-            'datas' => $unfinishedDatas,
-        ])->render();
-
-        if ($type === Report::WEEKLY) {
-            // 下周拟定计划：基于下周时间范围预生成候选任务
-            $nextPlanDatas = [];
-            if ($next_start_time && $next_end_time) {
-                $next_tasks = ProjectTask::buildUnfinishedTaskQuery($user->userid, $next_start_time, $next_end_time, false)->get();
-                if ($next_tasks->isNotEmpty()) {
-                    foreach ($next_tasks as $task) {
-                        $planTime = '-';
-                        if ($task->start_at || $task->end_at) {
-                            $startText = $task->start_at ? Carbon::parse($task->start_at)->format('Y-m-d H:i') : '';
-                            $endText = $task->end_at ? Carbon::parse($task->end_at)->format('Y-m-d H:i') : '';
-                            $planTime = trim($startText . ($endText ? (' ~ ' . $endText) : ''));
-                        }
-                        $nextPlanDatas[] = [
-                            '[' . $task->project->name . '] ' . $task->name,
-                            $planTime,
-                            $task->taskUser->where("owner", 1)->map(function ($item) {
-                                return User::userid2nickname($item->userid);
-                            })->implode(", "),
-                        ];
-                    }
-                }
-            }
-            $contents[] = '<p>&nbsp;</p>';
-            $contents[] = "<h2>" . Doo::translate("下周拟定计划") . "[" . $next_start_time->format("m/d") . "-" . $next_end_time->format("m/d") . "]</h2>";
-            $contents[] = view('report', [
-                'labels' => [
-                    Doo::translate('计划描述'),
-                    Doo::translate('计划时间'),
-                    Doo::translate('负责人'),
-                ],
-                'datas' => $nextPlanDatas,
-            ])->render();
-        }
-
-        $data = [
-            "time" => $start_time->toDateTimeString(),
-            "sign" => $sign,
-            "title" => $title,
-            "content" => implode("", $contents),
-        ];
-
-        if ($one) {
-            $data['id'] = $one->id;
-        }
-        return Base::retSuccess('success', $data);
+        $date = trim((string)Request::input("date"));
+        return Base::retSuccess('success', ReportTemplate::build(
+            User::auth(),
+            trim((string)Request::input("type")),
+            intval(Request::input("offset", 0)),
+            $date ? Carbon::parse($date) : null,
+            intval(Request::input("id", 0)) > 0
+        ));
     }
 
     /**

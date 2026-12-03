@@ -132,7 +132,7 @@ class FileContent extends AbstractModel
             abort_if($download, 403, "This file is empty.");
         } else {
             $path = $content['url'];
-            if ($file->ext) {
+            if ($file->ext || $file->type === 'code') {
                 $res = File::formatFileData([
                     'path' => $path,
                     'ext' => $file->ext,

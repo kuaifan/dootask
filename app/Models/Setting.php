@@ -6,7 +6,7 @@ use App\Exceptions\ApiException;
 use App\Module\Base;
 use App\Module\Doo;
 use App\Module\Timer;
-use App\Module\AI;
+use App\Module\AiEmployee\EmployeeModel;
 use Carbon\Carbon;
 
 /**
@@ -190,7 +190,7 @@ class Setting extends AbstractModel
         if (!is_array($setting) || empty($setting)) {
             return false;
         }
-        foreach (AI::TEXT_MODEL_PRIORITY as $vendor) {
+        foreach (array_keys(EmployeeModel::SOURCE_NAMES) as $vendor) {
             if (self::isAIBotVendorEnabled($setting, $vendor)) {
                 return true;
             }
@@ -204,7 +204,7 @@ class Setting extends AbstractModel
      * @param string $vendor
      * @return bool
      */
-    protected static function isAIBotVendorEnabled(array $setting, string $vendor): bool
+    public static function isAIBotVendorEnabled(array $setting, string $vendor): bool
     {
         $key = trim((string)($setting[$vendor . '_key'] ?? ''));
         return match ($vendor) {
@@ -368,20 +368,12 @@ class Setting extends AbstractModel
                 $app['visible_to'] = self::normalizeCustomMicroVisible($app['visible_to'] ?? ['admin']);
             } else {
                 unset($app['visible_to']);
-            }
-            if (!empty($app['menu_items']) && is_array($app['menu_items'])) {
-                $app['menu_items'] = array_values(array_map(function ($menu) {
-                    $menu['keep_alive'] = isset($menu['keep_alive']) ? (bool)$menu['keep_alive'] : true;
-                    $menu['disable_scope_css'] = (bool)($menu['disable_scope_css'] ?? false);
-                    $menu['auto_dark_theme'] = isset($menu['auto_dark_theme']) ? (bool)$menu['auto_dark_theme'] : true;
-                    $menu['transparent'] = (bool)($menu['transparent'] ?? false);
-                    $menu['key'] = isset($menu['key']) ? (string)$menu['key'] : '';
-                    $menu['badge_clear_on_open'] = (bool)($menu['badge_clear_on_open'] ?? false);
-                    if (isset($menu['visible_to'])) {
+                if (!empty($app['menu_items']) && is_array($app['menu_items'])) {
+                    $app['menu_items'] = array_values(array_map(function ($menu) {
                         unset($menu['visible_to']);
-                    }
-                    return $menu;
-                }, $app['menu_items']));
+                        return $menu;
+                    }, $app['menu_items']));
+                }
             }
             return $app;
         }, $apps));
@@ -403,18 +395,9 @@ class Setting extends AbstractModel
         }
         $name = Base::newTrim($item['name'] ?? '');
         $version = Base::newTrim($item['version'] ?? '') ?: 'custom';
-        $menuItems = [];
-        if (isset($item['menu_items']) && is_array($item['menu_items'])) {
-            $menuItems = $item['menu_items'];
-        } elseif (isset($item['menu']) && is_array($item['menu'])) {
-            $menuItems = [$item['menu']];
-        }
-        if (empty($menuItems)) {
-            return null;
-        }
         $normalizedMenus = [];
-        foreach ($menuItems as $menu) {
-            $formattedMenu = self::normalizeCustomMicroMenuItem($menu, $name ?: $id);
+        foreach ((array)($item['menu_items'] ?? []) as $menu) {
+            $formattedMenu = self::normalizeCustomMicroMenuItem($menu, $name ?: $id, array_column($normalizedMenus, 'key'));
             if ($formattedMenu) {
                 $normalizedMenus[] = $formattedMenu;
             }
@@ -422,22 +405,24 @@ class Setting extends AbstractModel
         if (empty($normalizedMenus)) {
             return null;
         }
-        return Base::newTrim([
+        // 不对整体 newTrim：会把布尔值转成字符串
+        return [
             'id' => $id,
             'name' => $name,
             'version' => $version,
             'menu_items' => $normalizedMenus,
             'visible_to' => self::normalizeCustomMicroVisible($item['visible_to'] ?? 'admin'),
-        ]);
+        ];
     }
 
     /**
-     * 规范自定义微应用菜单项
+     * 规范自定义微应用菜单项（字段同应用的 menu_items，见 docs/microapp-window/contract.md 第 1.2、1.4 节）
      * @param array $menu
      * @param string $fallbackLabel
+     * @param array $usedKeys 同一应用里已用掉的 key
      * @return array|null
      */
-    protected static function normalizeCustomMicroMenuItem($menu, $fallbackLabel = '')
+    protected static function normalizeCustomMicroMenuItem($menu, $fallbackLabel = '', array $usedKeys = [])
     {
         if (!is_array($menu)) {
             return null;
@@ -446,30 +431,78 @@ class Setting extends AbstractModel
         if ($url === '') {
             return null;
         }
-        $location = trim($menu['location'] ?? 'application');
-        $label = trim($menu['label'] ?? $fallbackLabel);
-        $type = strtolower(trim($menu['type'] ?? 'iframe'));
+        $key = trim((string)($menu['key'] ?? ''));
+        if ($key === '' || in_array($key, $usedKeys, true)) {
+            $index = count($usedKeys) + 1;
+            do {
+                $key = 'menu' . $index++;
+            } while (in_array($key, $usedKeys, true));
+        }
+        $location = trim($menu['location'] ?? '');
+        if (!in_array($location, ['application', 'application/admin', 'main/menu'], true)) {
+            $location = 'application';
+        }
+        $presentation = trim($menu['presentation'] ?? '');
+        if (!in_array($presentation, ['page', 'window'], true)) {
+            $presentation = 'page';
+        }
         $payload = [
+            'key' => $key,
             'location' => $location,
-            'label' => $label,
+            'label' => trim($menu['label'] ?? '') ?: $fallbackLabel,
             'icon' => Base::newTrim($menu['icon'] ?? ''),
             'url' => $url,
-            'type' => $type,
-            'keep_alive' => isset($menu['keep_alive']) ? (bool)$menu['keep_alive'] : true,
-            'disable_scope_css' => (bool)($menu['disable_scope_css'] ?? false),
-            'auto_dark_theme' => isset($menu['auto_dark_theme']) ? (bool)$menu['auto_dark_theme'] : true,
-            'transparent' => (bool)($menu['transparent'] ?? false),
+            'presentation' => $presentation,
+            'chrome' => ($menu['chrome'] ?? '') === 'immersive' ? 'immersive' : 'default',
+            'popout' => !isset($menu['popout']) || (bool)$menu['popout'],
+            'external' => (bool)($menu['external'] ?? false),
+            'badge_clear_on_open' => !isset($menu['badge_clear_on_open']) || (bool)$menu['badge_clear_on_open'],
         ];
-        if (!empty($menu['background'])) {
-            $payload['background'] = Base::newTrim($menu['background']);
+        if ($presentation === 'window') {
+            $payload['window'] = self::normalizeCustomMicroWindow($menu['window'] ?? null);
         }
-        if (!empty($menu['capsule']) && is_array($menu['capsule'])) {
-            $payload['capsule'] = Base::newTrim($menu['capsule']);
+        $background = $menu['background'] ?? null;
+        if (is_string($background) && trim($background) !== '') {
+            $payload['background'] = trim($background);
+        } elseif (is_array($background)) {
+            $colors = array_filter([
+                'light' => trim((string)($background['light'] ?? '')),
+                'dark' => trim((string)($background['dark'] ?? '')),
+            ]);
+            if ($colors) {
+                $payload['background'] = $colors;
+            }
         }
-        // 角标：菜单稳定标识 与 打开时是否自动清零
-        $payload['key'] = Base::newTrim($menu['key'] ?? '');
-        $payload['badge_clear_on_open'] = (bool)($menu['badge_clear_on_open'] ?? false);
+        if (isset($menu['visible_to'])) {
+            $payload['visible_to'] = self::normalizeCustomMicroVisible($menu['visible_to']);
+        }
         return $payload;
+    }
+
+    /**
+     * 规范自定义菜单的窗口参数（presentation 为 window 时，默认值见 contract 第 1.2 节）
+     * @param mixed $window
+     * @return array
+     */
+    protected static function normalizeCustomMicroWindow($window)
+    {
+        $window = is_array($window) ? $window : [];
+        $size = function ($key, $default) use ($window) {
+            $value = intval($window[$key] ?? 0);
+            return $value > 0 ? min($value, 4000) : $default;
+        };
+        $flag = function ($key, $default) use ($window) {
+            return isset($window[$key]) ? (bool)$window[$key] : $default;
+        };
+        $mask = $flag('mask', false);
+        return [
+            'width' => $size('width', 420),
+            'height' => $size('height', 640),
+            'mask' => $mask,
+            'mask_closable' => $mask && $flag('mask_closable', false),
+            'draggable' => $flag('draggable', true),
+            'resizable' => $flag('resizable', true),
+        ];
     }
 
     /**

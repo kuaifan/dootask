@@ -949,7 +949,7 @@ class ProjectTask extends AbstractModel
                 $this->addLog("修改{任务}时间" . $newDesc, [
                     'change' => [$oldStringAt, $newStringAt]
                 ]);
-                $this->taskPush(null, 3, $newDesc);
+                $this->taskPush(null, 3, (string)$desc);
             }
             // 以下仅顶级任务可修改
             if ($this->parent_id === 0) {
@@ -1059,7 +1059,11 @@ class ProjectTask extends AbstractModel
                 // 标签
                 if (Arr::exists($data, 'task_tag')) {
                     $oldTags = collect($this->taskTag);
-                    $newTags = collect($data['task_tag']);
+                    // 没有名称的标签丢弃（标签按名称对比增删）
+                    $newTags = collect(is_array($data['task_tag']) ? $data['task_tag'] : [])
+                        ->filter(fn($tag) => is_array($tag) && is_string($tag['name'] ?? null) && trim($tag['name']) !== '')
+                        ->map(fn($tag) => ['name' => trim($tag['name']), 'color' => $tag['color'] ?? null])
+                        ->values();
 
                     // 找出需要删除的标签（在旧数据中存在，但在新数据中不存在）
                     $deletedTags = $oldTags->filter(function ($oldTag) use ($newTags) {
@@ -1651,7 +1655,8 @@ class ProjectTask extends AbstractModel
                 $this->addLog("标记{任务}{$complete_name}");
                 if ($addMsg) {
                     WebSocketDialogMsg::sendMsg(null, $this->dialog_id, 'notice', [
-                        'notice' => "标记任务{$complete_name}"
+                        'notice' => '标记任务(*)',
+                        'args' => [$complete_name],
                     ], 0, true, true);
                 }
             }
@@ -2050,18 +2055,19 @@ class ProjectTask extends AbstractModel
      * 任务提醒
      * @param $userids
      * @param int $type 0-新任务、1-即将超时、2-已超时、3-修改时间
-     * @param string $suffix 描述后缀
+     * @param string $remark 修改时间的备注
      * @return void
      */
-    public function taskPush($userids, int $type, string $suffix = "")
+    public function taskPush($userids, int $type, string $remark = "")
     {
+        // 直接查库：同一请求里刚改过负责人时，已加载的 taskUser 关系是旧数据
+        $owners = $this->taskUser()->pluck('owner', 'userid')->toArray();
         if ($userids === null) {
-            $userids = $this->taskUser->pluck('userid')->toArray();
+            $userids = array_keys($owners);
         }
         if (empty($userids)) {
             return;
         }
-        $owners = $this->taskUser->pluck('owner', 'userid')->toArray();
         $receivers = User::whereIn('userid', $userids)->whereNull('disable_at')->get();
         if (empty($receivers)) {
             return;
@@ -2104,7 +2110,8 @@ class ProjectTask extends AbstractModel
                 ProjectTaskPushLog::createInstance($data)->save();
                 WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
                     'type' => 'task_list',
-                    'title' => $title . $suffix,
+                    'title' => $remark !== '' ? $title . '（备注：(*)）' : $title,
+                    'title_args' => $remark !== '' ? [$remark] : [],
                     'list' => [
                         [
                             'id' => $this->parent_id ?: $this->id,
@@ -2144,8 +2151,10 @@ class ProjectTask extends AbstractModel
                 'change' => [$oldProject->name, $newProject->name]
             ]);
             if ($this->dialog_id) {
-                $notice = $oldProject->id != $newProject->id ? "「{$oldProject->name}」移动至「{$newProject->name}」" : $log->detail;
-                WebSocketDialogMsg::sendMsg(null, $this->dialog_id, 'notice', ['notice' => $notice], User::userid(), true, true);
+                $notice = $oldProject->id != $newProject->id
+                    ? ['notice' => '「(*)」移动至「(*)」', 'args' => [$oldProject->name, $newProject->name]]
+                    : ['notice' => $log->detail];
+                WebSocketDialogMsg::sendMsg(null, $this->dialog_id, 'notice', $notice, User::userid(), true, true);
             }
             // 任务内容
             if ($this->content) {

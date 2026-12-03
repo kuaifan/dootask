@@ -20,7 +20,10 @@ abstract class AbstractData
     }
 
     private function __clone() {}
-    private function __wakeup() {}
+    public function __wakeup()
+    {
+        throw new \LogicException('Cannot unserialize singleton');
+    }
 
     protected function __construct()
     {

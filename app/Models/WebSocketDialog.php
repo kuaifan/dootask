@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Exceptions\ApiException;
+use App\Module\AiEmployee\EmployeeDialog;
 use App\Module\Base;
 use App\Module\Doo;
 use App\Tasks\PushTask;
@@ -338,6 +339,9 @@ class WebSocketDialog extends AbstractModel
                     $data['bot'] = $basic->getBotOwner();
                     $data['is_disable'] = $basic->isDisable(true);
                     $data['quick_msgs'] = UserBot::quickMsgs($basic->email);
+                    if ($userid && $basic->isAiBot()) {
+                        $data = EmployeeDialog::format($data, intval($userid), intval($basic->userid));
+                    }
                 } else {
                     $data['name'] = UserDelete::userid2nickname($dialog_user->userid) ?: '[Delete]';
                     $data['is_disable'] = 1;
@@ -503,7 +507,8 @@ class WebSocketDialog extends AbstractModel
                     }, $isInsert);
                     if ($isInsert && $pushMsg) {
                         WebSocketDialogMsg::sendMsg(null, $this->id, 'notice', [
-                            'notice' => User::userid2nickname($value) . " 已加入群组"
+                            'notice' => '(*)已加入群组',
+                            'args' => [User::userid2nickname($value)],
                         ], $inviter, true, true);
                     }
                 }
@@ -512,6 +517,7 @@ class WebSocketDialog extends AbstractModel
         if ($pushMsg) {
             $data = WebSocketDialog::generatePeople($this->id);
             $data['id'] = $this->id;
+            $data['deputy_ids'] = $this->fresh()?->deputy_ids ?? [];
             $this->pushMsg("groupUpdate", $data);
         }
         return true;
@@ -587,14 +593,10 @@ class WebSocketDialog extends AbstractModel
                     $item->delete();
                     //
                     if ($pushMsg) {
-                        if ($type === 'remove') {
-                            $notice = User::nickname() . " 将 " . User::userid2nickname($item->userid) . " 移出群组";
-                        } else {
-                            $notice = User::userid2nickname($item->userid) . " 退出群组";
-                        }
-                        WebSocketDialogMsg::sendMsg(null, $this->id, 'notice', [
-                            'notice' => $notice
-                        ], User::userid(), true, true);
+                        $notice = $type === 'remove'
+                            ? ['notice' => '(*)将(*)移出群组', 'args' => [User::nickname(), User::userid2nickname($item->userid)]]
+                            : ['notice' => '(*)退出群组', 'args' => [User::userid2nickname($item->userid)]];
+                        WebSocketDialogMsg::sendMsg(null, $this->id, 'notice', $notice, User::userid(), true, true);
                     }
                 }
             });
@@ -603,6 +605,7 @@ class WebSocketDialog extends AbstractModel
         if ($pushMsg) {
             $data = WebSocketDialog::generatePeople($this->id);
             $data['id'] = $this->id;
+            $data['deputy_ids'] = $this->fresh()?->deputy_ids ?? [];
             $this->pushMsg("groupUpdate", $data);
         }
     }
@@ -784,6 +787,13 @@ class WebSocketDialog extends AbstractModel
      */
     public function checkMute($userid)
     {
+        if ($userid > 0 && $this->type === 'user' && ($bot = EmployeeDialog::botOf($this, intval($userid)))) {
+            // AI 员工私聊的只读与禁言无关，管理员同样受限
+            $sender = User::whereUserid($userid)->first();
+            if ($sender && !$sender->bot) {
+                EmployeeDialog::assertWritable($sender, $bot);
+            }
+        }
         $muteMsgTip = null;
         $systemConfig = Base::setting('system');
         switch ($this->type) {

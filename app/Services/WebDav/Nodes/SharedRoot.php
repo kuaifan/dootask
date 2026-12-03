@@ -35,7 +35,7 @@ class SharedRoot extends Collection
             throw new NotFound('File not found');
         }
         $id = intval($matches[1]);
-        $file = $this->files->children($this->user, null, 'shared')->firstWhere('id', $id);
+        $file = $this->files->sharedRoot($this->user, $id);
         if (!$file || $this->sharedName($file) !== $name) {
             throw new NotFound('File not found');
         }

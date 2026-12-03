@@ -12,28 +12,50 @@ use App\Services\WebDav\WebDavConfig;
 
 class FileSystemService
 {
+    /**
+     * 文件最新内容缓存（id 作 ETag 版本，url 为存储路径），实例按 WebDAV 请求创建，不跨请求
+     * @var array<int, array{id: int, url: string}>
+     */
+    private array $contents = [];
+
     public function children(User $actor, ?File $parent, string $scope = 'files')
     {
         if ($parent) {
             File::permissionFind($parent->id, $actor, 0);
-            return File::wherePid($parent->id)->orderBy('type')->orderBy('name')->get();
+            $files = File::wherePid($parent->id)->orderBy('type')->orderBy('name')->get();
+        } elseif ($scope === 'files') {
+            $files = File::wherePid(0)->whereUserid($actor->userid)->orderBy('type')->orderBy('name')->get();
+        } else {
+            $files = $this->sharedRoots($actor);
         }
-        if ($scope === 'files') {
-            return File::wherePid(0)->whereUserid($actor->userid)->orderBy('type')->orderBy('name')->get();
-        }
+        $this->primeContents($files);
+        return $files;
+    }
 
+    /**
+     * 按 ID 取单个共享根（条件同 children 的 shared 范围），避免解析路径时加载全部共享根
+     */
+    public function sharedRoot(User $actor, int $id): ?File
+    {
+        return $this->sharedRoots($actor, $id)->first();
+    }
+
+    private function sharedRoots(User $actor, ?int $id = null)
+    {
         $userids = $actor->isTemp() ? [$actor->userid] : [0, $actor->userid];
         $received = File::select('files.*')
             ->join('file_users', 'files.id', '=', 'file_users.file_id')
             ->where('files.userid', '!=', $actor->userid)
             ->whereIn('file_users.userid', $userids)
             ->where('files.share', 1)
+            ->when($id !== null, fn($query) => $query->where('files.id', $id))
             ->distinct()
             ->orderBy('files.name')
             ->get();
         $owned = File::wherePid(0)
             ->whereUserid($actor->userid)
             ->whereShare(1)
+            ->when($id !== null, fn($query) => $query->whereId($id))
             ->orderBy('name')
             ->get();
         return $received->concat($owned)->unique('id')->values();
@@ -230,12 +252,11 @@ class FileSystemService
 
     public function open(File $file)
     {
-        $content = FileContent::whereFid($file->id)->orderByDesc('id')->first();
-        if (!$content) {
+        $content = $this->latestContent($file);
+        if ($content['id'] === 0) {
             return fopen('php://temp', 'r+');
         }
-        $data = Base::json2array($content->content ?: []);
-        $relative = $data['url'] ?? '';
+        $relative = $content['url'];
         $path = public_path($relative);
         if (!str_starts_with($relative, 'uploads/') || !is_file($path)) {
             throw new ApiException('文件内容不存在');
@@ -249,8 +270,55 @@ class FileSystemService
 
     public function etag(File $file): string
     {
-        $version = intval(FileContent::whereFid($file->id)->max('id'));
-        return '"f-' . $file->id . '-v-' . $version . '"';
+        return '"f-' . $file->id . '-v-' . $this->latestContent($file)['id'] . '"';
+    }
+
+    /**
+     * 文件真实字节数：files.size 由网页上传按 KB 保留两位小数换算，有几字节误差，
+     * 用作 Content-Length 会导致下载卡住（偏大）或截断（偏小），故优先取磁盘文件大小
+     */
+    public function size(File $file): int
+    {
+        $relative = $this->latestContent($file)['url'];
+        $path = public_path($relative);
+        if (str_starts_with($relative, 'uploads/') && is_file($path)) {
+            return intval(filesize($path));
+        }
+        return intval($file->size);
+    }
+
+    private function latestContent(File $file): array
+    {
+        if (!isset($this->contents[$file->id])) {
+            $this->primeContents(collect([$file]));
+        }
+        return $this->contents[$file->id];
+    }
+
+    /**
+     * 列目录时一次查出所有文件的最新内容，避免每个文件单独查询
+     */
+    private function primeContents($files): void
+    {
+        $ids = $files->where('type', '!=', 'folder')->pluck('id')->diff(array_keys($this->contents))->values()->all();
+        if (empty($ids)) {
+            return;
+        }
+        $rows = FileContent::select(['id', 'fid', 'content'])
+            ->whereIn('id', fn($query) => $query->from('file_contents')
+                ->selectRaw('MAX(id)')
+                ->whereIn('fid', $ids)
+                ->whereNull('deleted_at')
+                ->groupBy('fid'))
+            ->get()
+            ->keyBy('fid');
+        foreach ($ids as $id) {
+            $row = $rows[$id] ?? null;
+            $this->contents[$id] = [
+                'id' => intval($row?->id),
+                'url' => strval(Base::json2array($row?->content ?: [])['url'] ?? ''),
+            ];
+        }
     }
 
     public function mime(File $file): string
@@ -413,6 +481,7 @@ class FileSystemService
             'userid' => $actor->userid,
         ]);
         $content->save();
+        $this->contents[$file->id] = ['id' => intval($content->id), 'url' => $relative];
         return $content;
     }
 
