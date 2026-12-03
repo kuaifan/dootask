@@ -9,19 +9,24 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 
 /**
- * 应用令牌：按「用户 + 应用」签发给应用的凭证，代替用户登录 token。
+ * 应用令牌：按「用户 + 应用」或「应用自身（后台服务）」签发给应用的凭证，代替用户登录 token。
  *
- * - 放在 `Authorization: Bearer <令牌>` 里使用，只能调用应用 `permissions` 声明过的接口；
- * - 令牌背后绑定签发时的登录会话，用户退出登录后随会话一起失效；
- * - 应用卸载、重装、更新后安装标记变化，旧令牌失效。
+ * - 用户令牌（`dta_`，`scope = app`）：放在 `Authorization: Bearer <令牌>` 里使用，只能调用应用 `permissions` 声明过的接口；
+ *   背后绑定签发时的登录会话，用户退出登录后随会话一起失效；
+ * - 后台服务令牌（`dts_`，`scope = service`）：由插件后端凭 `APP_SECRET` 换取，无用户上下文，不冒充真人账号，
+ *   只能调用应用 `service_permissions` 声明且主程序显式准入的接口；
+ * - 应用卸载、重装、更新后安装标记变化，旧令牌一律失效。
  *
  * 另有桥接令牌（`scope = bridge`）：浏览器里 external 应用的桥接页（/bridge）自己用的凭证，不交给应用，
  * 只能调用桥接页要用的接口（选人、换应用令牌、转发主程序操作），见 AppBridge。
  */
 class AppToken
 {
-    /** 令牌前缀，用来和其他 Bearer 凭证区分 */
+    /** 用户委派应用令牌前缀，用来和其他 Bearer 凭证区分 */
     public const PREFIX = 'dta_';
+
+    /** 应用后台服务令牌前缀（无用户上下文，凭 APP_SECRET 换取） */
+    public const SERVICE_PREFIX = 'dts_';
 
     /** 有效期（秒） */
     public const TTL = 7200;
@@ -39,7 +44,7 @@ class AppToken
     private const DEFAULT_PERMISSIONS = ['users/info', 'users/basic'];
 
     /** 声明了也不能调用的接口 */
-    private const FORBIDDEN_PERMISSIONS = ['apps/token', 'apps/launch', 'apps/launch/*', 'apps/bridge/*', 'users/logout'];
+    private const FORBIDDEN_PERMISSIONS = ['apps/token', 'apps/service_token', 'apps/launch', 'apps/launch/*', 'apps/bridge/*', 'users/logout'];
 
     /** 桥接令牌能调用的接口：选人弹窗、换应用令牌、转发主程序操作 */
     private const BRIDGE_PERMISSIONS = ['users/info', 'users/basic', 'users/search', 'project/lists', 'contacts/departments', 'apps/bridge/token', 'apps/bridge/command'];
@@ -59,6 +64,49 @@ class AppToken
     public static function issue(int $userid, string $appId): array
     {
         return self::create($userid, $appId, Doo::userToken());
+    }
+
+    /**
+     * 凭应用独立密钥 APP_SECRET 签发后台服务令牌（无用户上下文，用于无人值守后台任务）
+     *
+     * @param string $appId
+     * @param string $secret
+     * @return array{token: string, expired_at: string, expires_in: int}
+     */
+    public static function issueService(string $appId, string $secret): array
+    {
+        $appId = trim($appId);
+        $secret = trim($secret);
+        if ($appId === '') {
+            throw new ApiException('参数错误');
+        }
+        if ($secret === '') {
+            throw new ApiException('密钥无效');
+        }
+        $expect = Apps::appSecret($appId);
+        if ($expect === '' || !hash_equals($expect, $secret)) {
+            throw new ApiException('密钥无效');
+        }
+        $mark = Apps::installMark($appId);
+        if ($mark === null) {
+            throw new ApiException('应用不存在');
+        }
+        if (empty(self::servicePermissions($appId))) {
+            throw new ApiException('应用未声明后台权限', [], self::RET_DENIED);
+        }
+        $token = self::SERVICE_PREFIX . bin2hex(random_bytes(24));
+        Cache::put(self::cacheKey($token), [
+            'userid' => 0,
+            'appid' => $appId,
+            'user_token' => '',
+            'install_mark' => $mark,
+            'scope' => 'service',
+        ], self::TTL);
+        return [
+            'token' => $token,
+            'expired_at' => Carbon::now()->addSeconds(self::TTL)->toDateTimeString(),
+            'expires_in' => self::TTL,
+        ];
     }
 
     /**
@@ -123,11 +171,11 @@ class AppToken
     public static function fromRequest(Request $request): string
     {
         $token = trim((string)$request->bearerToken());
-        return str_starts_with($token, self::PREFIX) ? $token : '';
+        return str_starts_with($token, self::PREFIX) || str_starts_with($token, self::SERVICE_PREFIX) ? $token : '';
     }
 
     /**
-     * 校验应用令牌和接口权限，通过后以令牌对应的用户身份继续处理请求
+     * 校验应用令牌和接口权限，通过后以令牌对应的用户身份或应用服务身份继续处理请求
      *
      * @param string $token
      * @param string $path 请求路径（如 api/project/lists）
@@ -139,20 +187,30 @@ class AppToken
         if (!is_array($payload) || self::installMark($payload['appid']) !== $payload['install_mark']) {
             throw new ApiException('应用令牌无效或已过期', [], self::RET_INVALID);
         }
-        $path = trim(preg_replace('/^api\//', '', trim($path, '/')), '/');
         $scope = $payload['scope'] ?? 'app';
-        $allowed = $scope === 'bridge' ? in_array($path, self::BRIDGE_PERMISSIONS) : self::allows($payload['appid'], $path);
+        $isServiceToken = str_starts_with($token, self::SERVICE_PREFIX);
+        if (($scope === 'service') !== $isServiceToken) {
+            throw new ApiException('应用令牌无效或已过期', [], self::RET_INVALID);
+        }
+        $path = trim(preg_replace('/^api\//', '', trim($path, '/')), '/');
+        if ($scope === 'service') {
+            $allowed = self::allowsService($payload['appid'], $path);
+        } else {
+            $allowed = $scope === 'bridge' ? in_array($path, self::BRIDGE_PERMISSIONS) : self::allows($payload['appid'], $path);
+        }
         if (!$allowed) {
             throw new ApiException('应用没有调用此接口的权限', ['path' => $path], self::RET_DENIED, false);
         }
         RequestContext::set(self::CONTEXT_KEY, [
             'token' => $token,
-            'userid' => $payload['userid'],
+            'userid' => (int)($payload['userid'] ?? 0),
             'appid' => $payload['appid'],
-            'user_token' => $payload['user_token'],
+            'user_token' => (string)($payload['user_token'] ?? ''),
             'scope' => $scope,
         ]);
-        Doo::load($payload['user_token']);
+        if ($scope !== 'service') {
+            Doo::load($payload['user_token']);
+        }
     }
 
     /**
@@ -167,7 +225,35 @@ class AppToken
     }
 
     /**
-     * 应用是否能调用这个接口
+     * 当前请求是否为合法的应用后台服务令牌；传入 $path 时同时复核该接口是否在应用的 service_permissions 中
+     *
+     * @param string|null $path 不带 api/ 前缀的接口路径
+     * @return bool
+     */
+    public static function isService(?string $path = null): bool
+    {
+        $current = self::current();
+        if ($current === null || ($current['scope'] ?? '') !== 'service') {
+            return false;
+        }
+        if ($path === null) {
+            return true;
+        }
+        $normalized = trim(preg_replace('/^\/?api\//', '', trim($path)), '/');
+        return self::allowsService($current['appid'], $normalized);
+    }
+
+    /**
+     * 当前后台服务令牌所属的应用 ID，非服务令牌请求返回空字符串
+     */
+    public static function serviceAppId(): string
+    {
+        $current = self::current();
+        return $current !== null && ($current['scope'] ?? '') === 'service' ? (string)$current['appid'] : '';
+    }
+
+    /**
+     * 应用是否能代表当前用户调用这个接口
      *
      * @param string $appId
      * @param string $path 不带 api/ 前缀的接口路径
@@ -193,15 +279,57 @@ class AppToken
     }
 
     /**
-     * 应用声明的接口权限
+     * 应用是否能在无人值守后台调用这个接口（只认 service_permissions，不含用户默认权限）
+     *
+     * @param string $appId
+     * @param string $path 不带 api/ 前缀的接口路径
+     * @return bool
+     */
+    public static function allowsService(string $appId, string $path): bool
+    {
+        foreach (self::FORBIDDEN_PERMISSIONS as $pattern) {
+            if (self::matches($pattern, $path)) {
+                return false;
+            }
+        }
+        foreach (self::servicePermissions($appId) as $pattern) {
+            if (self::matches($pattern, $path)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 应用声明的用户委派接口权限
      *
      * @param string $appId
      * @return string[]
      */
     public static function permissions(string $appId): array
     {
+        return self::normalizePermissions(Apps::packageConfig($appId)['permissions'] ?? []);
+    }
+
+    /**
+     * 应用声明的后台服务接口权限
+     *
+     * @param string $appId
+     * @return string[]
+     */
+    public static function servicePermissions(string $appId): array
+    {
+        return self::normalizePermissions(Apps::packageConfig($appId)['service_permissions'] ?? []);
+    }
+
+    /**
+     * @param mixed $raw
+     * @return string[]
+     */
+    private static function normalizePermissions($raw): array
+    {
         $list = [];
-        foreach ((array)(Apps::packageConfig($appId)['permissions'] ?? []) as $item) {
+        foreach ((array)$raw as $item) {
             if (!is_string($item)) {
                 continue;
             }

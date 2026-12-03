@@ -2,7 +2,7 @@
 
 > 此文件由 `php artisan doc:api-map` 生成，勿手改。
 
-接口总数：391
+接口总数：392
 
 ## 路由规则
 
@@ -499,6 +499,7 @@ API 使用动态路由（见 `routes/web.php`），URL 段映射为控制器方�
 | api/apps/badge/list | badge__list() | get | 拉取自己全部角标 |
 | api/apps/functions | functions() | get | 获取系统功能开关 |
 | api/apps/token | token() | get | 签发应用令牌 |
+| api/apps/service_token | service_token() | post | 签发应用后台服务令牌 |
 | api/apps/min_versions | min_versions() | get | 应用最低版本 |
 | api/apps/launch | launch() | post | 签发启动码 |
 | api/apps/launch/exchange | launch__exchange() | post | 用启动码换令牌 |

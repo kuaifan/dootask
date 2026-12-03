@@ -149,6 +149,34 @@ class AppsController extends AbstractController
     }
 
     /**
+     * @api {post} api/apps/service_token 签发应用后台服务令牌
+     *
+     * @apiDescription 由插件服务端凭应用独立密钥（APP_SECRET）调用，无需用户登录态。
+     *  签发有效期 2 小时的应用后台服务令牌（dts_ 前缀），用于无人值守后台任务调用主程序接口（Authorization: Bearer）；
+     *  只能调用应用 config.yml 中 service_permissions 声明且主程序显式准入的接口。应用卸载或更新后令牌失效。
+     * @apiVersion 1.0.0
+     * @apiGroup apps
+     * @apiName service_token
+     *
+     * @apiParam {String} appid     应用ID（容器环境变量 DOOTASK_APP_ID）
+     * @apiParam {String} secret    应用密钥（容器环境变量 APP_SECRET）
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息
+     * @apiSuccess {Object} data    返回数据
+     * @apiSuccess {String} data.token          应用后台服务令牌
+     * @apiSuccess {String} data.expired_at     过期时间
+     * @apiSuccess {Number} data.expires_in     剩余有效秒数
+     */
+    public function service_token()
+    {
+        return Base::retSuccess('success', AppToken::issueService(
+            trim((string)Request::input('appid', '')),
+            trim((string)Request::input('secret', ''))
+        ));
+    }
+
+    /**
      * @api {get} api/apps/min_versions 应用最低版本
      *
      * @apiDescription 返回主程序要求的各应用最低版本，低于这个版本的应用不能打开窗口、不加载扩展。

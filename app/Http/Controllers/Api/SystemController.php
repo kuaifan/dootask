@@ -26,6 +26,7 @@ use Symfony\Component\Mailer\Transport;
 use Symfony\Component\Mime\Email;
 use App\Models\UserCheckinRecord;
 use App\Module\Apps;
+use App\Module\AppToken;
 use App\Module\BillMultipleExport;
 use LdapRecord\LdapRecordException;
 use Swoole\Coroutine;
@@ -343,7 +344,10 @@ class SystemController extends AbstractController
      */
     public function setting__aibot()
     {
-        User::auth('admin');
+        $isService = AppToken::isService('system/setting/aibot');
+        if (!$isService) {
+            User::auth('admin');
+        }
         //
         Apps::isInstalledThrow('ai');
         //
@@ -354,7 +358,9 @@ class SystemController extends AbstractController
             if (config('dootask.system_setting') == 'disabled') {
                 return Base::retError('当前环境禁止修改');
             }
-            Base::checkClientVersion('0.41.11');
+            if (!$isService) {
+                Base::checkClientVersion('0.41.11');
+            }
             $all = Request::input();
             foreach ($all as $key => $value) {
                 if (isset($setting[$key])) {
