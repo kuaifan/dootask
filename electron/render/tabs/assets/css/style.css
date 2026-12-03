@@ -353,11 +353,9 @@ body.darwin.full-screen .nav {
     transform: translate(50%, -50%) scale(0.9) rotate(-45deg);
 }
 
-/* 拖出窗口时的视觉反馈 */
+/* 拖出标签栏时换成主进程的替身窗口（render/tabs/drag.html），页面里的影子藏起来 */
 .sortable-fallback.detaching {
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
-    transform: scale(1.05);
-    opacity: 0.9 !important;
+    visibility: hidden;
 }
 
 /* 拖入目标窗口时的视觉反馈 */

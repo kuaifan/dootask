@@ -23,7 +23,7 @@
             </div>
         </div>
         <ul class="nav-tabs">
-            <li v-for="item in tabs" :key="item.id" :data-id="item.id" :class="{active: activeId === item.id}" @click="onSwitch(item)">
+            <li v-for="item in tabs" :key="item.id" :data-id="item.id" :class="{active: activeId === item.id}" @click="onSwitch(item)" @contextmenu.prevent="onTabMenu(item, $event)">
                 <div :class="['tab-icon', item.state === 'loading' ? 'loading' : null]" :style="iconStyle(item)"></div>
                 <div class="tab-title" :title="item.title">{{tabTitle(item)}}</div>
                 <div class="tab-close" @click.stop="onClose(item)"></div>
@@ -63,10 +63,14 @@
                 // 拖拽状态
                 dragState: {
                     tabId: null,
-                    startX: 0,
-                    startY: 0,
-                    startScreenX: 0,
-                    startScreenY: 0,
+                    // 按下的位置（Sortable 挪动几像素才开始拖，开始时的鼠标位置已经偏了）
+                    pressX: 0,
+                    pressY: 0,
+                    // 是否已拖出标签栏（显示跟手的替身窗口）
+                    outside: false,
+                    // 按下位置离窗口左上角的距离（按标签排在第一个算）：拆出的新窗口按它摆放，标签正好落在松手时替身的位置
+                    windowOffsetX: 0,
+                    windowOffsetY: 0,
                 },
 
                 // 其他窗口信息（用于拖入检测）
@@ -256,6 +260,24 @@
                 const el = document.querySelector('.nav-tabs')
                 if (!el) return
 
+                // 先于 Sortable 登记：只有一个标签时按住标签拖动窗口，不交给 Sortable（拖出、排序都没有意义）
+                el.addEventListener('pointerdown', (event) => {
+                    if (this.tabs.length === 1 && event.button === 0 && event.target.closest('li') && !event.target.closest('.tab-close')) {
+                        event.stopImmediatePropagation()
+                        this.sendMessage('webTabWindowDragStart', {windowId: this.windowId})
+                        const end = () => {
+                            document.removeEventListener('pointerup', end)
+                            document.removeEventListener('pointercancel', end)
+                            this.sendMessage('webTabWindowDragEnd')
+                        }
+                        document.addEventListener('pointerup', end)
+                        document.addEventListener('pointercancel', end)
+                        return
+                    }
+                    this.dragState.pressX = event.clientX
+                    this.dragState.pressY = event.clientY
+                })
+
                 this.sortable = new Sortable(el, {
                     animation: 150,
                     delay: 50,
@@ -273,31 +295,37 @@
                         this.isDragging = true
                         const item = this.tabs[evt.oldIndex]
                         if (item) {
-                            // 记录拖拽起始状态
                             this.dragState.tabId = item.id
-                            this.dragState.startX = evt.originalEvent.clientX
-                            this.dragState.startY = evt.originalEvent.clientY
-                            this.dragState.startScreenX = evt.originalEvent.screenX
-                            this.dragState.startScreenY = evt.originalEvent.screenY
 
                             if (this.activeId !== item.id) {
                                 this.sendMessage('webTabActivate', {windowId: this.windowId, tabId: item.id})
                             }
 
+                            // 主进程先备好替身窗口，拖出标签栏时显示
+                            const {pressX, pressY} = this.dragState
+                            const rect = evt.item.getBoundingClientRect()
+                            const tabsLeft = document.querySelector('.nav-tabs').getBoundingClientRect().left
+                            this.dragState.windowOffsetX = Math.round(tabsLeft + pressX - rect.left)
+                            this.dragState.windowOffsetY = Math.round(pressY)
+                            this.sendMessage('webTabDragStart', {
+                                windowId: this.windowId,
+                                tabId: item.id,
+                                title: this.tabTitle(item),
+                                grabX: Math.round(pressX - rect.left),
+                                grabY: Math.round(pressY - rect.top),
+                            })
+                            document.addEventListener('pointermove', this.checkDragBoundary)
+
                             // 获取所有窗口信息（用于拖入检测）
                             this.fetchAllWindowsInfo()
                         }
-                    },
-                    // 拖拽移动时检测边界
-                    onMove: (evt, originalEvent) => {
-                        if (!originalEvent) return true
-                        this.checkDragBoundary(originalEvent)
-                        return true
                     },
                     // 拖拽结束回调
                     onEnd: (evt) => {
                         const { oldIndex, newIndex } = evt
                         const originalEvent = evt.originalEvent
+                        document.removeEventListener('pointermove', this.checkDragBoundary)
+                        this.sendMessage('webTabDragEnd')
 
                         // 检查是否拖出了窗口边界
                         if (this.dragState.tabId && originalEvent) {
@@ -365,15 +393,21 @@
             },
 
             /**
-             * 检查拖拽边界
+             * 检查拖拽边界：拖出标签栏时隐藏页面里的拖动影子，换成主进程跟着鼠标走的替身窗口，拖回来再换回
+             * 影子只左右移动（标签栏页面只有一条高，上下偏出去会被下面的内容盖住）；Sortable 先处理同一次 pointermove 设好位置，这里把纵向位移归零
              */
             checkDragBoundary(event) {
-                // 实时视觉反馈
-                const fallbackEl = document.querySelector('.sortable-fallback')
-                if (fallbackEl) {
-                    const isOutside = this.checkDetachCondition(event)
-                    fallbackEl.classList.toggle('detaching', isOutside)
+                const ghost = document.querySelector('.sortable-fallback')
+                if (ghost) {
+                    const matrix = new DOMMatrix(getComputedStyle(ghost).transform)
+                    matrix.f = 0
+                    ghost.style.transform = matrix.toString()
                 }
+                const outside = this.checkDetachCondition(event)
+                if (outside === this.dragState.outside) return
+                this.dragState.outside = outside
+                ghost?.classList.toggle('detaching', outside)
+                this.sendMessage('webTabDragPreview', {visible: outside})
             },
 
             /**
@@ -397,13 +431,8 @@
                 const isOutsideTop = screenY < windowBounds.y
                 const isOutsideBottom = screenY > windowBounds.y + windowBounds.height
 
-                // 检查垂直移动距离（用于向下拖动检测）
-                const verticalMove = Math.abs(screenY - this.dragState.startScreenY)
-                const tabBarHeight = 40
-                const detachThreshold = tabBarHeight + 20 // 超过标签栏高度 + 20px 触发分离
-
-                // 向下拖动超过阈值也触发分离
-                const isDownwardDetach = screenY > this.dragState.startScreenY + detachThreshold
+                // 拖到标签栏（高 40）下方 10px 外也触发分离，标签栏下面就是页面，页面里的拖动影子会被挡住
+                const isDownwardDetach = event.clientY > 40 + 10
 
                 return isOutsideHorizontal || isOutsideTop || isOutsideBottom || isDownwardDetach
             },
@@ -431,7 +460,9 @@
                     windowId: this.windowId,
                     tabId: tabId,
                     screenX: screenX,
-                    screenY: screenY
+                    screenY: screenY,
+                    offsetX: this.dragState.windowOffsetX,
+                    offsetY: this.dragState.windowOffsetY,
                 })
             },
 
@@ -482,10 +513,9 @@
              */
             resetDragState() {
                 this.dragState.tabId = null
-                this.dragState.startX = 0
-                this.dragState.startY = 0
-                this.dragState.startScreenX = 0
-                this.dragState.startScreenY = 0
+                this.dragState.outside = false
+                this.dragState.windowOffsetX = 0
+                this.dragState.windowOffsetY = 0
                 this.otherWindows = []
             },
 
@@ -516,6 +546,21 @@
                     tabId: this.activeId,
                     x: Math.round(rect.left),
                     y: Math.round(rect.bottom)
+                })
+            },
+
+            /**
+             * 标签右键菜单
+             * @param item
+             * @param event
+             */
+            onTabMenu(item, event) {
+                this.sendMessage('webTabShowMenu', {
+                    windowId: this.windowId,
+                    tabId: item.id,
+                    context: true,
+                    x: event.clientX,
+                    y: event.clientY
                 })
             },
 

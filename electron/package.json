@@ -50,7 +50,6 @@
         "dayjs": "^1.11.13",
         "electron-config": "^2.0.0",
         "electron-log": "^5.4.2",
-        "electron-screenshots-tool": "^1.1.2",
         "electron-squirrel-startup": "^1.0.1",
         "electron-store": "^8.2.0",
         "electron-updater": "^6.6.2",
@@ -67,8 +66,8 @@
     },
     "trayIcon": {
         "dev": {
-            "mac": "../resources/assets/statics/public/images/tray/logo-trayTemplate.png",
-            "win": "../resources/assets/statics/public/images/logo-app.ico"
+            "mac": "../public/images/tray/logo-trayTemplate.png",
+            "win": "../public/images/logo-app.ico"
         },
         "prod": {
             "mac": "./public/images/tray/logo-trayTemplate.png",
@@ -89,6 +88,7 @@
             "electron-down.js",
             "electron-menu.js",
             "electron-preload.js",
+            "electron-inject-preload.js",
             "electron.js"
         ],
         "extraFiles": [
@@ -106,7 +106,7 @@
         },
         "releaseInfo": {},
         "mac": {
-            "icon": "../resources/assets/statics/public/images/logo-app.png",
+            "icon": "../public/images/logo-app.png",
             "entitlements": "entitlements.plist",
             "entitlementsInherit": "entitlements.plist",
             "category": "public.app-category.productivity",
@@ -135,7 +135,7 @@
             ]
         },
         "win": {
-            "icon": "../resources/assets/statics/public/images/logo-app.ico",
+            "icon": "../public/images/logo-app.ico",
             "target": [
                 {
                     "target": "nsis",

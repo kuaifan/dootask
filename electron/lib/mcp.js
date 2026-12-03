@@ -203,34 +203,13 @@ class DooTaskMCP {
                 });
             }
 
-            // 通过前端已有的API调用机制，添加超时处理
+            // 通过网页的接口桥调用（resources/web/src/ai/mcp-server.ts），添加超时处理
             const executePromise = this.mainWindow.webContents.executeJavaScript(`
                 (async () => {
-                    try {
-                        // 检查API是否可用
-                        if (typeof $A === 'undefined') {
-                            return { error: 'API not available - $A is undefined' };
-                        }
-                        
-                        if (typeof $A.apiCall !== 'function') {
-                            return { error: 'API not available - $A.apiCall is not a function' };
-                        }
-                        
-                        // 调用 API
-                        const result = await $A.apiCall({
-                            url: '${path}',
-                            data: ${JSON.stringify(data)},
-                            method: '${method.toLowerCase()}',
-                        });
-                        
-                        try {
-                            return { data: JSON.parse(JSON.stringify(result.data)) };
-                        } catch (serError) {
-                            return { error: 'Result contains non-serializable data' };
-                        }
-                    } catch (error) {
-                        return { error: error.msg || error.message || String(error) || 'API request failed', ret: error.ret, data: error.data };
+                    if (typeof window.__mcpRequest !== 'function') {
+                        return { error: 'DooTask is not ready, please log in to the DooTask desktop app first' };
                     }
+                    return window.__mcpRequest(${JSON.stringify(method)}, ${JSON.stringify(path)}, ${JSON.stringify(data)});
                 })()
             `);
 

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Drag</title>
+    <link rel="stylesheet" href="./assets/css/style.css">
+    <style>
+        /* 标签拖出标签栏时跟着鼠标走的替身：上面是标签，下面是页面缩略图（尺寸与 web-tab-manager.js 的 DRAG_PREVIEW_* 一致） */
+        html,
+        body {
+            height: 100%;
+            overflow: hidden;
+            background: transparent;
+        }
+
+        .preview {
+            position: absolute;
+            inset: 16px;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            font-family: var(--tab-font-family);
+            font-size: var(--tab-font-size);
+            filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.25));
+        }
+
+        .preview-tab {
+            display: flex;
+            align-items: center;
+            box-sizing: border-box;
+            height: 30px;
+            min-width: 100px;
+            max-width: 240px;
+            padding: 0 8px;
+            color: var(--tab-active-color);
+            background: var(--tab-active-background);
+            border-radius: 4px 4px 0 0;
+        }
+
+        .preview-tab .tab-icon::before {
+            background-image: var(--tab-icon-image, url(./assets/image/earth/light_selected.svg));
+        }
+
+        .preview-tab .tab-title {
+            margin-left: 8px;
+            overflow: hidden;
+            line-height: 150%;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .preview-page {
+            display: block;
+            width: 100%;
+            flex: 1;
+            min-height: 0;
+            object-fit: cover;
+            object-position: top;
+            background: var(--tab-active-background);
+            border-radius: 0 4px 4px 4px;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            .preview-tab .tab-icon::before {
+                background-image: var(--tab-icon-image, url(./assets/image/earth/dark_selected.svg));
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="preview">
+    <div class="preview-tab">
+        <div class="tab-icon"></div>
+        <div class="tab-title"></div>
+    </div>
+    <img class="preview-page" alt="" hidden>
+</div>
+<script>
+    window.render = ({title, favicon, image}) => {
+        document.querySelector('.tab-title').textContent = title
+        if (favicon) {
+            document.querySelector('.tab-icon').style.setProperty('--tab-icon-image', `url(${JSON.stringify(favicon)})`)
+        }
+        if (image) {
+            const page = document.querySelector('.preview-page')
+            page.src = image
+            page.hidden = false
+        }
+    }
+</script>
+</body>
+</html>

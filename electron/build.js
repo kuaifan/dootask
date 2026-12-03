@@ -405,8 +405,8 @@ async function startBuild(data) {
     let indexFile = path.resolve(electronDir, "index.html");
     let indexString = fs.readFileSync(indexFile, 'utf8');
     indexString = indexString.replace(/<title>(.*?)<\/title>/g, `<title>${data.name}</title>`);
-    indexString = indexString.replace("<!--style-->", `<link rel="stylesheet" type="text/css" href="./${manifestContent['resources/assets/js/app.js']['css'][0]}">`);
-    indexString = indexString.replace("<!--script-->", `<script type="module" src="./${manifestContent['resources/assets/js/app.js']['file']}"></script>`);
+    indexString = indexString.replace("<!--style-->", `<link rel="stylesheet" type="text/css" href="./${manifestContent['resources/web/src/main.ts']['css'][0]}">`);
+    indexString = indexString.replace("<!--script-->", `<script type="module" src="./${manifestContent['resources/web/src/main.ts']['file']}"></script>`);
     fs.writeFileSync(indexFile, indexString, 'utf8');
     //
     if (data.id === 'app-expo') {
@@ -550,7 +550,7 @@ if (["dev"].includes(argv[2])) {
             const appEnv = {...process.env, EXPO_PUBLIC_WEB_URL: webUrl};
             if (packagerUrl) appEnv.EXPO_PACKAGER_PROXY_URL = packagerUrl;
             // vite 直接用当前 node 运行入口文件：经 npx → sh → node 多层启动时，只杀 npx 会留下孤儿 vite 占着 517x 端口
-            const vite = child_process.spawn(process.execPath, [require.resolve('vite/bin/vite.js'), "--", "fromcmd"], {stdio: ["ignore", "inherit", "inherit"]});
+            const vite = child_process.spawn(process.execPath, [path.join(path.dirname(require.resolve('vite/package.json')), 'bin/vite.js'), "--", "fromcmd"], {stdio: ["ignore", "inherit", "inherit"]});
             const metro = child_process.spawn("npx", ["expo", "start", "--dev-client", "--port", String(metroPort), ...argv.slice(4)], {stdio: "inherit", cwd: appDir, env: appEnv});
             const children = [vite, metro];
             let exiting = false;

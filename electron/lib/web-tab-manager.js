@@ -21,8 +21,9 @@ const {
 
 const utils = require('./utils')
 const navigation = require('./navigation')
-const { allowedCalls, isMac } = require('./other')
+const { allowedCalls } = require('./other')
 const faviconCache = require('./favicon-cache')
+const injectHost = require('./inject-host')
 const { renderer } = require('./renderer')
 
 // ============================================================
@@ -76,6 +77,7 @@ let _context = null
  * @param {Function} context.getUserConf - 获取用户配置
  * @param {Function} context.isWillQuitApp - 是否即将退出应用
  * @param {Object} context.electronMenu - 菜单模块
+ * @param {Function} context.getMainWindow - 获取主窗口
  */
 function init(context) {
     _context = context
@@ -107,6 +109,13 @@ function isWillQuitApp() {
  */
 function getElectronMenu() {
     return _context?.electronMenu
+}
+
+/**
+ * 获取主窗口
+ */
+function getMainWindow() {
+    return _context?.getMainWindow?.()
 }
 
 // ============================================================
@@ -348,13 +357,16 @@ function createWebTabWindow(args) {
                 height: args.height,
                 minWidth: args.minWidth,
                 minHeight: args.minHeight,
+                boundsKey: isWindowMode ? args.boundsKey : undefined,
+                hideTitleBar: isWindowMode && !!args.hideTitleBar,
             }
             webTabWindow = createWebTabWindowInstance(windowId, position, mode)
             windowData = {
                 window: webTabWindow,
                 views: [],
                 activeTabId: null,
-                mode: mode
+                mode: mode,
+                boundsKey: position.boundsKey,
             }
             webTabWindows.set(windowId, windowData)
         }
@@ -432,9 +444,130 @@ function createWebTabWindow(args) {
 }
 
 /**
+ * 窗口放进屏幕可用区域：有位置时放回重叠最多（或离得最近）的屏幕，超出的部分推回屏幕内、比屏幕大的缩到屏幕大小；没有位置时在主屏居中
+ * @param bounds {x, y, width, height}
+ * @returns {{x: number, y: number, width: number, height: number}}
+ */
+function fitWindowBounds({ x, y, width, height }) {
+    const positioned = typeof x === 'number' && typeof y === 'number'
+    const area = positioned ? screen.getDisplayMatching({ x, y, width, height }).workArea : screen.getPrimaryDisplay().workArea
+    width = Math.min(width, area.width)
+    height = Math.min(height, area.height)
+    if (!positioned) {
+        return { x: area.x + Math.round((area.width - width) / 2), y: area.y + Math.round((area.height - height) / 2), width, height }
+    }
+    return {
+        x: Math.max(area.x, Math.min(x, area.x + area.width - width)),
+        y: Math.max(area.y, Math.min(y, area.y + area.height - height)),
+        width,
+        height,
+    }
+}
+
+/** window 模式新窗口层叠的步长（所在屏幕高 1080 及以上用大的）；左上角相差不超过 CASCADE_SNAP 视为重合 */
+const CASCADE_STEP = { small: 24, large: 32 }
+const CASCADE_SNAP = 4
+
+/**
+ * window 模式新窗口的位置和大小：开着同类窗口时以最近在前台的那个为基准，否则用 fallback（上次关闭时记下的）；
+ * 再和所有开着的 window 模式窗口错开，左上角重合就往右下挪一个步长，超出屏幕时回到屏幕左上角接着排
+ * @param boundsKey 窗口分类
+ * @param fallback {x, y, width, height}
+ */
+function cascadeWindowBounds(boundsKey, fallback) {
+    const opened = [...webTabWindows.values()].filter(data => data.mode === 'window' && data.window && !data.window.isDestroyed())
+    const front = boundsKey && opened
+        .filter(data => data.boundsKey === boundsKey)
+        .sort((a, b) => (b.focusedAt || 0) - (a.focusedAt || 0))[0]
+    const bounds = fitWindowBounds(front ? front.window.getNormalBounds() : fallback)
+    const display = screen.getDisplayMatching(bounds)
+    const area = display.workArea
+    const step = display.size.height >= 1080 ? CASCADE_STEP.large : CASCADE_STEP.small
+    const occupied = opened.map(data => data.window.getBounds())
+    const overlaps = () => occupied.some(item => Math.abs(item.x - bounds.x) <= CASCADE_SNAP && Math.abs(item.y - bounds.y) <= CASCADE_SNAP)
+    for (let i = 0; i < 50 && overlaps(); i++) {
+        bounds.x += step
+        bounds.y += step
+        if (bounds.x + bounds.width > area.x + area.width || bounds.y + bounds.height > area.y + area.height) {
+            bounds.x = area.x
+            bounds.y = area.y
+        }
+    }
+    return bounds
+}
+
+/** mac 红绿灯离窗口左边的距离、按钮高度（setWindowButtonPosition 的 y 是按钮顶边） */
+const TRAFFIC_LIGHT_X = 20
+const TRAFFIC_LIGHT_HEIGHT = 14
+/** Windows 系统按钮的默认高度（网页调 windowTitleBar 后按顶栏改成 32～48） */
+const TITLE_BAR_OVERLAY_HEIGHT = 40
+
+/**
+ * 隐藏了系统标题栏的窗口里系统按钮占的位置（网页顶栏据此留空）：mac 左上红绿灯（全屏时隐藏）、Windows 右上最小化 / 最大化 / 关闭
+ * @param window BrowserWindow
+ * @returns {{left: number, right: number, top: number}} top：Windows 系统按钮的高度（盖住页面右上角）
+ */
+function titleBarInsets(window) {
+    if (process.platform === 'darwin') {
+        return { left: window.isFullScreen() ? 0 : TRAFFIC_LIGHT_X + 56, right: 0, top: 0 }
+    }
+    return { left: 0, right: 138, top: window.titleBarOverlayHeight ?? TITLE_BAR_OVERLAY_HEIGHT }
+}
+
+/**
+ * 隐藏系统标题栏的窗口参数（Linux 保留系统标题栏，返回空）：mac 留红绿灯，Windows 留系统按钮（透明底，图标色由网页按主题设置）
+ * @returns {object} 合并进 BrowserWindow 参数
+ */
+function titleBarHiddenOptions() {
+    if (process.platform === 'linux') return {}
+    return process.platform === 'darwin'
+        ? { titleBarStyle: 'hidden', trafficLightPosition: { x: TRAFFIC_LIGHT_X, y: 19 } }
+        : { titleBarStyle: 'hidden', titleBarOverlay: { height: TITLE_BAR_OVERLAY_HEIGHT, color: '#00000000' } }
+}
+
+/**
+ * 标记用 titleBarHiddenOptions 创建的窗口（网页经 windowTitleBar 调整系统按钮），进出全屏时把系统按钮的位置告诉网页
+ * @param window BrowserWindow
+ * @param getContents () => WebContents[] 窗口里的网页
+ */
+function bindTitleBar(window, getContents) {
+    if (process.platform === 'linux') return
+    window.titleBarHidden = true
+    const send = () => {
+        const insets = titleBarInsets(window)
+        getContents().forEach(contents => {
+            if (!contents.isDestroyed()) {
+                contents.send('windowTitleBarInsets', insets)
+            }
+        })
+    }
+    window.on('enter-full-screen', send)
+    window.on('leave-full-screen', send)
+}
+
+/**
+ * 按网页找所在的 window 模式窗口和标签
+ * @param sender WebContents
+ * @returns {{windowData: object, viewItem: object}|null}
+ */
+function findWindowModeBySender(sender) {
+    for (const [, data] of webTabWindows) {
+        if (data.mode === 'window') {
+            const found = data.views.find(v => v.view.webContents === sender)
+            if (found) {
+                return { windowData: data, viewItem: found }
+            }
+        }
+    }
+    return null
+}
+
+/**
  * 创建 WebTabWindow 实例
  * @param windowId
- * @param position {x, y, width, height}
+ * @param position {x, y, width, height, minWidth, minHeight, boundsKey, hideTitleBar}
+ *   - boundsKey：window 模式记住位置和大小的分类（同类窗口共用，关窗口时记下）
+ *   - hideTitleBar：window 模式隐藏系统标题栏（Linux 保留），按钮由网页顶栏让出位置（见 windowTitleBar）
  * @param mode 'tab' | 'window'
  * @returns {BrowserWindow}
  */
@@ -466,14 +599,18 @@ function createWebTabWindowInstance(windowId, position, mode = 'tab') {
     const userConf = getUserConf()
 
     if (isWindowMode) {
-        // window 模式：使用 position 参数或屏幕默认值，永远居中
+        // window 模式：有 boundsKey 时用上次记下的位置和大小，否则用 position 参数或屏幕默认值居中；和开着的窗口层叠错开（见 cascadeWindowBounds）
+        const saved = position?.boundsKey ? userConf?.get(`windowBounds.${position.boundsKey}`) || {} : {}
         Object.assign(windowOptions, {
-            width: Math.floor(position?.width ?? screenDefault.width),
-            height: Math.floor(position?.height ?? screenDefault.height),
+            ...cascadeWindowBounds(position?.boundsKey, {
+                x: saved.x,
+                y: saved.y,
+                width: Math.floor(saved.width ?? position?.width ?? screenDefault.width),
+                height: Math.floor(saved.height ?? position?.height ?? screenDefault.height),
+            }),
             minWidth: Math.floor(position?.minWidth ?? screenDefault.minWidth),
             minHeight: Math.floor(position?.minHeight ?? screenDefault.minHeight),
             backgroundColor: utils.getDefaultBackgroundColor(),
-            center: true,
         })
     } else {
         // tab 模式：使用 savedBounds 或屏幕默认值
@@ -515,7 +652,16 @@ function createWebTabWindowInstance(windowId, position, mode = 'tab') {
         })
     }
 
+    // window 模式可隐藏标题栏
+    const hideTitleBar = isWindowMode && position?.hideTitleBar
+    if (hideTitleBar) {
+        Object.assign(windowOptions, titleBarHiddenOptions())
+    }
+
     const webTabWindow = new BrowserWindow(windowOptions)
+    if (hideTitleBar) {
+        bindTitleBar(webTabWindow, () => (webTabWindows.get(windowId)?.views || []).map(({ view }) => view.webContents))
+    }
 
     // 保存窗口ID到窗口对象
     webTabWindow.webTabWindowId = windowId
@@ -528,6 +674,14 @@ function createWebTabWindowInstance(windowId, position, mode = 'tab') {
 
     webTabWindow.on('resize', () => {
         resizeWebTabInWindow(windowId, 0)
+    })
+
+    // 记下最近在前台的时间（新开同类窗口以它为基准层叠）
+    webTabWindow.on('focus', () => {
+        const wd = webTabWindows.get(windowId)
+        if (wd) {
+            wd.focusedAt = Date.now()
+        }
     })
 
     webTabWindow.on('enter-full-screen', () => {
@@ -553,9 +707,11 @@ function createWebTabWindowInstance(windowId, position, mode = 'tab') {
         const windowData = webTabWindows.get(windowId)
         if (!windowData) return
 
-        // 只有 tab 模式才保存 bounds
+        // tab 模式保存 bounds；window 模式有 boundsKey 时按分类保存（最大化、全屏时记还原后的）
         if (windowData.mode !== 'window') {
             userConf?.set('webTabWindow', webTabWindow.getBounds())
+        } else if (windowData.boundsKey) {
+            userConf?.set(`windowBounds.${windowData.boundsKey}`, webTabWindow.getNormalBounds())
         }
 
         // 应用退出时不检查
@@ -680,15 +836,17 @@ function createWebTabView(windowId, args) {
     const isLocalUrl = !args.url || !args.url.startsWith('http') ||
                        utils.getDomain(args.url) === utils.getDomain(serverUrl)
     const hasCustomPreferences = args.webPreferences && Object.keys(args.webPreferences).length > 0
+    // 外部应用：注入通道（见 inject-host.js）
+    const isInject = !!args.inject?.hostUrl
 
-    if (isLocalUrl && !hasCustomPreferences) {
+    if (isLocalUrl && !hasCustomPreferences && !isInject) {
         browserView = getPreloadedView()
         if (browserView) isPreloaded = true
     }
 
     if (!browserView) {
         const viewOptions = {
-            webPreferences: Object.assign({
+            webPreferences: isInject ? injectHost.tabWebPreferences() : Object.assign({
                 preload: path.join(__dirname, '..', 'electron-preload.js'),
                 nodeIntegration: true,
                 contextIsolation: true
@@ -915,6 +1073,11 @@ function createWebTabView(windowId, args) {
 
     webTabWindow.contentView.addChildView(browserView)
 
+    if (isInject) {
+        injectHost.create(browserView, args.inject)
+        injectHost.mount(webTabWindow, browserView)
+    }
+
     return browserView
 }
 
@@ -1042,6 +1205,7 @@ function resizeWebTabInWindow(windowId, id) {
         width: webTabWindow.getContentBounds().width || 1280,
         height: (webTabWindow.getContentBounds().height || 800) - effectiveTabHeight,
     })
+    injectHost.layout(item.view, item.id === windowData.activeTabId)
 }
 
 /**
@@ -1062,6 +1226,7 @@ function activateWebTabInWindow(windowId, id) {
     windowData.activeTabId = item.id
     webTabView.forEach(({ id: vid, view }) => {
         view.setVisible(vid === item.id)
+        injectHost.layout(view, vid === item.id)
     })
     resizeWebTabInWindow(windowId, item.id)
     item.view.webContents.focus()
@@ -1102,6 +1267,8 @@ function closeWebTabInWindow(windowId, id) {
     if (webTabView.length === 1) {
         webTabWindow.hide()
     }
+    injectHost.unmount(webTabWindow, item.view)
+    injectHost.destroy(item.view)
     webTabWindow.contentView.removeChildView(item.view)
 
     // 清理 name 映射
@@ -1152,7 +1319,7 @@ function safeCloseWebTab(windowId, tabId) {
     }
 
     const proxyWindow = Object.create(windowData.window, {
-        webContents: { get: () => tab.view.webContents }
+        webContents: { get: () => injectHost.closeTarget(tab.view) }
     })
     onBeforeUnload({ preventDefault: () => {} }, proxyWindow).then(() => {
         closeWebTabInWindow(windowId, tabId)
@@ -1160,14 +1327,169 @@ function safeCloseWebTab(windowId, tabId) {
 }
 
 /**
- * 分离标签到新窗口
+ * 应用独立窗口（/single/apps/:name）的标签拖到主窗口上松手：交给页面放回主窗口（页面先问应用能否关闭，再让主窗口打开、关掉自己）
  * @param windowId 源窗口ID
  * @param tabId 标签ID
  * @param screenX 屏幕X坐标
  * @param screenY 屏幕Y坐标
+ * @returns {boolean} 是否放回主窗口
+ */
+function dockBackToMain(windowId, tabId, screenX, screenY) {
+    const mainWindow = getMainWindow()
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || mainWindow.isMinimized()) {
+        return false
+    }
+    const bounds = mainWindow.getBounds()
+    if (screenX < bounds.x || screenX > bounds.x + bounds.width || screenY < bounds.y || screenY > bounds.y + bounds.height) {
+        return false
+    }
+    const contents = webTabWindows.get(windowId)?.views.find(v => v.id === tabId)?.view.webContents
+    if (!contents || contents.isDestroyed()) {
+        return false
+    }
+    const url = contents.getURL()
+    const local = url.startsWith('file:') || utils.getDomain(url) === utils.getDomain(getServerUrl())
+    if (!local || !/\/single\/apps\/(?!iframe-test\b)[^/?#]+/.test(url)) {
+        return false
+    }
+    contents.send('microAppDockBack')
+    return true
+}
+
+// 标签拖出标签栏后，标签栏网页里的拖动影子会被内容视图挡住、出了窗口也看不见，
+// 改由一个跟着鼠标走的小窗口（render/tabs/drag.html）显示标签和页面缩略图；它不抢焦点、不挡鼠标，松手仍由标签栏网页判断
+// 尺寸与 drag.html 一致：标签高 30，缩略图宽 320，四周留 16 给阴影
+const DRAG_PREVIEW_TAB_HEIGHT = 30
+const DRAG_PREVIEW_PAGE_WIDTH = 320
+const DRAG_PREVIEW_PADDING = 16
+
+// 当前的拖动替身 {window, offsetX, offsetY, timer}
+let dragPreview = null
+
+/**
+ * 开始拖动标签：先建好替身（隐藏）并截一次页面缩略图，拖出标签栏时直接显示
+ * @param windowId 源窗口ID
+ * @param tabId 标签ID
+ * @param title 标签栏上显示的标题
+ * @param grabX 按下位置离标签左边的距离
+ * @param grabY 按下位置离标签上边的距离
+ */
+function startTabDrag(windowId, tabId, title, grabX, grabY) {
+    endTabDrag()
+    const windowData = webTabWindows.get(windowId)
+    const tab = windowData?.views.find(v => v.id === tabId)
+    if (!tab) return
+
+    const viewBounds = tab.view.getBounds()
+    const pageHeight = Math.round(DRAG_PREVIEW_PAGE_WIDTH * viewBounds.height / Math.max(viewBounds.width, 1))
+    const win = new BrowserWindow({
+        width: DRAG_PREVIEW_PAGE_WIDTH + DRAG_PREVIEW_PADDING * 2,
+        height: DRAG_PREVIEW_TAB_HEIGHT + pageHeight + DRAG_PREVIEW_PADDING * 2,
+        show: false,
+        frame: false,
+        transparent: true,
+        hasShadow: false,
+        resizable: false,
+        movable: false,
+        focusable: false,
+        skipTaskbar: true,
+        alwaysOnTop: true,
+        webPreferences: { sandbox: true },
+    })
+    win.setIgnoreMouseEvents(true)
+    win.setAlwaysOnTop(true, 'pop-up-menu')
+    dragPreview = {
+        window: win,
+        offsetX: DRAG_PREVIEW_PADDING + grabX,
+        offsetY: DRAG_PREVIEW_PADDING + grabY,
+        timer: null,
+    }
+
+    const { scaleFactor } = screen.getDisplayMatching(windowData.window.getBounds())
+    Promise.all([
+        tab.view.webContents.capturePage()
+            .then(image => image.isEmpty() ? '' : image.resize({ width: Math.round(DRAG_PREVIEW_PAGE_WIDTH * scaleFactor) }).toDataURL())
+            .catch(() => ''),
+        win.loadFile(path.join(__dirname, '..', 'render', 'tabs', 'drag.html')),
+    ]).then(([image]) => {
+        if (!win.isDestroyed()) {
+            win.webContents.executeJavaScript(`render(${JSON.stringify({ title, favicon: tab.favicon || '', image })})`).catch(() => { })
+        }
+    }).catch(() => { })
+}
+
+/**
+ * 拖动中标签进出标签栏：出去时显示替身并跟着鼠标走，回来时隐藏
+ * @param visible
+ */
+function toggleTabDragPreview(visible) {
+    const preview = dragPreview
+    if (!preview || preview.window.isDestroyed()) return
+    clearInterval(preview.timer)
+    preview.timer = null
+    if (!visible) {
+        preview.window.hide()
+        return
+    }
+    const follow = () => {
+        const point = screen.getCursorScreenPoint()
+        preview.window.setPosition(point.x - preview.offsetX, point.y - preview.offsetY)
+    }
+    follow()
+    preview.window.showInactive()
+    preview.timer = setInterval(follow, 16)
+}
+
+/**
+ * 拖动结束：销毁替身
+ */
+function endTabDrag() {
+    if (!dragPreview) return
+    clearInterval(dragPreview.timer)
+    if (!dragPreview.window.isDestroyed()) {
+        dragPreview.window.destroy()
+    }
+    dragPreview = null
+}
+
+/**
+ * 窗口只有一个标签时，按住标签拖动窗口（标签不能拖出、排序），窗口跟着鼠标走直到 endWindowDrag；最大化、全屏时不动
+ * @param windowId 窗口ID
+ */
+let windowDragTimer = null
+function startWindowDrag(windowId) {
+    endWindowDrag()
+    const win = webTabWindows.get(windowId)?.window
+    if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return
+    const start = screen.getCursorScreenPoint()
+    const [startX, startY] = win.getPosition()
+    let last = start
+    windowDragTimer = setInterval(() => {
+        if (win.isDestroyed()) {
+            endWindowDrag()
+            return
+        }
+        const point = screen.getCursorScreenPoint()
+        if (point.x === last.x && point.y === last.y) return
+        last = point
+        win.setPosition(startX + point.x - start.x, startY + point.y - start.y)
+    }, 16)
+}
+
+function endWindowDrag() {
+    clearInterval(windowDragTimer)
+    windowDragTimer = null
+}
+
+/**
+ * 分离标签到新窗口（和源窗口一样大，超出屏幕的部分推回屏幕内）
+ * @param windowId 源窗口ID
+ * @param tabId 标签ID
+ * @param x 新窗口左上角的屏幕X坐标
+ * @param y 新窗口左上角的屏幕Y坐标
  * @returns {number|null} 新窗口ID
  */
-function detachWebTab(windowId, tabId, screenX, screenY) {
+function detachWebTab(windowId, tabId, x, y) {
     const sourceWindowData = webTabWindows.get(windowId)
     if (!sourceWindowData) return null
 
@@ -1182,6 +1504,7 @@ function detachWebTab(windowId, tabId, screenX, screenY) {
     const userConf = getUserConf()
 
     // 从源窗口移除视图
+    injectHost.unmount(sourceWindow, view)
     sourceWindow.contentView.removeChildView(view)
     sourceWindowData.views.splice(tabIndex, 1)
 
@@ -1194,20 +1517,16 @@ function detachWebTab(windowId, tabId, screenX, screenY) {
     // 创建新窗口，使用源窗口的尺寸
     const sourceBounds = sourceWindow.getBounds()
     const newWindowId = webTabWindowIdCounter++
+    const targetBounds = fitWindowBounds({ x: Math.round(x), y: Math.round(y), width: sourceBounds.width, height: sourceBounds.height })
 
     // 先创建窗口实例
     const newWindow = createWebTabWindowInstance(newWindowId, {
-        width: sourceBounds.width,
-        height: sourceBounds.height,
+        width: targetBounds.width,
+        height: targetBounds.height,
     })
 
-    // 计算窗口位置，让鼠标大致在标签区域
-    const navAreaWidth = isMac ? 280 : 200
-    const targetX = Math.round(screenX - navAreaWidth)
-    const targetY = Math.round(screenY - Math.floor(webTabHeight / 2))
-
     // 显示窗口前先设置位置
-    newWindow.setPosition(targetX, targetY)
+    newWindow.setPosition(targetBounds.x, targetBounds.y)
 
     const newWindowData = {
         window: newWindow,
@@ -1235,6 +1554,7 @@ function detachWebTab(windowId, tabId, screenX, screenY) {
 
     // 添加视图到新窗口
     newWindow.contentView.addChildView(view)
+    injectHost.mount(newWindow, view)
     view.setBounds({
         x: 0,
         y: webTabHeight,
@@ -1242,12 +1562,13 @@ function detachWebTab(windowId, tabId, screenX, screenY) {
         height: (newWindow.getContentBounds().height || 800) - webTabHeight,
     })
     view.setVisible(true)
+    injectHost.layout(view, true)
 
     // 显示新窗口
     newWindow.show()
 
     // 再次确保位置正确
-    newWindow.setPosition(targetX, targetY)
+    newWindow.setPosition(targetBounds.x, targetBounds.y)
     newWindow.focus()
 
     // 通知新窗口创建标签（传递完整状态信息）
@@ -1308,6 +1629,7 @@ function attachWebTab(sourceWindowId, tabId, targetWindowId, insertIndex) {
     const userConf = getUserConf()
 
     // 从源窗口移除视图
+    injectHost.unmount(sourceWindow, view)
     sourceWindow.contentView.removeChildView(view)
     sourceWindowData.views.splice(tabIndex, 1)
 
@@ -1341,6 +1663,7 @@ function attachWebTab(sourceWindowId, tabId, targetWindowId, insertIndex) {
         favicon
     })
     targetWindow.contentView.addChildView(view)
+    injectHost.mount(targetWindow, view)
 
     // 调整视图尺寸
     view.setBounds({
@@ -1586,6 +1909,13 @@ function onBeforeUnload(event, app, timeout = 5000) {
 function registerIPC() {
     const electronMenu = getElectronMenu()
 
+    injectHost.registerIPC({
+        relayout: (view) => {
+            const windowData = webTabWindows.get(view.webTabWindowId)
+            injectHost.layout(view, windowData?.activeTabId === view.webContents.id)
+        },
+    })
+
     /**
      * 重建预加载池
      */
@@ -1601,17 +1931,7 @@ function registerIPC() {
         let windowData, viewItem
         if (!args) {
             // 通过发送者查找
-            const sender = event.sender
-            for (const [, data] of webTabWindows) {
-                if (data.mode === 'window') {
-                    const found = data.views.find(v => v.view.webContents === sender)
-                    if (found) {
-                        windowData = data
-                        viewItem = found
-                        break
-                    }
-                }
-            }
+            ({ windowData, viewItem } = findWindowModeBySender(event.sender) || {})
         } else {
             // 通过名称查找
             const location = webTabNameMap.get(args)
@@ -1630,6 +1950,24 @@ function registerIPC() {
             }
         }
         return null
+    })
+
+    /**
+     * 隐藏了标题栏的窗口：网页告诉顶栏内容的垂直中线（离窗口顶部）和系统按钮图标色，返回系统按钮占的位置（没隐藏时返回 null）
+     * - mac 红绿灯中线对齐；Windows 系统按钮高为中线的两倍（至少 32）
+     */
+    ipcMain.handle('windowTitleBar', (event, { center, symbolColor } = {}) => {
+        const win = findWindowModeBySender(event.sender)?.windowData.window ?? BrowserWindow.fromWebContents(event.sender)
+        if (!win?.titleBarHidden) {
+            return null
+        }
+        if (process.platform === 'darwin') {
+            win.setWindowButtonPosition({ x: TRAFFIC_LIGHT_X, y: Math.max(0, Math.round(center - TRAFFIC_LIGHT_HEIGHT / 2)) })
+        } else {
+            win.titleBarOverlayHeight = Math.max(32, Math.round(center * 2) || TITLE_BAR_OVERLAY_HEIGHT)
+            win.setTitleBarOverlay({ height: win.titleBarOverlayHeight, color: '#00000000', ...symbolColor ? { symbolColor } : {} })
+        }
+        return titleBarInsets(win)
     })
 
     /**
@@ -1778,7 +2116,9 @@ function registerIPC() {
     })
 
     /**
-     * 内置浏览器 - 显示更多菜单
+     * 内置浏览器 - 显示标签菜单：右上角「更多」（当前标签）或标签上右键（右键的那个标签，另有关闭类菜单项、没有打印）
+     * @param args.tabId 标签ID
+     * @param args.context 是否标签右键菜单
      */
     ipcMain.on('webTabShowMenu', (event, args) => {
         const windowId = args?.windowId
@@ -1791,16 +2131,22 @@ function registerIPC() {
             return
         }
 
-        const item = currentWebTabInWindow(windowId)
-        const webContents = item?.view?.webContents
-        const currentUrl = webContents?.getURL() || ''
+        const views = windowData.views
+        const index = views.findIndex(v => v.id === tabId)
+        if (index === -1) {
+            event.returnValue = "ok"
+            return
+        }
+        const webContents = views[index].view.webContents
+        const currentUrl = webContents.getURL()
         const canBrowser = !utils.isLocalHost(currentUrl)
+        const closeTabs = (tabs) => tabs.forEach(tab => safeCloseWebTab(windowId, tab.id))
 
         const menuTemplate = [
             {
                 label: electronMenu?.language?.reload || 'Reload',
                 click: () => {
-                    if (webContents && !webContents.isDestroyed()) {
+                    if (!webContents.isDestroyed()) {
                         webContents.reload()
                     }
                 }
@@ -1826,23 +2172,38 @@ function registerIPC() {
             { type: 'separator' },
             {
                 label: electronMenu?.language?.moveToNewWindow || 'Move to New Window',
-                enabled: windowData?.views?.length > 1,
+                enabled: views.length > 1,
                 click: () => {
-                    if (tabId) {
-                        const bounds = webTabWindow.getBounds()
-                        detachWebTab(windowId, tabId, bounds.x + 50, bounds.y + 50)
-                    }
+                    const bounds = webTabWindow.getBounds()
+                    detachWebTab(windowId, tabId, bounds.x + CASCADE_STEP.large, bounds.y + CASCADE_STEP.large)
                 }
             },
             { type: 'separator' },
-            {
-                label: electronMenu?.language?.print || 'Print',
-                click: () => {
-                    if (webContents && !webContents.isDestroyed()) {
-                        webContents.print()
+            ...(args.context ? [
+                {
+                    label: electronMenu?.language?.closeTab || 'Close Tab',
+                    click: () => safeCloseWebTab(windowId, tabId)
+                },
+                {
+                    label: electronMenu?.language?.closeOtherTabs || 'Close Other Tabs',
+                    enabled: views.length > 1,
+                    click: () => closeTabs(views.filter(v => v.id !== tabId))
+                },
+                {
+                    label: electronMenu?.language?.closeTabsToRight || 'Close Tabs to the Right',
+                    enabled: index < views.length - 1,
+                    click: () => closeTabs(views.slice(index + 1))
+                }
+            ] : [
+                {
+                    label: electronMenu?.language?.print || 'Print',
+                    click: () => {
+                        if (!webContents.isDestroyed()) {
+                            webContents.print()
+                        }
                     }
                 }
-            }
+            ])
         ]
 
         const menu = Menu.buildFromTemplate(menuTemplate)
@@ -1965,8 +2326,11 @@ function registerIPC() {
      * 内置浏览器 - 分离标签到新窗口
      */
     ipcMain.on('webTabDetach', (event, args) => {
-        const { windowId, tabId, screenX, screenY } = args
-        detachWebTab(windowId, tabId, screenX, screenY)
+        const { windowId, tabId, screenX, screenY, offsetX, offsetY } = args
+        if (!dockBackToMain(windowId, tabId, screenX, screenY)) {
+            // 新窗口里的标签落在松手时替身的位置（offset：按下位置离窗口左上角的距离）
+            detachWebTab(windowId, tabId, screenX - offsetX, screenY - offsetY)
+        }
         event.returnValue = "ok"
     })
 
@@ -1980,6 +2344,30 @@ function registerIPC() {
     })
 
     /**
+     * 内置浏览器 - 拖动标签：开始、进出标签栏、结束（标签拖出标签栏时显示跟手的替身窗口）
+     */
+    ipcMain.on('webTabDragStart', (event, args) => {
+        const { windowId, tabId, title, grabX, grabY } = args
+        startTabDrag(windowId, tabId, title, grabX, grabY)
+    })
+
+    ipcMain.on('webTabDragPreview', (event, args) => {
+        toggleTabDragPreview(!!args?.visible)
+    })
+
+    ipcMain.on('webTabDragEnd', () => {
+        endTabDrag()
+    })
+
+    ipcMain.on('webTabWindowDragStart', (event, args) => {
+        startWindowDrag(args?.windowId)
+    })
+
+    ipcMain.on('webTabWindowDragEnd', () => {
+        endWindowDrag()
+    })
+
+    /**
      * 内置浏览器 - 获取所有窗口信息
      */
     ipcMain.handle('webTabGetAllWindows', () => {
@@ -1990,7 +2378,7 @@ function registerIPC() {
      * 关闭窗口（或关闭 tab）
      */
     ipcMain.on('windowClose', (event) => {
-        const tabId = event.sender.id
+        const tabId = injectHost.tabIdOf(event.sender.id)
         const windowId = findWindowIdByTabId(tabId)
         if (windowId !== null) {
             safeCloseWebTab(windowId, tabId)
@@ -2005,7 +2393,7 @@ function registerIPC() {
      * 销毁窗口（或销毁 tab）
      */
     ipcMain.on('windowDestroy', (event) => {
-        const tabId = event.sender.id
+        const tabId = injectHost.tabIdOf(event.sender.id)
         const windowId = findWindowIdByTabId(tabId)
         if (windowId !== null) {
             closeWebTabInWindow(windowId, tabId)
@@ -2053,6 +2441,9 @@ module.exports = {
     clearPreloadPool,
 
     // 对外接口
+    fitWindowBounds,
+    titleBarHiddenOptions,
+    bindTitleBar,
     getWebTabWindows,
     closeAll,
     destroyAll,

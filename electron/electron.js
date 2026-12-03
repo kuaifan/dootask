@@ -31,7 +31,6 @@ const {autoUpdater} = require("electron-updater")
 const Store = require("electron-store");
 const loger = require("electron-log");
 const electronConf = require('electron-config')
-const Screenshots = require("electron-screenshots-tool").Screenshots;
 
 // 本地模块和配置
 const utils = require('./lib/utils');
@@ -45,7 +44,9 @@ const {onExport} = require("./lib/pdf-export");
 const {allowedCalls, isWin} = require("./lib/other");
 const {registerPageInput} = require("./lib/page-input");
 const webTabManager = require("./lib/web-tab-manager");
+const injectHost = require("./lib/inject-host");
 const faviconCache = require("./lib/favicon-cache");
+const ScreenshotManager = require("./lib/screenshot-manager");
 
 // 实例初始化
 const userConf = new electronConf()
@@ -271,12 +272,15 @@ function serverTimeout() {
  * 创建主窗口
  */
 function createMainWindow() {
+    // 用上次关窗时记下的位置和大小（没有时 1280×800 居中），放回屏幕内
+    const saved = userConf.get('windowBounds.main') || {}
+    // 只有 mac 隐藏系统标题栏（红绿灯放进网页侧栏顶上，见 app/title-bar.ts），Windows、Linux 主窗口保留系统标题栏
+    const hideTitleBar = process.platform === 'darwin'
     mainWindow = new BrowserWindow({
-        width: 1280,
-        height: 800,
+        ...webTabManager.fitWindowBounds({...saved, width: saved.width ?? 1280, height: saved.height ?? 800}),
         minWidth: 360,
         minHeight: 360,
-        center: true,
+        ...hideTitleBar ? webTabManager.titleBarHiddenOptions() : {},
         autoHideMenuBar: true,
         backgroundColor: utils.getDefaultBackgroundColor(),
         webPreferences: {
@@ -287,6 +291,11 @@ function createMainWindow() {
             backgroundThrottling: false,
         }
     })
+
+    if (hideTitleBar) {
+        webTabManager.bindTitleBar(mainWindow, () => [mainWindow.webContents])
+    }
+    screenshotObj?.setMainWindow(mainWindow)
 
     mainWindow.on('page-title-updated', (event, title) => {
         if (title == "index.html") {
@@ -303,6 +312,8 @@ function createMainWindow() {
     })
 
     mainWindow.on('close', event => {
+        // 记下位置和大小（最大化、全屏时记还原后的）
+        userConf.set('windowBounds.main', mainWindow.getNormalBounds())
         if (!willQuitApp) {
             webTabManager.onBeforeUnload(event, mainWindow).then(() => {
                 if (['darwin', 'win32'].includes(process.platform)) {
@@ -520,6 +531,9 @@ function monitorThemeChanges() {
                     view.webContents.send('systemThemeChanged', {
                         theme: currentTheme,
                     });
+                    injectHost.hostContents(view)?.send('systemThemeChanged', {
+                        theme: currentTheme,
+                    });
                 }
             });
         }
@@ -546,6 +560,7 @@ if (!getTheLock) {
             getUserConf: () => userConf,
             isWillQuitApp: () => willQuitApp,
             electronMenu: electronMenu,
+            getMainWindow: () => mainWindow,
         })
         webTabManager.registerIPC()
 
@@ -595,11 +610,13 @@ if (!getTheLock) {
                 //忽略错误
             }
         }
-        // 截图对象
-        screenshotObj = new Screenshots({
-            singleWindow: true,
-            mainWindow: mainWindow
-        })
+        // 截图对象（零拷贝双层 Canvas）
+        screenshotObj = new ScreenshotManager({
+            mainWindow,
+            store,
+            logger: (...args) => loger.info(...args),
+        });
+        setTimeout(() => screenshotObj?.warmUp(), 1500);
     })
 }
 
@@ -623,8 +640,9 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
     willQuitApp = true
-    // 清理预加载池
+    // 清理预加载池与截图窗口
     webTabManager.clearPreloadPool()
+    screenshotObj?.destroy()
 })
 
 app.on("will-quit", () => {
@@ -641,6 +659,16 @@ registerPageInput();
 ipcMain.on('setMenuLanguage', (event, args) => {
     if (utils.isJson(args)) {
         electronMenu.setLanguage(args)
+    }
+    event.returnValue = "ok"
+})
+
+/**
+ * 设置截图界面文案（网页端按当前语言翻译好传入）
+ */
+ipcMain.on('setScreenshotLanguage', (event, args) => {
+    if (utils.isJson(args)) {
+        screenshotObj?.setLanguage(args)
     }
     event.returnValue = "ok"
 })
@@ -809,6 +837,10 @@ ipcMain.on('broadcastCommand', (event, args) => {
             if (view && !view.webContents.isDestroyed() && view.webContents.id !== event.sender.id) {
                 view.webContents.send(channel, payload)
             }
+            const hostContents = view && injectHost.hostContents(view)
+            if (hostContents && hostContents.id !== event.sender.id) {
+                hostContents.send(channel, payload)
+            }
         })
     }
     event.returnValue = "ok"
@@ -907,10 +939,7 @@ ipcMain.on('bindScreenshotKey', (event, args) => {
         if (key) {
             screenshotKey = key
             globalShortcut.register(key, () => {
-                screenshotObj.startCapture().then(_ => {
-                    screenshotObj.view.webContents.executeJavaScript(`if(typeof window.__initializeShortcuts==='undefined'){window.__initializeShortcuts=true;document.addEventListener('keydown',function(e){console.log(e);if(e.keyCode===27){window.screenshots.cancel()}})}`, true).catch(() => {});
-                    screenshotObj.view.webContents.focus()
-                })
+                screenshotObj?.startCapture();
             })
         }
     }
@@ -921,9 +950,7 @@ ipcMain.on('bindScreenshotKey', (event, args) => {
  * 执行截图
  */
 ipcMain.on('openScreenshot', (event) => {
-    if (screenshotObj) {
-        screenshotObj.startCapture().then(_ => {})
-    }
+    screenshotObj?.startCapture();
     event.returnValue = "ok"
 })
 
@@ -931,8 +958,8 @@ ipcMain.on('openScreenshot', (event) => {
  * 关闭截图
  */
 ipcMain.on('closeScreenshot', (event) => {
-    if (screenshotObj && screenshotObj.window?.isFocused()) {
-        screenshotObj.endCapture().then(_ => {});
+    if (screenshotObj?.isFocused()) {
+        screenshotObj.endCapture();
     }
     event.returnValue = "ok"
 })
