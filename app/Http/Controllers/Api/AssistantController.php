@@ -3,11 +3,18 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\AiAssistantFeedback;
+use App\Models\AiConversation;
+use App\Models\AiMessage;
 use App\Models\AiAssistantSearchLog;
 use App\Models\AiAssistantSession;
 use App\Models\User;
 use App\Models\WebSocket;
+use App\Models\WebSocketDialogMsg;
 use App\Module\AI;
+use App\Module\AiAgent\AgentClient;
+use App\Module\AiAgent\AgentService;
+use App\Module\AiAgent\CardService;
+use App\Module\AiEmployee\AssistantChat;
 use App\Module\Apps;
 use App\Module\Base;
 use App\Tasks\PushTask;
@@ -579,5 +586,533 @@ class AssistantController extends AbstractController
                 @unlink($fullPath);
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // DooTask Agent（会话持久化在服务端，运行在 AI 插件 /runs）
+    // ------------------------------------------------------------------
+
+    /**
+     * @api {get} api/assistant/chat/open 打开浮窗
+     *
+     * @apiDescription 需要token身份。浮窗的对话就是和 AI 助手私聊里的分段：返回 2 小时内有活动的最近分段，没有时 session 为 null（首次发送时新建）
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName chat__open
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    {dialog_id, session, messages, has_more, run}
+     */
+    public function chat__open()
+    {
+        $user = User::auth();
+        return Base::retSuccess('success', AssistantChat::open($user));
+    }
+
+    /**
+     * @api {get} api/assistant/chat/sessions 浮窗历史（私聊分段）
+     *
+     * @apiDescription 需要token身份，按最近活动倒序，带各分段的未读数；没说过话的空分段不列
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName chat__sessions
+     *
+     * @apiParam {String} [keyword]   标题关键词
+     * @apiParam {Number} [page]      当前页，默认:1
+     * @apiParam {Number} [pagesize]  每页显示数量，默认:30，最大:100
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    分页数据，data.data 为 [{id, title, last_at, created_at, unread}]
+     */
+    public function chat__sessions()
+    {
+        $user = User::auth();
+        return Base::retSuccess('success', AssistantChat::sessions($user, trim(Request::input('keyword', ''))));
+    }
+
+    /**
+     * @api {get} api/assistant/chat/messages 分段消息
+     *
+     * @apiDescription 需要token身份，按时间正序返回；传 before_id 向前翻页
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName chat__messages
+     *
+     * @apiParam {Number} session_id   分段ID
+     * @apiParam {Number} [before_id]  取该消息之前的记录
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    {dialog_id, session, messages, has_more, run}（run 为生成中的事件流订阅信息，可能为 null）
+     */
+    public function chat__messages()
+    {
+        $user = User::auth();
+        return Base::retSuccess('success', AssistantChat::messages($user, intval(Request::input('session_id')), intval(Request::input('before_id'))));
+    }
+
+    /**
+     * @api {post} api/assistant/chat/read 分段已读
+     *
+     * @apiDescription 需要token身份。浮窗看过分段后调用，分段里的回复记为已读，各端未读同步
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName chat__read
+     *
+     * @apiParam {Number} session_id  分段ID
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     */
+    public function chat__read()
+    {
+        $user = User::auth();
+        AssistantChat::read($user, intval(Request::input('session_id')));
+        return Base::retSuccess('success');
+    }
+
+    /**
+     * @api {post} api/assistant/chat/send 浮窗发问
+     *
+     * @apiDescription 需要token身份。消息发进和 AI 助手的私聊（指定分段），由 AI 助手回复；返回回复的事件流订阅地址，结果同时写进私聊消息并通过 WebSocket 推送（type=aiAssistant, action=chat）
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName chat__send
+     *
+     * @apiParam {Number} [session_id]    分段ID（0 或不传表示新建分段）
+     * @apiParam {String} [text]          文本
+     * @apiParam {Array} [images]         图片 path 列表（来自 upload）
+     * @apiParam {Object} [page_context]  页面上下文引用 {items: [{type, id, title}]}
+     * @apiParam {String} [locale]        语种
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    {session, user_message, message, run: {id, stream_token, events_url} | null}
+     */
+    public function chat__send()
+    {
+        $user = User::auth();
+        $user->checkChatInformation();
+        $params = Request::only(['session_id', 'text', 'images', 'page_context', 'locale']);
+        $params['fd'] = Base::headerOrInput('fd');
+        $params['locale'] = ($params['locale'] ?? '') ?: Base::headerOrInput('language');
+        return Base::retSuccess('success', AssistantChat::send($user, $params));
+    }
+
+    /**
+     * @api {post} api/assistant/chat/regenerate 重新生成 / 编辑问题
+     *
+     * @apiDescription 需要token身份，只能作用于分段的最后一轮，仅发起人；传 text 表示先修改问题文本（图片保留）
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName chat__regenerate
+     *
+     * @apiParam {Number} msg_id    回复消息ID
+     * @apiParam {String} [text]    新的问题文本
+     * @apiParam {String} [locale]  语种
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    同 chat/send
+     */
+    public function chat__regenerate()
+    {
+        $user = User::auth();
+        $user->checkChatInformation();
+        $text = Request::has('text') ? (string)Request::input('text') : null;
+        $params = [
+            'fd' => Base::headerOrInput('fd'),
+            'locale' => trim(Request::input('locale', '')) ?: Base::headerOrInput('language'),
+        ];
+        return Base::retSuccess('success', AssistantChat::regenerate($user, intval(Request::input('msg_id')), $text, $params));
+    }
+
+    /**
+     * @api {post} api/assistant/chat/delete 删除分段
+     *
+     * @apiDescription 需要token身份。分段里的消息在私聊里一起删除，生成中的回复一并停止；不传 session_id 且 all=1 时删除全部分段
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName chat__delete
+     *
+     * @apiParam {Number} [session_id]  分段ID
+     * @apiParam {Number} [all]         1 表示全部删除
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     */
+    public function chat__delete()
+    {
+        $user = User::auth();
+        $sessionId = intval(Request::input('session_id'));
+        if ($sessionId <= 0 && intval(Request::input('all')) !== 1) {
+            return Base::retError('参数错误');
+        }
+        AssistantChat::delete($user, $sessionId);
+        return Base::retSuccess('删除成功');
+    }
+
+    /**
+     * @api {post} api/assistant/chat/fork AI 搜索转为浮窗对话
+     *
+     * @apiDescription 需要token身份。把全局搜索里的 AI 搜索复制成和 AI 助手私聊里的新分段，用于在浮窗里继续追问；原记录不变
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName chat__fork
+     *
+     * @apiParam {Number} conversation_id  AI 搜索的会话ID
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    新分段 {id, title, last_at, created_at, unread}
+     */
+    public function chat__fork()
+    {
+        $user = User::auth();
+        return Base::retSuccess('success', AssistantChat::fork($user, intval(Request::input('conversation_id'))));
+    }
+
+    /**
+     * @api {get} api/assistant/conversation/open 打开嵌入式会话
+     *
+     * @apiDescription 需要token身份。同一对象（scope + scope_ref）的生成会话；没有时 data.conversation 为 null（首次发送时创建）
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName conversation__open
+     *
+     * @apiParam {String} scope        嵌入式用途：message|task|project|report-edit|report-analysis|search
+     * @apiParam {String} [scope_ref]  嵌入式归属对象ID
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    {conversation, messages, run}
+     */
+    public function conversation__open()
+    {
+        $user = User::auth();
+        $conversation = AgentService::currentConversation(
+            (int)$user->userid,
+            trim(Request::input('scope', '')),
+            mb_substr(trim(Request::input('scope_ref', '')), 0, 100)
+        );
+        if (!$conversation) {
+            return Base::retSuccess('success', ['conversation' => null, 'messages' => [], 'run' => null]);
+        }
+        return Base::retSuccess('success', $this->conversationData($conversation, 0));
+    }
+
+    /**
+     * @api {get} api/assistant/conversation/messages 嵌入式会话消息
+     *
+     * @apiDescription 需要token身份，按时间正序返回；传 before_id 向前翻页
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName conversation__messages
+     *
+     * @apiParam {Number} conversation_id  会话ID
+     * @apiParam {Number} [before_id]      取该消息之前的记录
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    {conversation, messages, has_more, run}（run 为生成中的事件流订阅信息，可能为 null）
+     */
+    public function conversation__messages()
+    {
+        $user = User::auth();
+        $conversation = AgentService::ownConversation((int)$user->userid, intval(Request::input('conversation_id')));
+        return Base::retSuccess('success', $this->conversationData($conversation, intval(Request::input('before_id'))));
+    }
+
+    private function conversationData(AiConversation $conversation, int $beforeId): array
+    {
+        $run = null;
+        if ($beforeId === 0) {
+            AgentService::reconcileConversation($conversation);
+            $active = AiMessage::whereConversationId($conversation->id)->whereRole('assistant')
+                ->whereIn('status', AiMessage::ACTIVE)->orderByDesc('id')->first();
+            if ($active && $active->run_id) {
+                try {
+                    $run = AgentService::streamOf($active->run_id);
+                } catch (\Throwable) {
+                    $run = null;
+                }
+            }
+        }
+        $query = AiMessage::whereConversationId($conversation->id);
+        if ($beforeId > 0) {
+            $query->where('id', '<', $beforeId);
+        }
+        $rows = $query->orderByDesc('id')->take(51)->get();
+        $hasMore = $rows->count() > 50;
+        $messages = $rows->take(50)->reverse()->values()->map(fn(AiMessage $item) => $item->toClient());
+        return [
+            'conversation' => $conversation->toClient(),
+            'messages' => $messages,
+            'has_more' => $hasMore,
+            'run' => $run,
+        ];
+    }
+
+    /**
+     * @api {post} api/assistant/upload 上传对话图片
+     *
+     * @apiDescription 需要token身份，发送前先上传，send 时传返回的 path
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName upload
+     *
+     * @apiParam {String} image64  图片 dataUrl（png/jpg/webp/gif）
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    {path, url}
+     */
+    public function upload()
+    {
+        $user = User::auth();
+        return Base::retSuccess('success', AgentService::upload((int)$user->userid, (string)Request::input('image64', '')));
+    }
+
+    /**
+     * @api {post} api/assistant/send 嵌入式生成发送
+     *
+     * @apiDescription 需要token身份。嵌入式生成（写消息、写汇报、AI 搜索等）用；浮窗对话用 chat/send。创建 Run 后返回事件流订阅地址，前端直连 events_url 接收 AG-UI 事件；结果同时由插件回调落库并通过 WebSocket 推送（type=aiAssistant）
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName send
+     *
+     * @apiParam {Number} [conversation_id]  会话ID（0 或不传表示新建）
+     * @apiParam {String} [scope]            新建嵌入式会话的用途
+     * @apiParam {String} [scope_ref]        新建嵌入式会话的归属对象ID
+     * @apiParam {String} model_type         模型类型
+     * @apiParam {String} model_name         模型名称
+     * @apiParam {String} [text]             文本
+     * @apiParam {Array} [images]            图片 path 列表（来自 upload）
+     * @apiParam {Object} [page_context]     页面上下文引用
+     * @apiParam {String} [system]           嵌入式场景指令
+     * @apiParam {String} [locale]           语种
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    {conversation, user_message, message, run: {id, stream_token, events_url}}
+     */
+    public function send()
+    {
+        $user = User::auth();
+        $user->checkChatInformation();
+        $params = Request::only(['conversation_id', 'scope', 'scope_ref', 'model_type', 'model_name', 'text', 'images', 'page_context', 'system', 'locale']);
+        $params['fd'] = Base::headerOrInput('fd');
+        $params['locale'] = ($params['locale'] ?? '') ?: Base::headerOrInput('language');
+        return Base::retSuccess('success', AgentService::send($user, $params));
+    }
+
+    /**
+     * @api {post} api/assistant/regenerate 嵌入式重新生成 / 编辑问题
+     *
+     * @apiDescription 需要token身份，嵌入式生成用（浮窗对话用 chat/regenerate）。该问题之后的消息会被删除；传 text 表示修改问题文本
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName regenerate
+     *
+     * @apiParam {Number} message_id  问题或回复消息ID
+     * @apiParam {String} model_type  模型类型
+     * @apiParam {String} model_name  模型名称
+     * @apiParam {String} [text]      新的问题文本
+     * @apiParam {String} [system]    嵌入式场景指令
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    同 send
+     */
+    public function regenerate()
+    {
+        $user = User::auth();
+        $user->checkChatInformation();
+        $params = Request::only(['model_type', 'model_name', 'text', 'system', 'locale']);
+        $params['fd'] = Base::headerOrInput('fd');
+        $params['locale'] = ($params['locale'] ?? '') ?: Base::headerOrInput('language');
+        return Base::retSuccess('success', AgentService::regenerate($user, intval(Request::input('message_id')), $params));
+    }
+
+    /**
+     * @api {post} api/assistant/cancel 停止生成
+     *
+     * @apiDescription 需要token身份。message_id 为嵌入式生成的回复；dialog_msg_id 为 AI 员工的回复（含浮窗，仅发起人）
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName cancel
+     *
+     * @apiParam {Number} [message_id]     嵌入式生成的回复ID
+     * @apiParam {Number} [dialog_msg_id]  AI 员工的回复ID（含浮窗）
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    返回数据
+     */
+    public function cancel()
+    {
+        $user = User::auth();
+        AgentService::cancel($this->runIdOf((int)$user->userid));
+        return Base::retSuccess('已停止');
+    }
+
+    /**
+     * @api {post} api/assistant/resume 确认或拒绝操作
+     *
+     * @apiDescription 需要token身份。AI 执行危险操作前会暂停等待确认；message_id 为嵌入式生成的回复，dialog_msg_id 为 AI 员工的回复（含浮窗，仅发起人）
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName resume
+     *
+     * @apiParam {Number} [message_id]     嵌入式生成的回复ID
+     * @apiParam {Number} [dialog_msg_id]  AI 员工的回复ID（含浮窗）
+     * @apiParam {String} confirm_id       确认卡ID
+     * @apiParam {Number} approved         1 确认、0 拒绝
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    返回数据
+     */
+    public function resume()
+    {
+        $user = User::auth();
+        $runId = $this->runIdOf((int)$user->userid);
+        $data = AgentService::resume($runId, trim(Request::input('confirm_id', '')), intval(Request::input('approved')) === 1, (int)$user->userid);
+        return Base::retSuccess('success', $data);
+    }
+
+    /**
+     * @api {get} api/assistant/run/stream 重新订阅事件流
+     *
+     * @apiDescription 需要token身份。用于 AI 员工回复（对话成员可看，含浮窗）或嵌入式生成在刷新后继续接收；已结束返回 null（回复还没落库时顺带对账）
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName run__stream
+     *
+     * @apiParam {Number} [message_id]     嵌入式生成的回复ID
+     * @apiParam {Number} [dialog_msg_id]  AI 员工的回复ID（含浮窗）
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    {id, stream_token, events_url} 或 null
+     */
+    public function run__stream()
+    {
+        $user = User::auth();
+        $dialogMsgId = intval(Request::input('dialog_msg_id'));
+        if ($dialogMsgId <= 0) {
+            $runId = AgentService::ownMessage((int)$user->userid, intval(Request::input('message_id')))->run_id;
+            return Base::retSuccess('success', AgentService::streamOf($runId));
+        }
+        $stream = AgentService::streamOf(AgentService::botRunForMember($dialogMsgId));
+        if (!$stream && $msg = WebSocketDialogMsg::find($dialogMsgId)) {
+            AgentService::reconcileBotMsg($msg);
+        }
+        return Base::retSuccess('success', $stream);
+    }
+
+    private function runIdOf(int $userid): string
+    {
+        $dialogMsgId = intval(Request::input('dialog_msg_id'));
+        if ($dialogMsgId > 0) {
+            return AgentService::botRunOf($userid, $dialogMsgId);
+        }
+        return AgentService::ownMessage($userid, intval(Request::input('message_id')))->run_id;
+    }
+
+    /**
+     * @api {post} api/assistant/run/callback Run 结果回调（AI 插件调用）
+     *
+     * @apiDescription 插件密钥鉴权（Authorization: Bearer），非用户接口
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName run__callback
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    返回数据
+     */
+    public function run__callback()
+    {
+        if (!AgentClient::verify((string)Request::header('Authorization', ''))) {
+            return Base::retError('鉴权失败');
+        }
+        AgentService::callback(Request::all());
+        return Base::retSuccess('success');
+    }
+
+    /**
+     * @api {post} api/assistant/message/feedback 回复反馈
+     *
+     * @apiDescription 需要token身份
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName message__feedback
+     *
+     * @apiParam {Number} [message_id]     嵌入式生成的回复ID
+     * @apiParam {Number} [dialog_msg_id]  AI 员工的回复ID（含浮窗，仅发起人；项目职责的消息项目成员都能操作）
+     * @apiParam {String} feedback         like | dislike | 空（取消）
+     * @apiParam {String} [reason]         不满意原因
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    消息
+     */
+    public function message__feedback()
+    {
+        $user = User::auth();
+        $dialogMsgId = intval(Request::input('dialog_msg_id'));
+        if ($dialogMsgId > 0) {
+            return Base::retSuccess('success', AssistantChat::feedback(
+                $user,
+                $dialogMsgId,
+                trim(Request::input('feedback', '')),
+                trim(Request::input('reason', ''))
+            ));
+        }
+        $message = AgentService::feedback(
+            (int)$user->userid,
+            intval(Request::input('message_id')),
+            trim(Request::input('feedback', '')),
+            trim(Request::input('reason', ''))
+        );
+        return Base::retSuccess('success', $message->toClient());
+    }
+
+    /**
+     * @api {post} api/assistant/card/action 记录结果卡片动作
+     *
+     * @apiDescription 需要token身份。卡片按钮的业务动作（如建任务）由客户端直接调用对应接口，完成后用本接口把结果写回卡片，刷新和其他终端看到的状态一致；AI 员工的回复仅发起人可操作
+     * @apiVersion 1.0.0
+     * @apiGroup assistant
+     * @apiName card__action
+     *
+     * @apiParam {Number} [message_id]     嵌入式生成的回复ID
+     * @apiParam {Number} [dialog_msg_id]  AI 员工的回复ID（含浮窗，仅发起人）
+     * @apiParam {String} card_id          卡片ID
+     * @apiParam {String} action           batch_create（批量预览卡已创建）| report_submit（汇报草稿已提交）| routine_create（定时事项已创建）| followup_remind（跟进卡已提醒）| followup_delay（跟进卡已延期）| followup_ignore（跟进卡不用管）| risk_remind（风险卡已提醒 / 已问）| risk_delay（风险卡已延期）| risk_claim（风险卡已认领）| memory_forget（已记住卡已删除记忆）| dismiss（取消）
+     * @apiParam {Array} [created]         batch_create 时：[{index, task_id}]
+     * @apiParam {Number} [report_id]      report_submit 时：提交的汇报ID
+     * @apiParam {Number} [trigger_id]     routine_create 时：建好的自定义项ID
+     * @apiParam {Number} [msg_id]         followup_remind、risk_remind 时：发在任务讨论区的消息ID
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    更新后的卡片
+     */
+    public function card__action()
+    {
+        $user = User::auth();
+        $card = CardService::action(
+            (int)$user->userid,
+            intval(Request::input('message_id')),
+            intval(Request::input('dialog_msg_id')),
+            trim(Request::input('card_id', '')),
+            trim(Request::input('action', '')),
+            Request::only(['created', 'report_id', 'trigger_id', 'msg_id'])
+        );
+        return Base::retSuccess('success', $card);
     }
 }

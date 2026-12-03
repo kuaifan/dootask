@@ -2,8 +2,11 @@
 
 namespace App\Module;
 
-use App\Models\Setting;
 use App\Models\User;
+use App\Module\AiEmployee\BackgroundModel;
+use App\Module\AiEmployee\DooAi;
+use App\Module\AiEmployee\QuotaAlert;
+use App\Module\AiEmployee\Usage;
 use Cache;
 use Carbon\Carbon;
 
@@ -12,25 +15,12 @@ use Carbon\Carbon;
  */
 class AI
 {
-    public const TEXT_MODEL_PRIORITY = [
-        'openai',
-        'claude',
-        'deepseek',
-        'gemini',
-        'grok',
-        'ollama',
-        'zhipu',
-        'qianwen',
-        'wenxin',
-        'dooai'
-    ];
-    protected const OPENAI_DEFAULT_MODEL = 'gpt-5.1-mini';
-
     protected $post = [];
     protected $headers = [];
     protected $urlPath = '';
     protected $timeout = 30;
     protected $providerConfig = null;
+    protected string $feature = '';
 
     /**
      * 构造函数
@@ -89,13 +79,22 @@ class AI
     }
 
     /**
+     * 用量页里算哪个功能（Usage::FEATURES），不设不记
+     * @param string $feature
+     */
+    public function setFeature(string $feature)
+    {
+        $this->feature = $feature;
+    }
+
+    /**
      * 请求 AI 接口
      * @param bool $resRaw 是否返回原始数据
      * @return array
      */
     public function request($resRaw = false)
     {
-        $provider = $this->providerConfig ?: self::resolveTextProvider();
+        $provider = $this->providerConfig;
         if (!$provider) {
             return Base::retError("请先配置 AI 助手");
         }
@@ -110,17 +109,27 @@ class AI
         }
         $headers = array_merge($headers, $this->headers);
 
-        $baseUrl = $provider['base_url'] ?: 'https://api.openai.com/v1';
-        $url = $baseUrl . ($this->urlPath ?: '/chat/completions');
+        $url = $provider['base_url'] . ($this->urlPath ?: '/chat/completions');
 
-        $result = Ihttp::ihttp_request($url, $this->post, $headers, $this->timeout);
-        if (Base::isError($result)) {
-            return Base::retError("AI 接口请求失败", $result);
+        $response = Ihttp::ihttp_request($url, $this->post, $headers, $this->timeout, true);
+        if (Base::isError($response)) {
+            return Base::retError("AI 接口请求失败", $response);
         }
-        $result = $result['data'];
+        $status = (int)($response['data']['code'] ?? 0);
+        if ($provider['vendor'] === 'dooai') {
+            $quota = DooAi::quotaFromResponse((array)($response['data']['headers'] ?? []), $status);
+            QuotaAlert::observe($quota);
+            if ($quota && $quota['exhausted']) {
+                return Base::retError(DooAi::QUOTA_EXHAUSTED_MSG);
+            }
+        }
+        $result = (string)($response['data']['content'] ?? '');
+        $resData = Base::json2array($result);
+        if ($this->feature !== '' && $status < 400) {
+            Usage::record($this->feature, 0, Doo::userId(), Usage::tokens($resData['usage'] ?? null));
+        }
 
         if (!$resRaw) {
-            $resData = Base::json2array($result);
             if (empty($resData['choices'])) {
                 return Base::retError("AI 接口返回数据格式错误", $resData);
             }
@@ -254,6 +263,8 @@ class AI
             // AI 助手路径启用 doo 执行工具；fd 为用户当前 WebSocket 连接（页面操作用，0 表示无）
             'doo_enabled' => '1',
             'fd' => intval($fd),
+            // 插件运行结束时回调记用量（应用调用）
+            'userid' => Doo::userId(),
         ];
 
         $baseUrl = trim((string)($setting[$modelType . '_base_url'] ?? ''));
@@ -328,7 +339,7 @@ class AI
             return Base::retError('消息内容不能为空');
         }
 
-        $provider = self::resolveTextProvider();
+        $provider = BackgroundModel::provider('text');
         if (!$provider) {
             return Base::retError("请先配置 AI 助手");
         }
@@ -378,12 +389,13 @@ class AI
             $post = json_encode($payload);
 
             $ai = new self($post);
+            $ai->setFeature(Usage::BACKGROUND);
             $ai->setProvider($provider);
             $ai->setTimeout($timeout);
 
             $res = $ai->request();
             if (Base::isError($res)) {
-                return Base::retError("AI 调用失败", $res);
+                return self::failed("AI 调用失败", $res);
             }
 
             $content = $res['data'];
@@ -430,28 +442,29 @@ class AI
             Cache::forget($cacheKey);
         }
 
-        $audioProvider = self::resolveOpenAIAudioProvider();
+        $audioProvider = BackgroundModel::provider('voice');
         if (!$audioProvider) {
-            return Base::retError("请先在「AI 助手」设置中配置 OpenAI");
+            return Base::retError("请先在「AI 助手」设置中配置支持语音转文字的模型");
         }
 
         $result = Cache::remember($cacheKey, Carbon::now()->addDays(), function () use ($extParams, $extHeaders, $filePath, $audioProvider) {
             $post = array_merge($extParams, [
                 'file' => new \CURLFile($filePath),
-                'model' => 'gpt-4o-mini-transcribe',
+                'model' => $audioProvider['model'],
             ]);
             $header = array_merge($extHeaders, [
                 'Content-Type' => 'multipart/form-data',
             ]);
 
             $ai = new self($post, $header);
+            $ai->setFeature(Usage::TRANSCRIBE);
             $ai->setProvider($audioProvider);
             $ai->setUrlPath('/audio/transcriptions');
             $ai->setTimeout(15);
 
             $res = $ai->request(true);
             if (Base::isError($res)) {
-                return Base::retError("语音转文字失败", $res);
+                return self::failed("语音转文字失败", $res);
             }
             $resData = Base::json2array($res['data']);
             if (empty($resData['text'])) {
@@ -485,7 +498,7 @@ class AI
             Cache::forget($cacheKey);
         }
 
-        $provider = self::resolveTextProvider();
+        $provider = BackgroundModel::provider('translate');
         if (!$provider) {
             return Base::retError("请先配置 AI 助手");
         }
@@ -531,12 +544,13 @@ class AI
             $post = json_encode($payload);
 
             $ai = new self($post);
+            $ai->setFeature(Usage::TRANSLATE);
             $ai->setProvider($provider);
             $ai->setTimeout(60);
 
             $res = $ai->request();
             if (Base::isError($res)) {
-                return Base::retError("翻译请求失败", $res);
+                return self::failed("翻译请求失败", $res);
             }
             $result = $res['data'];
             if (empty($result)) {
@@ -573,7 +587,7 @@ class AI
             Cache::forget($cacheKey);
         }
 
-        $provider = self::resolveTextProvider();
+        $provider = BackgroundModel::provider('text');
         if (!$provider) {
             return Base::retError("请先配置 AI 助手");
         }
@@ -613,12 +627,13 @@ class AI
             $post = json_encode($payload);
 
             $ai = new self($post);
+            $ai->setFeature(Usage::TITLE);
             $ai->setProvider($provider);
             $ai->setTimeout(10);
 
             $res = $ai->request();
             if (Base::isError($res)) {
-                return Base::retError("标题生成失败", $res);
+                return self::failed("标题生成失败", $res);
             }
             $result = $res['data'];
             if (empty($result)) {
@@ -655,7 +670,7 @@ class AI
             Cache::forget($cacheKey);
         }
 
-        $provider = self::resolveTextProvider();
+        $provider = BackgroundModel::provider('text');
         if (!$provider) {
             return Base::retError("请先配置 AI 助手");
         }
@@ -702,12 +717,13 @@ class AI
             $post = json_encode($payload);
 
             $ai = new self($post);
+            $ai->setFeature(Usage::BACKGROUND);
             $ai->setProvider($provider);
             $ai->setTimeout(120);
 
             $res = $ai->request();
             if (Base::isError($res)) {
-                return Base::retError("生成失败", $res);
+                return self::failed("生成失败", $res);
             }
 
             // 清理可能的markdown代码块标记
@@ -753,116 +769,14 @@ class AI
     }
 
     /**
-     * 选择可用的文本模型配置
-     * @return array|null
+     * 后台功能失败：Doo AI 额度用完时原样报额度，其余套上功能自己的错误文案
      */
-    protected static function resolveTextProvider()
+    protected static function failed(string $msg, array $res): array
     {
-        $setting = Base::setting('aibotSetting');
-        if (!is_array($setting)) {
-            $setting = [];
+        if (($res['msg'] ?? '') === DooAi::QUOTA_EXHAUSTED_MSG) {
+            return $res;
         }
-        foreach (self::TEXT_MODEL_PRIORITY as $vendor) {
-            $config = self::buildProviderConfig($setting, $vendor);
-            if ($config) {
-                return $config;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * 构建指定厂商的请求参数
-     * @param array $setting
-     * @param string $vendor
-     * @return array|null
-     */
-    protected static function buildProviderConfig(array $setting, string $vendor)
-    {
-        $key = trim((string)($setting[$vendor . '_key'] ?? ''));
-        $baseUrl = trim((string)($setting[$vendor . '_base_url'] ?? ''));
-        $agency = trim((string)($setting[$vendor . '_agency'] ?? ''));
-
-        switch ($vendor) {
-            case 'openai':
-                if ($key === '') {
-                    return null;
-                }
-                $baseUrl = $baseUrl ?: 'https://api.openai.com/v1';
-                $model = self::resolveOpenAITextModel($setting);
-                break;
-            case 'ollama':
-                if ($baseUrl === '') {
-                    return null;
-                }
-                if ($key === '') {
-                    $key = Base::strRandom(6);
-                }
-                $model = trim((string)($setting[$vendor . '_model'] ?? ''));
-                break;
-            default:
-                if ($key === '' || $baseUrl === '') {
-                    return null;
-                }
-                $model = trim((string)($setting[$vendor . '_model'] ?? ''));
-                break;
-        }
-
-        if ($model === '') {
-            return null;
-        }
-
-        return [
-            'vendor' => $vendor,
-            'model' => $model,
-            'api_key' => $key,
-            'base_url' => rtrim($baseUrl, '/'),
-            'agency' => $agency,
-        ];
-    }
-
-    /**
-     * 解析 OpenAI 文本模型
-     * @param array $setting
-     * @return string
-     */
-    protected static function resolveOpenAITextModel(array $setting)
-    {
-        $models = Setting::AIBotModels2Array($setting['openai_models'] ?? '', true);
-        if (in_array(self::OPENAI_DEFAULT_MODEL, $models, true)) {
-            return self::OPENAI_DEFAULT_MODEL;
-        }
-        if (!empty($setting['openai_model'])) {
-            return $setting['openai_model'];
-        }
-        return $models[0] ?? self::OPENAI_DEFAULT_MODEL;
-    }
-
-    /**
-     * OpenAI 语音模型配置
-     * @return array|null
-     */
-    protected static function resolveOpenAIAudioProvider()
-    {
-        $setting = Base::setting('aibotSetting');
-        if (!is_array($setting)) {
-            $setting = [];
-        }
-        $key = trim((string)($setting['openai_key'] ?? ''));
-        if ($key === '') {
-            return null;
-        }
-        $baseUrl = trim((string)($setting['openai_base_url'] ?? ''));
-        $baseUrl = $baseUrl ?: 'https://api.openai.com/v1';
-        $agency = trim((string)($setting['openai_agency'] ?? ''));
-
-        return [
-            'vendor' => 'openai',
-            'model' => 'gpt-4o-mini-transcribe',
-            'api_key' => $key,
-            'base_url' => rtrim($baseUrl, '/'),
-            'agency' => $agency,
-        ];
+        return Base::retError($msg, $res);
     }
 
     /**

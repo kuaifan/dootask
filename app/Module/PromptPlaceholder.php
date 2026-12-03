@@ -26,9 +26,10 @@ class PromptPlaceholder
      *
      * @param int|null $userid
      * @param WebSocketDialog|null $dialog
+     * @param bool $formatGuide 是否附带链接格式指南（Agent 链路由插件系统提示词给出输出规范，不再追加）
      * @return string
      */
-    public static function buildOptionalPrompts($userid, ?WebSocketDialog $dialog = null): string
+    public static function buildOptionalPrompts($userid, ?WebSocketDialog $dialog = null, bool $formatGuide = true): string
     {
         $blocks = [];
 
@@ -46,6 +47,10 @@ class PromptPlaceholder
                     </optional-user-context>
                     EOF;
             }
+        }
+
+        if (!$formatGuide) {
+            return implode("\n\n", $blocks);
         }
 
         // 格式指南块

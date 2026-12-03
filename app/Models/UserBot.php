@@ -164,7 +164,7 @@ class UserBot extends AbstractModel
             'ai-zhipu' => '智谱清言',
             'ai-qianwen' => '通义千问',
             'ai-wenxin' => '文心一言',
-            'ai-dooai' => 'Doo AI',
+            'ai-dooai' => 'AI 助手',
             'bot-manager' => '机器人管理',
             'meeting-alert' => '会议通知',
             'okr-alert' => 'OKR提醒',
@@ -259,7 +259,7 @@ class UserBot extends AbstractModel
                 ];
 
             default:
-                if (preg_match('/^(ai-|user-session-)(.*?)@bot\.system$/', $email, $match)) {
+                if (preg_match('/^(ai-|user-session-)(.*?)@bot\.system$/', $email)) {
                     $menus = [
                         [
                             'key' => '~ai-session-create',
@@ -270,29 +270,6 @@ class UserBot extends AbstractModel
                             'label' => Doo::translate('历史会话'),
                         ]
                     ];
-                    if ($match[1] === "ai-") {
-                        $aibotSetting = Base::setting('aibotSetting');
-                        $aibotModel = $aibotSetting[$match[2] . '_model'];
-                        $aibotModels = Setting::AIBotModels2Array($aibotSetting[$match[2] . '_models'], false, true);
-                        if ($aibotModels) {
-                            if (!in_array($aibotModel, array_column($aibotModels, 'value'), true)) {
-                                $aibotModel = $aibotModels[0]['value'];
-                            }
-                            $menus = array_merge(
-                                [
-                                    [
-                                        'key' => '~ai-model-select',
-                                        'label' => Doo::translate('选择模型'),
-                                        'config' => [
-                                            'model' => $aibotModel,
-                                            'models' => $aibotModels
-                                        ]
-                                    ]
-                                ],
-                                $menus
-                            );
-                        }
-                    }
                     return $menus;
                 }
                 return [];
@@ -393,12 +370,12 @@ class UserBot extends AbstractModel
             $checkType = 'down';
         }
         //
-        // 构建错误消息
+        // 不在有效时间内时为有效时间段（如 09:00-11:00）
         $errorTime = false;
         if (!$targetDate) {
             $displayDelay = date("H:i", $todayTimeDelay % 86400);
             $nextDay = ($todayTimeDelay > strtotime("{$nowDate} 23:59:59")) ? "(+1)" : "";
-            $errorTime = "不在有效时间内，有效时间为：" . date("H:i", $timeAdvance) . "-{$displayDelay}{$nextDay}";
+            $errorTime = date("H:i", $timeAdvance) . "-{$displayDelay}{$nextDay}";
         }
         //
         $macs = explode(",", $mac);
@@ -474,53 +451,46 @@ class UserBot extends AbstractModel
                 if (!$dialog) {
                     return;
                 }
+                // 第一行存中文原文 + 参数（客户端翻译），打卡备注是管理员填的，单独一行不翻译
+                $send = function (array $first, array $more, bool $silence) use ($dialog, $botUser, $checkin) {
+                    $extra = ['language' => false, 'style' => 'padding-top:4px;opacity:0.6'];
+                    $lines = [$first];
+                    if ($checkin['remark']) {
+                        $lines[] = ['content' => (string)$checkin['remark']] + $extra;
+                    }
+                    foreach ($more as $text) {
+                        $lines[] = ['content' => $text] + $extra;
+                    }
+                    WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
+                        'type' => 'content',
+                        'content' => $lines,
+                    ], $botUser->userid, false, false, $silence);
+                };
                 // 判断错误
                 if ($errorTime) {
                     if ($alreadyTip) {
-                        $text = $errorTime;
-                        $text .= $checkin['remark'] ? " ({$checkin['remark']})": "";
-                        WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
-                            'type' => 'content',
-                            'content' => $text,
-                        ], $botUser->userid, false, false, true);
+                        $send(['content' => '不在有效时间内，有效时间为：(*)', 'args' => [$errorTime]], [], true);
                     }
                     return;
                 }
                 // 判断已打卡（使用目标日期作为缓存键）
                 $cacheKey = "Checkin::sendMsg-{$displayDate}-{$type}:" . $checkin['userid'];
-                $typeContent = $type == "up" ? "上班" : "下班";
                 if (Cache::get($cacheKey) === "yes") {
                     if ($alreadyTip) {
-                        $dateHint = ($displayDate != $nowDate) ? "({$displayDate}) " : "今日";
-                        $text = "{$dateHint}已{$typeContent}打卡，无需重复打卡。";
-                        $text .= $checkin['remark'] ? " ({$checkin['remark']})": "";
-                        WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
-                            'type' => 'content',
-                            'content' => $text,
-                        ], $botUser->userid, false, false, true);
+                        $send($displayDate != $nowDate
+                            ? ['content' => $type == "up" ? '(*)已上班打卡，无需重复打卡。' : '(*)已下班打卡，无需重复打卡。', 'args' => ["({$displayDate})"]]
+                            : ['content' => $type == "up" ? '今日已上班打卡，无需重复打卡。' : '今日已下班打卡，无需重复打卡。'], [], true);
                     }
                     return;
                 }
                 Cache::put($cacheKey, "yes", Carbon::now()->addDay());
                 // 打卡成功
-                $hi = date("H:i");
-                $remark = $checkin['remark'] ? " ({$checkin['remark']})": "";
+                $time = date("H:i") . ($displayDate != $nowDate ? " ({$displayDate})" : "");
                 $subcontent = $getJokeSoup($type, $checkin['userid']);
-                $dateInfo = ($displayDate != $nowDate) ? " ({$displayDate})" : "";
-                $title = "{$typeContent}打卡成功，打卡时间: {$hi}{$remark}{$dateInfo}";
-                WebSocketDialogMsg::sendMsg(null, $dialog->id, 'template', [
-                    'type' => 'content',
-                    'title' => $title,
-                    'content' => [
-                        [
-                            'content' => $title
-                        ], [
-                            'content' => $subcontent,
-                            'language' => false,
-                            'style' => 'padding-top:4px;opacity:0.6',
-                        ]
-                    ],
-                ], $botUser->userid, false, false, $type != "up");
+                $send([
+                    'content' => $type == "up" ? '上班打卡成功，打卡时间:(*)' : '下班打卡成功，打卡时间:(*)',
+                    'args' => [$time],
+                ], $subcontent ? [$subcontent] : [], $type != "up");
             };
             // 根据打卡类型发送通知
             if ($checkType === 'up') {

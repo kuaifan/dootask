@@ -9,6 +9,7 @@ use App\Models\ProjectUser;
 use App\Models\User;
 use App\Models\WebSocketDialog;
 use App\Models\WebSocketDialogMsg;
+use App\Module\AiProject\ProjectEmployees;
 use App\Module\Apps;
 use App\Module\Manticore\ManticoreBase;
 use Cache;
@@ -203,79 +204,21 @@ class AiTaskSuggestion
     }
 
     /**
-     * 获取多语言标题和提示文案
+     * 建议消息的标题和提示文案
+     *
+     * 建议正文由 AI 按任务创建人的语言写，标题跟着正文用同一种语言，所以在这里按创建人语言翻译好
      * @param string $lang 语言代码
      * @return array
      */
     private static function getLocalizedTitles(string $lang): array
     {
-        $titles = [
-            'zh' => [
-                'description' => '建议补充任务描述',
-                'subtasks' => '建议拆分子任务',
-                'assignee' => '推荐负责人',
-                'similar' => '发现相似任务',
-                'similar_hint' => '以下任务与当前任务内容相似，可能是重复任务或可作为参考：',
-            ],
-            'zh-CHT' => [
-                'description' => '建議補充任務描述',
-                'subtasks' => '建議拆分子任務',
-                'assignee' => '推薦負責人',
-                'similar' => '發現相似任務',
-                'similar_hint' => '以下任務與當前任務內容相似，可能是重複任務或可作為參考：',
-            ],
-            'en' => [
-                'description' => 'Suggested Task Description',
-                'subtasks' => 'Suggested Subtasks',
-                'assignee' => 'Recommended Assignee',
-                'similar' => 'Similar Tasks Found',
-                'similar_hint' => 'The following tasks are similar and may be duplicates or references:',
-            ],
-            'ko' => [
-                'description' => '작업 설명 추가 제안',
-                'subtasks' => '하위 작업 분할 제안',
-                'assignee' => '추천 담당자',
-                'similar' => '유사한 작업 발견',
-                'similar_hint' => '다음 작업은 현재 작업과 유사하며 중복되거나 참고할 수 있습니다:',
-            ],
-            'ja' => [
-                'description' => 'タスク説明の追加を提案',
-                'subtasks' => 'サブタスクの分割を提案',
-                'assignee' => '推奨担当者',
-                'similar' => '類似タスクを発見',
-                'similar_hint' => '以下のタスクは現在のタスクと類似しており、重複している可能性があります：',
-            ],
-            'de' => [
-                'description' => 'Vorgeschlagene Aufgabenbeschreibung',
-                'subtasks' => 'Vorgeschlagene Unteraufgaben',
-                'assignee' => 'Empfohlener Verantwortlicher',
-                'similar' => 'Ähnliche Aufgaben gefunden',
-                'similar_hint' => 'Die folgenden Aufgaben sind ähnlich und könnten Duplikate oder Referenzen sein:',
-            ],
-            'fr' => [
-                'description' => 'Description de tâche suggérée',
-                'subtasks' => 'Sous-tâches suggérées',
-                'assignee' => 'Responsable recommandé',
-                'similar' => 'Tâches similaires trouvées',
-                'similar_hint' => 'Les tâches suivantes sont similaires et peuvent être des doublons ou des références:',
-            ],
-            'id' => [
-                'description' => 'Saran Deskripsi Tugas',
-                'subtasks' => 'Saran Pembagian Subtugas',
-                'assignee' => 'Penanggung Jawab yang Direkomendasikan',
-                'similar' => 'Tugas Serupa Ditemukan',
-                'similar_hint' => 'Tugas berikut mirip dengan tugas saat ini dan mungkin duplikat atau referensi:',
-            ],
-            'ru' => [
-                'description' => 'Предлагаемое описание задачи',
-                'subtasks' => 'Предлагаемые подзадачи',
-                'assignee' => 'Рекомендуемый ответственный',
-                'similar' => 'Найдены похожие задачи',
-                'similar_hint' => 'Следующие задачи похожи на текущую и могут быть дубликатами или справочными:',
-            ],
-        ];
-
-        return $titles[$lang] ?? $titles['zh'];
+        return array_map(fn($text) => Doo::translate($text, $lang), [
+            'description' => '建议补充任务描述',
+            'subtasks' => '建议拆分子任务',
+            'assignee' => '推荐负责人',
+            'similar' => '发现相似任务',
+            'similar_hint' => '以下任务与当前任务内容相似，可能是重复任务或可作为参考：',
+        ]);
     }
 
     /**
@@ -751,7 +694,7 @@ MD;
     }
 
     /**
-     * 发送建议消息
+     * 发送建议消息，由项目里的员工署名
      * @param ProjectTask $task 任务对象
      * @param array $suggestions 建议列表
      */
@@ -760,6 +703,11 @@ MD;
         if (empty($suggestions)) {
             return null;
         }
+        $context = ProjectEmployees::context(intval($task->project_id), ProjectEmployees::TASK_COMPLETE);
+        if (!$context) {
+            return null;
+        }
+        $sender = intval($context['bot']->userid);
 
         // 如果任务没有对话，自动创建
         if (!$task->dialog_id) {
@@ -783,7 +731,7 @@ MD;
             $task->dialog_id,
             'text',
             ['text' => $tempMarkdown, 'type' => 'md'],
-            self::AI_ASSISTANT_USERID,
+            $sender,
             true,  // push_self
             false, // push_retry
             true   // push_silence
@@ -803,7 +751,7 @@ MD;
             $task->dialog_id,
             'text',
             ['text' => $finalMarkdown, 'type' => 'md'],
-            self::AI_ASSISTANT_USERID,
+            $sender,
             true,  // push_self
         );
         return $msgId;
@@ -852,7 +800,7 @@ MD;
             $dialogId,
             'text',
             ['text' => $newContent, 'type' => 'md'],
-            self::AI_ASSISTANT_USERID
+            $msg->userid
         );
     }
 }

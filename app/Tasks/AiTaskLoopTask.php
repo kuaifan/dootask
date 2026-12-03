@@ -5,13 +5,13 @@ namespace App\Tasks;
 use App\Module\Apps;
 use App\Models\ProjectTask;
 use App\Models\ProjectTaskAiEvent;
-use App\Module\Base;
+use App\Module\AiProject\ProjectEmployees;
 use Carbon\Carbon;
 use Hhxsv5\LaravelS\Swoole\Task\Task;
 
 /**
- * AI 任务建议定时任务
- * 扫描新建任务并投递分析任务
+ * 新任务补全（项目里的员工的职责）
+ * 扫描放了员工、开着「新任务补全」的项目里的新建任务，投递分析任务
  */
 class AiTaskLoopTask extends AbstractTask
 {
@@ -37,19 +37,15 @@ class AiTaskLoopTask extends AbstractTask
             return;
         }
 
-        // 检查系统级 AI 自动分析开关
-        if (Base::settingFind('system', 'task_ai_auto_analyze', 'open') === 'close') {
+        $projectIds = array_values(array_filter(
+            ProjectEmployees::projectsWith(ProjectEmployees::TASK_COMPLETE),
+            fn($projectId) => ProjectEmployees::context($projectId, ProjectEmployees::TASK_COMPLETE) !== null
+        ));
+        if (!$projectIds) {
             return;
         }
 
-        // 查询待处理的任务
-        $tasks = $this->findPendingTasks();
-
-        foreach ($tasks as $task) {
-            // 检查项目级 AI 自动分析开关
-            if ($task->project && $task->project->ai_auto_analyze === 'close') {
-                continue;
-            }
+        foreach ($this->findPendingTasks($projectIds) as $task) {
 
             // 为任务创建事件记录
             $this->createEventRecords($task);
@@ -62,7 +58,7 @@ class AiTaskLoopTask extends AbstractTask
     /**
      * 查找待处理的任务
      */
-    private function findPendingTasks(): \Illuminate\Support\Collection
+    private function findPendingTasks(array $projectIds): \Illuminate\Support\Collection
     {
         $delayTime = Carbon::now()->subSeconds(self::DELAY_SECONDS);
 
@@ -73,6 +69,7 @@ class AiTaskLoopTask extends AbstractTask
 
         // 查询新建任务（未处理过的）
         $newTasks = ProjectTask::with('project')
+            ->whereIn('project_id', $projectIds)
             ->where('parent_id', 0) // 只处理主任务
             ->whereNull('deleted_at')
             ->whereNull('archived_at')
@@ -94,6 +91,7 @@ class AiTaskLoopTask extends AbstractTask
 
         $retryTasks = ProjectTask::with('project')
             ->whereIn('id', $retryTaskIds)
+            ->whereIn('project_id', $projectIds)
             ->whereNull('deleted_at')
             ->get();
 

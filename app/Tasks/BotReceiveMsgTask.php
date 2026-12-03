@@ -2,23 +2,14 @@
 
 namespace App\Tasks;
 
-use App\Models\FileContent;
-use App\Models\Project;
-use App\Models\ProjectTask;
-use App\Models\Report;
-use App\Models\Setting;
 use App\Models\User;
 use App\Models\UserBot;
-use App\Models\UserDepartment;
 use App\Models\WebSocketDialog;
-use App\Models\WebSocketDialogConfig;
 use App\Models\WebSocketDialogMsg;
-use App\Module\Apps;
+use App\Module\AiEmployee\EmployeeReply;
+use App\Module\AiTask\TaskWork;
 use App\Module\Base;
 use App\Module\Doo;
-use App\Module\Ihttp;
-use App\Module\TextExtractor;
-use App\Module\PromptPlaceholder;
 use Carbon\Carbon;
 use Exception;
 use DB;
@@ -125,19 +116,30 @@ class BotReceiveMsgTask extends AbstractTask
             $replyText = $replyMsg->extractMessageContent();
         }
 
-        // 没有提取到指令，则不处理
-        if (empty($sendText) && empty($replyText)) {
-            return;
-        }
-
         // 查询会话
         $dialog = WebSocketDialog::find($msg->dialog_id);
         if (empty($dialog)) {
             return;
         }
 
-        // 推送Webhook
-        $this->handleWebhookRequest($sendText, $replyText, $msg, $dialog, $botUser);
+        // 没有提取到指令，则不处理；群里只 @ AI 员工没写内容时回一句招呼
+        if (empty($sendText) && empty($replyText)) {
+            if ($botUser->isAiBot() && $this->mention && $msg->type === 'text') {
+                EmployeeReply::greet($msg, $dialog, $botUser);
+            }
+            return;
+        }
+
+        if ($botUser->isAiBot()) {
+            // AI 员工：交给它的任务在等回复时先接着做，否则按常规回复
+            if (TaskWork::onReply($msg, $dialog, $botUser)) {
+                return;
+            }
+            EmployeeReply::handle($msg, $dialog, $botUser, (string)$sendText, $replyText, (bool)$this->mention, $this->client);
+        } else {
+            // 推送Webhook
+            $this->handleWebhookRequest($sendText, $replyText, $msg, $dialog, $botUser);
+        }
 
         // 如果不是用户对话，则只处理到这里
         if ($dialog->type !== 'user') {
@@ -417,7 +419,7 @@ class BotReceiveMsgTask extends AbstractTask
 
     /**
      * 处理机器人Webhook请求
-     * 根据机器人类型（AI机器人或用户机器人）发送相应的Webhook请求
+     * 向用户机器人发送Webhook请求
      *
      * @param string $sendText 发送的文本内容
      * @param string $replyText 回复的文本内容
@@ -428,116 +430,17 @@ class BotReceiveMsgTask extends AbstractTask
      */
     private function handleWebhookRequest($sendText, $replyText, WebSocketDialogMsg $msg, WebSocketDialog $dialog, User $botUser)
     {
-        $webhookUrl = null;
-        $userBot = null;
         $extras = ['timestamp' => time()];
 
         try {
-            if ($botUser->isAiBot($type)) {
-                // AI机器人，不处理带有留言的转发消息，因为他要处理那条留言消息
-                if (Base::val($msg->msg, 'forward_data.leave')) {
-                    return;
-                }
-                // 如果是群聊，没有@自己，则不处理
-                if ($dialog->type === 'group' && !$this->mention) {
-                    return;
-                }
-                // 检查客户端版本
-                if (in_array($this->client['platform'], ['win', 'mac', 'web']) && !Base::judgeClientVersion("0.41.11", $this->client['version'])) {
-                    throw new Exception('当前客户端版本低（所需版本≥v0.41.11）。');
-                }
-                // 判断AI应用是否安装
-                if (!Apps::isInstalled('ai')) {
-                    throw new Exception('应用「AI Assistant」未安装');
-                }
-                // 整理机器人参数
-                $setting = Base::setting('aibotSetting');
-                $extras = [
-                    'model_type' => match ($type) {
-                        'qianwen' => 'qwen',
-                        default => $type,
-                    },
-                    'model_name' => $setting[$type . '_model'],
-                    'system_message' => $setting[$type . '_system'],
-                    'api_key' => $setting[$type . '_key'],
-                    'base_url' => $setting[$type . '_base_url'],
-                    'agency' => $setting[$type . '_agency'],
-                    'server_url' => 'http://nginx',
-                ];
-                if ($setting[$type . '_temperature']) {
-                    $extras['temperature'] = floatval($setting[$type . '_temperature']);
-                }
-                if ($msg->msg['model_name']) {
-                    $extras['model_name'] = $msg->msg['model_name'];
-                }
-                // 优先读取模型列表中按模型配置的思考档位（off|low|medium|high）
-                $thinkingEffort = Setting::AIBotModelThinking($setting[$type . '_models'] ?? '', $extras['model_name']);
-                // 兼容旧约定：模型名带 (thinking)/-reasoning 等后缀时，剥离后缀并视为 medium 档
-                if ($thinkingEffort === 'off') {
-                    $thinkPatterns = [
-                        "/^(.+?)(\s+|\s*[_-]\s*)(think|thinking|reasoning)\s*$/",
-                        "/^(.+?)\s*\(\s*(think|thinking|reasoning)\s*\)\s*$/"
-                    ];
-                    $thinkMatch = [];
-                    foreach ($thinkPatterns as $pattern) {
-                        if (preg_match($pattern, $extras['model_name'], $thinkMatch)) {
-                            break;
-                        }
-                    }
-                    if ($thinkMatch && !empty($thinkMatch[1])) {
-                        $extras['model_name'] = $thinkMatch[1];
-                        $thinkingEffort = 'medium';
-                    }
-                }
-                if ($thinkingEffort !== 'off') {
-                    $extras['thinking_effort'] = $thinkingEffort;
-                    $extras['max_tokens'] = 20000;
-                    $extras['thinking'] = 4096; // 兼容旧版插件
-                    $extras['temperature'] = 1.0;
-                }
-                // 设定会话ID
-                if ($dialog->session_id) {
-                    $extras['context_key'] = 'session_' . $dialog->session_id;
-                }
-                // 群聊清理上下文（群聊不使用上下文）
-                if ($dialog->type === 'group') {
-                    $extras['before_clear'] = 1;
-                }
-                if ($type === 'ollama') {
-                    if (empty($extras['base_url'])) {
-                        throw new Exception('机器人未启用。');
-                    }
-                    if (empty($extras['api_key'])) {
-                        $extras['api_key'] = Base::strRandom(6);
-                    }
-                }
-                if (empty($extras['api_key'])) {
-                    throw new Exception('机器人未启用。');
-                }
-                $this->generateSystemPromptForAI($msg->userid, $dialog, $botUser, $extras);
-                // 转换提及格式
-                if ($replyText) {
-                    $sendText = <<<EOF
-                        <quoted_content>
-                        {$replyText}
-                        </quoted_content>
-
-                        上述 quoted_content 标签中的内容为引用。
-
-                        {$sendText}
-                        EOF;
-                }
-                $webhookUrl = "http://nginx/ai/chat";
-            } else {
-                // 用户机器人
-                if ($botUser->isUserBot() && str_starts_with($sendText, '/')) {
-                    // 用户机器人不处理指令类型命令
-                    return;
-                }
-                $userBot = UserBot::whereBotId($botUser->userid)->first();
-                if (!$userBot || !$userBot->shouldDispatchWebhook(UserBot::WEBHOOK_EVENT_MESSAGE)) {
-                    return;
-                }
+            // 用户机器人
+            if ($botUser->isUserBot() && str_starts_with($sendText, '/')) {
+                // 用户机器人不处理指令类型命令
+                return;
+            }
+            $userBot = UserBot::whereBotId($botUser->userid)->first();
+            if (!$userBot || !$userBot->shouldDispatchWebhook(UserBot::WEBHOOK_EVENT_MESSAGE)) {
+                return;
             }
         } catch (\Exception $e) {
             WebSocketDialogMsg::sendMsg(null, $msg->dialog_id, 'template', [
@@ -577,20 +480,7 @@ class BotReceiveMsgTask extends AbstractTask
             ];
         }
 
-        $result = null;
-        if ($userBot) {
-            $result = $userBot->dispatchWebhook(UserBot::WEBHOOK_EVENT_MESSAGE, $data);
-        } else {
-            try {
-                $result = Ihttp::ihttp_post($webhookUrl, $data, 30);
-            } catch (\Throwable $th) {
-                info(Base::array2json([
-                    'webhook_url' => $webhookUrl,
-                    'data' => $data,
-                    'error' => $th->getMessage(),
-                ]));
-            }
-        }
+        $result = $userBot->dispatchWebhook(UserBot::WEBHOOK_EVENT_MESSAGE, $data);
 
         if ($result && isset($result['data'])) {
             $responseData = Base::json2array($result['data']);
@@ -600,135 +490,6 @@ class BotReceiveMsgTask extends AbstractTask
                 ], $botUser->userid, false, false, true);
             }
         }
-    }
-
-    /**
-     * 为AI机器人生成系统提示词
-     * 根据对话类型（用户对话、项目群、任务群、部门群等）生成相应的系统提示词
-     *
-     * @param int|null $userid 用户ID
-     * @param WebSocketDialog $dialog 对话对象
-     * @param User $botUser 机器人用户对象
-     * @param array $extras 额外参数数组，通过引用传递以修改system_message
-     * @return void
-     */
-    private function generateSystemPromptForAI($userid, WebSocketDialog $dialog, User $botUser, array &$extras)
-    {
-        // 用户自定义提示词（私聊场景优先使用）
-        $customPrompt = null;
-        if ($dialog->type === 'user') {
-            $customPrompt = WebSocketDialogConfig::where([
-                'dialog_id' => $dialog->id,
-                'userid' => $userid,
-                'type' => 'ai_prompt',
-            ])->value('value');
-        }
-
-        $prompt = [];
-
-        // 1. 基础角色（自定义提示词优先）
-        if ($customPrompt) {
-            $prompt[] = $customPrompt;
-        } elseif (!empty($extras['system_message'])) {
-            $prompt[] = $extras['system_message'];
-        }
-
-        // 2. 上下文信息
-        $currentTime = Carbon::now()->toDateTimeString();
-        $contextLines = [
-            "您是：{$botUser->nickname}（ID: {$botUser->userid}）",
-            "当前对话ID(dialog_id)：{$dialog->id}",
-            "当前系统时间(now)：{$currentTime}",
-        ];
-
-        if ($dialog->type === 'group') {
-            switch ($dialog->group_type) {
-                case 'project':
-                    $projectInfo = Project::whereDialogId($dialog->id)->first();
-                    if ($projectInfo) {
-                        $contextLines[] = "场景：项目群聊「{$projectInfo->name}」（project_id: {$projectInfo->id}）";
-                    }
-                    break;
-
-                case 'task':
-                    $taskInfo = ProjectTask::with(['content'])->whereDialogId($dialog->id)->first();
-                    if ($taskInfo) {
-                        $contextLines[] = "场景：任务群聊「{$taskInfo->name}」（task_id: {$taskInfo->id}）";
-                    }
-                    break;
-
-                case 'department':
-                    $userDepartment = UserDepartment::whereDialogId($dialog->id)->first();
-                    if ($userDepartment) {
-                        $contextLines[] = "场景：部门群聊「{$userDepartment->name}」";
-                    }
-                    break;
-
-                case 'all':
-                    $contextLines[] = "场景：全体成员群聊";
-                    break;
-            }
-
-            // 3. 聊天历史（仅群聊）
-            $chatHistory = $this->getRecentChatHistory($dialog, 15);
-            if ($chatHistory) {
-                $prompt[] = implode("\n", $contextLines);
-                $prompt[] = "最近的对话记录：\n{$chatHistory}";
-            } else {
-                $prompt[] = implode("\n", $contextLines);
-            }
-        } else {
-            $prompt[] = implode("\n", $contextLines);
-        }
-
-        // 4. 条件性提示块（用户上下文 + 格式指南）
-        $prompt[] = PromptPlaceholder::buildOptionalPrompts($userid, $dialog);
-
-        $extras['system_message'] = implode("\n----\n", array_filter($prompt));
-    }
-
-    /**
-     * 获取最近的聊天记录
-     * @param WebSocketDialog $dialog 对话对象
-     * @param int $limit 获取的聊天记录条数
-     * @return string|null 格式化后的聊天记录字符串，无记录时返回null
-     */
-    private function getRecentChatHistory(WebSocketDialog $dialog, $limit = 10): ?string
-    {
-        // 构建查询条件
-        $conditions = [
-            ['dialog_id', '=', $dialog->id],
-            ['id', '<', $this->msgId],
-        ];
-
-        // 如果有会话ID，添加会话过滤条件
-        if ($dialog->session_id > 0) {
-            $conditions[] = ['session_id', '=', $dialog->session_id];
-        }
-
-        // 查询最近$limit条消息并格式化
-        $chatMessages = WebSocketDialogMsg::with(['user'])
-            ->where($conditions)
-            ->orderByDesc('id')
-            ->take($limit)
-            ->get()
-            ->map(function (WebSocketDialogMsg $message) {
-                $userName = $message->user?->nickname ?? '未知用户';
-                $content = $message->extractMessageContent(500);
-                if (!$content) {
-                    return null;
-                }
-                // 使用XML标签格式，确保AI能清晰识别边界
-                // 对用户名进行HTML转义，防止特殊字符破坏格式
-                $safeUserName = htmlspecialchars($userName, ENT_QUOTES, 'UTF-8');
-                return "<message userid=\"{$message->userid}\" nickname=\"{$safeUserName}\">\n{$content}\n</message>";
-            })
-            ->reverse() // 反转集合，让时间顺序正确（最早的在前）
-            ->filter() // 过滤掉空内容的消息
-            ->values() // 重新索引数组
-            ->toArray();
-
-        return empty($chatMessages) ? null : implode("\n", $chatMessages);
     }
 
     /**
