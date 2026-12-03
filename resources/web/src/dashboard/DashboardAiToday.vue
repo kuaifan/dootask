@@ -5,9 +5,9 @@
  * - 今天没事：一行提示；简报关着：介绍 + 「开启晨间简报」（暂停了全部的一并恢复）
  * - 收起后当天不再出现；没装 AI、没开主动消息、非工作日、简报还没发时不显示
  */
-import {computed, onMounted, ref, watch} from 'vue'
+import {computed, ref} from 'vue'
 import {Sparkles, X} from 'lucide-vue-next'
-import {loadProactiveToday, toggleProactive, type ProactiveToday} from '@/ai/proactive'
+import {toggleProactive} from '@/ai/proactive'
 import {toastApiError} from '@/api/feedback'
 import {windowState} from '@/app/window-state'
 import {$L} from '@/i18n'
@@ -15,31 +15,15 @@ import {runCommand} from '@/shell/commands'
 import DooButton from '@/ui/DooButton.vue'
 import DooIcon from '@/ui/DooIcon.vue'
 import {toast} from '@/ui/toast'
-import type {Dayjs} from '@/utils/dayjs'
+import {aiToday, refreshAiToday} from './ai-today'
 import {closeAiToday, dashboardPrefs} from './preferences'
 
-const {now} = defineProps<{
-    now: Dayjs
-}>()
-
-const today = ref<ProactiveToday>({state: 'hidden'})
 const enabling = ref(false)
 
-async function load() {
-    try {
-        today.value = await loadProactiveToday()
-    } catch {
-        today.value = {state: 'hidden'}
-    }
-}
-
-onMounted(load)
-watch(() => now.format('YYYY-MM-DD HH'), load)
-
-const visible = computed(() => today.value.state !== 'hidden' && !dashboardPrefs.aiTodayClosed)
+const visible = computed(() => aiToday.value.state !== 'hidden' && !dashboardPrefs.aiTodayClosed)
 
 const chips = computed(() => {
-    const counts = today.value.counts
+    const counts = aiToday.value.counts
     if (!counts) {
         return []
     }
@@ -52,7 +36,7 @@ const chips = computed(() => {
 })
 
 function locate() {
-    const {dialog_id: dialogId, msg_id: msgId} = today.value
+    const {dialog_id: dialogId, msg_id: msgId} = aiToday.value
     if (dialogId && msgId) {
         runCommand('dialog.locate', {dialogId, msgId})
     }
@@ -66,7 +50,7 @@ async function enable() {
             await toggleProactive('all', true)
         }
         toast.success($L('已开启，工作日早上 9 点会收到晨间简报'))
-        await load()
+        await refreshAiToday(true)
     } catch (error) {
         toastApiError(error)
     } finally {
@@ -86,14 +70,14 @@ async function enable() {
         </span>
         <div class="min-w-0 flex-1">
             <div class="text-xs text-text-3">{{ $L('AI 今日') }}</div>
-            <template v-if="today.state === 'sent'">
-                <div class="mt-1 text-sm font-medium text-text">{{ today.headline }}</div>
+            <template v-if="aiToday.state === 'sent'">
+                <div class="mt-1 text-sm font-medium text-text">{{ aiToday.headline }}</div>
                 <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                     <span v-for="chip in chips" :key="chip.text" :class="chip.tone">{{ chip.text }}</span>
                     <DooButton size="small" type="primary" class="ml-auto translate-x-8" @click="locate">{{ $L('去处理') }}</DooButton>
                 </div>
             </template>
-            <div v-else-if="today.state === 'empty'" class="mt-1 text-sm text-text">{{ $L('今天没有需要特别注意的事') }}</div>
+            <div v-else-if="aiToday.state === 'empty'" class="mt-1 text-sm text-text">{{ $L('今天没有需要特别注意的事') }}</div>
             <template v-else>
                 <div class="mt-1 text-sm text-text-2">{{ $L('每个工作日早上，AI 助手把今天到期的任务、@你的消息和没完成的待办整理好私聊发给你。') }}</div>
                 <div class="mt-2 flex justify-end">

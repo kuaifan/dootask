@@ -6,7 +6,7 @@
  * - 管理员进入 1.5 秒后查一次授权异常，顶部提示，点击去授权设置
  * - 离开页面时放掉刚勾完成、暂留原位的任务
  */
-import {computed, onActivated, onDeactivated, ref, useTemplateRef, watch} from 'vue'
+import {computed, onActivated, onDeactivated, onMounted, ref, useTemplateRef, watch} from 'vue'
 import {useIntervalFn} from '@vueuse/core'
 import {Funnel, LoaderCircle} from 'lucide-vue-next'
 import {get} from '@/api/client'
@@ -22,6 +22,7 @@ import {serverNow} from '@/system/server-time'
 import {useTaskStore} from '@/task/store'
 import type {DropdownEntry} from '@/ui/dropdown'
 import {useUserStore} from '@/user/store'
+import {refreshAiToday} from './ai-today'
 import DashboardAiToday from './DashboardAiToday.vue'
 import DashboardHeader from './DashboardHeader.vue'
 import DashboardList from './DashboardList.vue'
@@ -93,7 +94,16 @@ watch(running, value => {
     loadLicense()
 }, {immediate: true})
 
-onActivated(() => active.value = true)
+onMounted(() => void refreshAiToday())
+watch(() => now.value.format('YYYY-MM-DD HH'), () => void refreshAiToday(true))
+
+onActivated(() => {
+    const reactivated = !active.value
+    active.value = true
+    if (reactivated) {
+        void refreshAiToday(true)
+    }
+})
 onDeactivated(() => {
     active.value = false
     taskStore.releaseCompleted()
@@ -135,7 +145,7 @@ onDeactivated(() => {
                     </span>
                 </template>
             </DashboardHeader>
-            <DashboardAiToday v-if="view !== 'team'" :now="now" />
+            <DashboardAiToday v-if="view !== 'team'" />
             <!-- 列表 / 四象限 / 部门总览互相切换时保活（部门总览保留列表缓存和展开状态） -->
             <KeepAlive>
                 <DashboardTeam v-if="view === 'team'" :now="now" />

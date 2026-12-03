@@ -5,6 +5,7 @@
  */
 import '@/api/incremental'
 import '@/calendar/preferences'
+import '@/dashboard/ai-today'
 import '@/dashboard/preferences'
 import '@/dialog/drafts'
 import '@/dialog/messages'
