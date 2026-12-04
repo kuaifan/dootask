@@ -1,0 +1,1 @@
+function e(e,t){return e.flatMap(e=>{let n=new Map;for(let r of t){if(!r.task_user?.some(t=>t.owner&&t.userid===e))continue;let t=n.get(r.project_id);t||(t={project_id:r.project_id,project_name:r.project_name,list:[]},n.set(r.project_id,t)),t.list.push(r)}return n.size>0?[{userid:e,projects:[...n.values()]}]:[]})}export{e as t};

@@ -1,0 +1,1 @@
+import{k as e}from"./reactivity.esm-bundler-Ct9YUmTj.js";import{r as t}from"./dist-W0TMivtW.js";function n(n){let r=t=>t instanceof Node&&!!e(n)?.contains(t);t(window,`focusout`,e=>{r(e.relatedTarget)&&!r(e.target)&&e.stopImmediatePropagation()},{capture:!0}),t(n,`focusin`,e=>e.stopPropagation())}export{n as t};

@@ -1,0 +1,1 @@
+function e(e){try{return new URL(e).hostname===`localhost`}catch{return!1}}export{e as t};

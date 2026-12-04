@@ -1,0 +1,1 @@
+import{H as e,S as t,m as n}from"./runtime-core.esm-bundler-DnL-LVUn.js";var r=t({__name:`PreloadPage`,setup(t){return(t,r)=>(e(),n(`div`))}});export{r as default};

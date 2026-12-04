@@ -1,0 +1,1 @@
+function e(e,t){let n=e.getBoundingClientRect(),{left:r,right:i}=t.getBoundingClientRect();r<n.left?e.scrollLeft-=n.left-r:i>n.right&&(e.scrollLeft+=Math.min(i-n.right,r-n.left))}export{e as t};

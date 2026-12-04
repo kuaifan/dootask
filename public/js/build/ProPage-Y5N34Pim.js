@@ -1,0 +1,1 @@
+import{H as e,S as t,m as n}from"./runtime-core.esm-bundler-DnL-LVUn.js";import{c as r,o as i}from"./i18n-GdUWFx9a.js";var a=t({__name:`ProPage`,setup(t){return window.location.href=r(`../site/${i.startsWith(`zh`)?`zh`:`en`}/price.html`),(t,r)=>(e(),n(`div`))}});export{a as default};

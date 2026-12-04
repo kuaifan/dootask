@@ -1,0 +1,1 @@
+import{i as e}from"./rolldown-runtime-COiEfhsA.js";import{t}from"./dayjs.min-C79hm5sx.js";import{t as n}from"./customParseFormat-cWCsB8y9.js";var r=e(t()),i=e(n());r.default.extend(i.default);export{r as t};

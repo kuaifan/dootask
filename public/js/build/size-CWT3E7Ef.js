@@ -1,0 +1,1 @@
+var e=[`B`,`KB`,`MB`,`GB`,`TB`,`PB`];function t(t){if(!(t>0))return`0 B`;let n=Math.min(Math.floor(Math.log(t)/Math.log(1024)),e.length-1);return`${(t/1024**n).toFixed(2)} ${e[n]}`}export{t};

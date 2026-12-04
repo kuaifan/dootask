@@ -1,0 +1,1 @@
+import{g as e}from"./reactivity.esm-bundler-Ct9YUmTj.js";var t=e(new Map);function n(e,n){n&&t.set(e,n)}function r(e){return t.get(e)??``}export{n,r as t};
