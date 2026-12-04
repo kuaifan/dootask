@@ -69,6 +69,8 @@ msg() {
             "安装依赖失败，请重试！") out="Failed to install dependencies, please retry!" ;;
             "生成密钥失败") out="Failed to generate app key" ;;
             "数据库迁移失败") out="Database migration failed" ;;
+            "启动PHP容器失败") out="Failed to start PHP container" ;;
+            "启动服务失败") out="Failed to start services" ;;
             "安装完成") out="Installation complete" ;;
             "请先执行安装命令") out="Please run the install command first" ;;
             "检测到本地修改，是否强制更新？[Y/n]") out="Local changes detected. Force update? [Y/n]" ;;
@@ -87,6 +89,16 @@ msg() {
             "重启服务失败") out="Failed to restart services" ;;
             "检测到本地修改，已中止在线更新，请在服务器处理后重试") out="Local changes detected, online update aborted. Please resolve them on the server and retry" ;;
             "服务未能在规定时间内恢复") out="Services did not recover in time" ;;
+            "未能识别当前分支，请先切换到有效分支或指定 --branch 参数") out="Unable to determine current branch, please switch to a valid branch or pass --branch" ;;
+            "正在检查并预拉取目标版本镜像...") out="Checking and pre-pulling target Docker images..." ;;
+            "正在拉取镜像 (*)...") out="Pulling image (*)..." ;;
+            "拉取镜像 (*) 失败") out="Failed to pull image (*)" ;;
+            "获取目标版本 docker-compose.yml 失败") out="Failed to read target docker-compose.yml" ;;
+            "解析目标版本镜像列表失败") out="Failed to resolve target Docker images" ;;
+            "依赖安装失败，已自动回滚代码至 (*)") out="Dependency install failed, code rolled back to (*)" ;;
+            "本地代码无法快进合并，请检查提交历史或使用 --force 参数") out="Cannot fast-forward local branch, please check git history or use --force" ;;
+            "备份数据库失败（备份文件为空）") out="Database backup failed (empty backup file)" ;;
+            "清理框架缓存失败") out="Failed to clear framework cache" ;;
             "更新完成") out="Update complete" ;;
             "警告：此操作将永久删除以下内容：") out="WARNING: This will permanently delete:" ;;
             "- 数据库") out="- Database" ;;
@@ -311,6 +323,19 @@ permission_fix() {
     fi
 }
 
+# 升级后的轻量只读权限补齐（不动大体积 public/uploads 属主，确保 Nginx 与 AI 知识库可读）
+permission_fix_update() {
+    chmod 755 "${WORK_DIR}" 2>/dev/null || true
+    if [[ -d "${WORK_DIR}/public" ]]; then
+        find "${WORK_DIR}/public" -path "${WORK_DIR}/public/uploads" -prune -o -type f -exec chmod a+r {} + 2>/dev/null || true
+    fi
+    local kb_path="${WORK_DIR}/resources/ai-kb"
+    if [[ -d "${kb_path}" ]]; then
+        find "${kb_path}" -type d -exec chmod a+rx {} + 2>/dev/null || true
+        find "${kb_path}" -type f -exec chmod a+r {} + 2>/dev/null || true
+    fi
+}
+
 # 检查docker、docker-compose
 check_docker() {
     docker --version &> /dev/null
@@ -361,11 +386,12 @@ docker_name() {
 # 等待 php 容器健康（最多约 90s）
 wait_php_healthy() {
     local name st wait=0
-    name="$(docker_name php)"
-    [ -z "$name" ] && return 0
     while [ $wait -lt 90 ]; do
-        st="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null)"
-        { [ "$st" = "healthy" ] || [ "$st" = "running" ]; } && return 0
+        name="$(docker_name php)"
+        if [ -n "$name" ]; then
+            st="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null)"
+            { [ "$st" = "healthy" ] || [ "$st" = "running" ]; } && return 0
+        fi
         sleep 3
         wait=$((wait + 3))
     done
@@ -487,10 +513,23 @@ mysql_snapshot() {
         username=$(env_get DB_USERNAME)
         password=$(env_get DB_PASSWORD)
         # 备份数据库
-        mkdir -p ${WORK_DIR}/docker/mysql/backup
+        mkdir -p "${WORK_DIR}/docker/mysql/backup"
         filename="${WORK_DIR}/docker/mysql/backup/${database}_$(date "+%Y%m%d%H%M%S").sql.gz"
-        container_exec mariadb "exec mysqldump --databases $database -u${username} -p${password}" | gzip > $filename
-        judge "$(msg '备份数据库')"
+        container_exec mariadb "exec mysqldump --databases $database -u${username} -p${password}" | gzip > "$filename"
+        local dump_status="${PIPESTATUS[0]}"
+        local gzip_status="${PIPESTATUS[1]}"
+        if [[ "$dump_status" -ne 0 ]] || [[ "$gzip_status" -ne 0 ]]; then
+            rm -f "$filename"
+            error "$(msg '(*) 失败' "$(msg '备份数据库')")"
+            exit 1
+        fi
+        if [ ! -s "$filename" ] || ! gzip -t "$filename" 2>/dev/null || ! gzip -dc "$filename" 2>/dev/null | head -c 1 | grep -q .; then
+            rm -f "$filename"
+            error "$(msg '备份数据库失败（备份文件为空）')"
+            exit 1
+        fi
+        success "$(msg '(*) 完成' "$(msg '备份数据库')")"
+        sleep 1
         [ -f "$filename" ] && echo "$(msg '备份文件：(*)' "$filename")"
     elif [ "$1" = "recovery" ]; then
         database=$(env_get DB_DATABASE)
@@ -887,10 +926,10 @@ handle_install() {
     fi
 
     # 启动PHP容器
-    $COMPOSE up php -d
+    exec_judge "$COMPOSE up php -d" "$(msg '启动PHP容器失败')"
 
     # 安装PHP依赖
-    exec_judge "container_exec php 'composer install --optimize-autoloader'" "$(msg '安装依赖失败')"
+    exec_judge "container_exec php 'composer install --optimize-autoloader --no-interaction'" "$(msg '安装依赖失败')"
 
     # 最终检查
     if [ ! -f "${WORK_DIR}/vendor/autoload.php" ]; then
@@ -908,14 +947,11 @@ handle_install() {
     switch_debug "false"
 
     # 数据库迁移
-    exec_judge "container_exec php 'php artisan migrate --seed'" "$(msg '数据库迁移失败')"
+    exec_judge "container_exec php 'php artisan migrate --seed --force'" "$(msg '数据库迁移失败')"
 
-    # 启动所有容器
-    $COMPOSE up -d --remove-orphans
-
-    # 兜底拉起 nginx（避免首启时序竞态）
-    wait_php_healthy
-    [ -z "$(docker_name nginx)" ] && $COMPOSE up -d --remove-orphans
+    # 等待 php 健康后再拉起 nginx 等其余容器（避免首启竞态与 25s depends_on 超时，失败即中止不假成功）
+    exec_judge "wait_php_healthy" "$(msg '服务未能在规定时间内恢复')"
+    exec_judge "$COMPOSE up -d --remove-orphans" "$(msg '启动服务失败')"
 
     success "$(msg '安装完成')"
     echo -e "$(msg '地址'): http://${GreenBG}127.0.0.1:$(env_get APP_PORT)${Font}"
@@ -941,6 +977,7 @@ json_str() {
 # 在线更新状态文件（仅 --non-interactive 模式写入，供 Web 端轮询进度）
 UPDATE_STATE_FILE=""
 UPDATE_LAST_ERROR=""
+UPDATE_TMP_COMPOSE=""
 US_STATUS=""
 US_STAGE=""
 US_FROM_VERSION=""
@@ -968,8 +1005,12 @@ update_stage() {
     update_state_write
 }
 
-# 异常退出时（exec_judge 失败 exit 1 等）标记失败
-update_state_exit() {
+# 退出清理：删除临时 compose 文件；若在线更新中途异常退出则标记失败
+update_cleanup_exit() {
+    if [[ -n "$UPDATE_TMP_COMPOSE" ]]; then
+        rm -f "$UPDATE_TMP_COMPOSE"
+        UPDATE_TMP_COMPOSE=""
+    fi
     if [[ "$US_STATUS" == "running" ]]; then
         US_STATUS="failed"
         US_ERROR="${UPDATE_LAST_ERROR:-unknown error}"
@@ -987,13 +1028,47 @@ update_state_init() {
     US_FROM_VERSION="$(pkg_version < "${WORK_DIR}/package.json")"
     git_trust_workdir
     US_FROM_COMMIT="$(git rev-parse HEAD 2>/dev/null)"
-    trap update_state_exit EXIT
     update_stage "preparing"
+}
+
+# 解析指定分支对应的 git remote（未显式配置时默认 origin）
+git_branch_remote() {
+    local branch="$1"
+    local remote
+    remote="$(git config --get "branch.${branch}.remote" 2>/dev/null || true)"
+    echo "${remote:-origin}"
+}
+
+# 根据目标 docker-compose.yml 预拉取本地缺失的 Docker 镜像（不改工作区、不停现有容器）
+prepull_compose_images() {
+    local compose_file="$1"
+    local compose_args=(-f "$compose_file" --project-directory "${WORK_DIR}")
+    if [ -f "${WORK_DIR}/.env" ]; then
+        compose_args+=(--env-file "${WORK_DIR}/.env")
+    fi
+    echo "$(msg '正在检查并预拉取目标版本镜像...')"
+    local images
+    if ! images="$($COMPOSE "${compose_args[@]}" config --images 2>/dev/null | awk 'NF' | sort -u)"; then
+        error "$(msg '解析目标版本镜像列表失败')"
+        exit 1
+    fi
+    local image
+    while IFS= read -r image; do
+        [ -z "$image" ] && continue
+        if docker image inspect "$image" >/dev/null 2>&1; then
+            continue
+        fi
+        echo "$(msg '正在拉取镜像 (*)...' "$image")"
+        if ! docker pull "$image"; then
+            error "$(msg '拉取镜像 (*) 失败' "$image")"
+            exit 1
+        fi
+    done <<< "$images"
 }
 
 # 检查更新（只读：仅 git fetch，不改动工作区），结果以 JSON 输出到 stdout
 update_check_json() {
-    local reason="" branch="" current="" latest="" behind=0 local_changes=false db_changes=false changelog=""
+    local reason="" branch="" remote="" current="" latest="" behind=0 local_changes=false db_changes=false changelog=""
     current="$(pkg_version < "${WORK_DIR}/package.json")"
     if [ ! -f "${WORK_DIR}/vendor/autoload.php" ]; then
         reason="not_installed"
@@ -1004,21 +1079,24 @@ update_check_json() {
         branch="$(git symbolic-ref --short -q HEAD)"
         if [ -z "$branch" ]; then
             reason="detached_head"
-        elif ! git fetch origin "$branch" &> /dev/null; then
-            reason="fetch_failed"
         else
-            latest="$(git show "origin/${branch}:package.json" 2>/dev/null | pkg_version)"
-            behind="$(git rev-list --count "HEAD..origin/${branch}" 2>/dev/null || echo 0)"
-            if ! git diff --quiet || ! git diff --cached --quiet; then
-                local_changes=true
+            remote="$(git_branch_remote "$branch")"
+            if ! git fetch --no-tags "$remote" "+refs/heads/${branch}:refs/remotes/${remote}/${branch}" &> /dev/null; then
+                reason="fetch_failed"
+            else
+                latest="$(git show "${remote}/${branch}:package.json" 2>/dev/null | pkg_version)"
+                behind="$(git rev-list --count "HEAD..${remote}/${branch}" 2>/dev/null || echo 0)"
+                if ! git diff --quiet || ! git diff --cached --quiet; then
+                    local_changes=true
+                fi
+                if [ -n "$(git diff --name-only "HEAD...${remote}/${branch}" -- database/ 2>/dev/null)" ]; then
+                    db_changes=true
+                fi
+                # 截取远端 CHANGELOG 中比当前版本新的段落
+                changelog="$(git show "${remote}/${branch}:CHANGELOG.md" 2>/dev/null \
+                    | awk -v v="## [${current}]" 'index($0, v) == 1 { exit } /^## \[/ { started = 1 } started { print }' \
+                    | base64 | tr -d '\n')"
             fi
-            if [ -n "$(git diff --name-only "HEAD...origin/${branch}" -- database/ 2>/dev/null)" ]; then
-                db_changes=true
-            fi
-            # 截取远端 CHANGELOG 中比当前版本新的段落
-            changelog="$(git show "origin/${branch}:CHANGELOG.md" 2>/dev/null \
-                | awk -v v="## [${current}]" 'index($0, v) == 1 { exit } /^## \[/ { started = 1 } started { print }' \
-                | base64 | tr -d '\n')"
         fi
     fi
     printf '{"supported":%s,"reason":"%s","branch":"%s","current_version":"%s","latest_version":"%s","behind":%d,"has_local_changes":%s,"has_db_changes":%s,"changelog_base64":"%s"}\n' \
@@ -1047,6 +1125,8 @@ handle_update() {
         return 0
     fi
 
+    trap update_cleanup_exit EXIT
+
     if [[ "$online_update" == "yes" ]]; then
         # 在线更新只允许更新当前分支：不切分支、不强制覆盖、不走本地模式
         target_branch=""
@@ -1065,6 +1145,8 @@ handle_update() {
     if [ -z "$(docker_name php)" ]; then
         $COMPOSE start php
     fi
+
+    local prev_branch="" prev_commit="" can_rollback_code="no"
 
     if [[ -z "$is_local" ]]; then
         git_trust_workdir
@@ -1090,30 +1172,39 @@ handle_update() {
             fi
         fi
 
-        # 远程更新模式
-        update_stage "fetching"
-        exec_judge "git fetch --all" "$(msg '获取远程更新失败')"
-
-        # 确定目标分支
-        if [[ -n "$target_branch" ]]; then
-            current_branch="$target_branch"
-            if ! git config --get "branch.${current_branch}.remote" | grep -q "origin"; then
-                exec_judge "git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'" "$(msg '设置远程Fetch配置失败')"
-            fi
-            if ! git show-ref --verify --quiet refs/heads/${current_branch}; then
-                exec_judge "git fetch origin ${current_branch}:${current_branch}" "$(msg '获取远程分支 (*) 失败' "$current_branch")"
-            fi
-            if [[ "$force_update" == "yes" ]]; then
-                exec_judge "git checkout -f ${current_branch}" "$(msg '切换分支到 (*) 失败' "$current_branch")"
-            else
-                exec_judge "git checkout ${current_branch}" "$(msg '切换分支到 (*) 失败' "$current_branch")"
-            fi
-        else
-            current_branch=$(git branch | sed -n -e 's/^\* \(.*\)/\1/p')
+        prev_branch="$(git symbolic-ref --short -q HEAD 2>/dev/null || true)"
+        prev_commit="$(git rev-parse HEAD 2>/dev/null || true)"
+        if [[ "$force_update" != "yes" ]] && [[ -n "$prev_commit" ]]; then
+            can_rollback_code="yes"
         fi
 
-        # 检查数据库迁移变动
-        db_changes=$(git diff --name-only HEAD..origin/${current_branch} 2>/dev/null | grep -E "^database/" || true)
+        # 确定目标分支与对应 remote（不写死 pro 或 origin）
+        local current_branch="${target_branch:-$prev_branch}"
+        if [[ -z "$current_branch" ]]; then
+            error "$(msg '未能识别当前分支，请先切换到有效分支或指定 --branch 参数')"
+            exit 1
+        fi
+        local remote_name
+        remote_name="$(git_branch_remote "$current_branch")"
+
+        # 阶段 1：仅拉取目标分支增量提交，不拉全量分支与 tag（零破坏）
+        update_stage "fetching"
+        exec_judge "git fetch --no-tags '${remote_name}' '+refs/heads/${current_branch}:refs/remotes/${remote_name}/${current_branch}'" "$(msg '获取远程更新失败')"
+
+        # 阶段 2：在改动工作区和容器之前，先按目标版本 docker-compose.yml 预拉本地缺失的镜像（零破坏）
+        update_stage "pulling_images"
+        UPDATE_TMP_COMPOSE="$(mktemp /tmp/dootask-compose-XXXXXX.yml)"
+        if ! git show "${remote_name}/${current_branch}:docker-compose.yml" > "$UPDATE_TMP_COMPOSE" 2>/dev/null || [ ! -s "$UPDATE_TMP_COMPOSE" ]; then
+            error "$(msg '获取目标版本 docker-compose.yml 失败')"
+            exit 1
+        fi
+        prepull_compose_images "$UPDATE_TMP_COMPOSE"
+        rm -f "$UPDATE_TMP_COMPOSE"
+        UPDATE_TMP_COMPOSE=""
+
+        # 阶段 3：检查数据库迁移变动并备份数据库
+        local db_changes
+        db_changes=$(git diff --name-only "HEAD..${remote_name}/${current_branch}" -- database/ 2>/dev/null || true)
         if [[ -n "$db_changes" ]] || [[ "$online_update" == "yes" ]]; then
             # 在线更新无人值守，无论是否有迁移都先备份
             update_stage "backup"
@@ -1126,53 +1217,73 @@ handle_update() {
             US_BACKUP="${filename#${WORK_DIR}/}"
         fi
 
-        # 更新代码
+        # 阶段 4：本地切换并更新代码（不再二次联网）
         update_stage "pulling"
+        if [[ -n "$target_branch" ]] && [[ "$target_branch" != "$prev_branch" ]]; then
+            if git show-ref --verify --quiet "refs/heads/${current_branch}"; then
+                if [[ "$force_update" == "yes" ]]; then
+                    exec_judge "git checkout -f '${current_branch}'" "$(msg '切换分支到 (*) 失败' "$current_branch")"
+                else
+                    exec_judge "git checkout '${current_branch}'" "$(msg '切换分支到 (*) 失败' "$current_branch")"
+                fi
+            else
+                if [[ "$force_update" == "yes" ]]; then
+                    exec_judge "git checkout -f -b '${current_branch}' --track '${remote_name}/${current_branch}'" "$(msg '切换分支到 (*) 失败' "$current_branch")"
+                else
+                    exec_judge "git checkout -b '${current_branch}' --track '${remote_name}/${current_branch}'" "$(msg '切换分支到 (*) 失败' "$current_branch")"
+                fi
+            fi
+        fi
+
         if [[ "$force_update" == "yes" ]]; then
-            exec_judge "git reset --hard origin/${current_branch}" "$(msg '强制更新代码失败')"
+            exec_judge "git reset --hard '${remote_name}/${current_branch}'" "$(msg '强制更新代码失败')"
         else
-            exec_judge "git pull --ff-only origin ${current_branch}" "$(msg '代码拉取失败，可能存在冲突，请使用 --force 参数')"
+            exec_judge "git merge --ff-only '${remote_name}/${current_branch}'" "$(msg '本地代码无法快进合并，请检查提交历史或使用 --force 参数')"
         fi
 
         US_TO_VERSION="$(pkg_version < "${WORK_DIR}/package.json")"
         US_TO_COMMIT="$(git rev-parse HEAD 2>/dev/null)"
 
-        # 更新依赖
+        # 阶段 5：更新 PHP 依赖（此时新版 php 镜像已在本地；若失败且数据库尚未迁移则自动回滚代码）
         update_stage "composer"
-        exec_judge "container_run php 'composer install --optimize-autoloader'" "$(msg '更新PHP依赖失败')"
+        if ! container_run php 'composer install --optimize-autoloader --no-interaction'; then
+            if [[ "$can_rollback_code" == "yes" ]]; then
+                if [[ -n "$prev_branch" ]]; then
+                    git checkout -f "$prev_branch" &> /dev/null || true
+                fi
+                git reset --hard "$prev_commit" &> /dev/null || true
+                error "$(msg '依赖安装失败，已自动回滚代码至 (*)' "${prev_commit:0:12}")"
+            else
+                error "$(msg '更新PHP依赖失败')"
+            fi
+            exit 1
+        fi
     else
-        # 本地更新模式
+        # 本地更新模式：同样先预拉缺失镜像再备份
+        update_stage "pulling_images"
+        prepull_compose_images "${WORK_DIR}/docker-compose.yml"
+        update_stage "backup"
         echo "$(msg '执行数据库备份...')"
         exec_judge "mysql_snapshot backup" "$(msg '数据库备份失败')" "$(msg '数据库备份完成')"
     fi
 
-    # 数据库迁移
+    # 阶段 6：数据库迁移 + 清理框架静态缓存（保留 Redis 业务缓存）+ 补齐只读权限
     update_stage "migrating"
-    exec_judge "container_run php 'php artisan migrate'" "$(msg '数据库迁移失败')"
+    exec_judge "container_run php 'php artisan migrate --force'" "$(msg '数据库迁移失败')"
+    exec_judge "container_run php 'php artisan optimize:clear --except=cache'" "$(msg '清理框架缓存失败')"
+    permission_fix_update
 
-    # 停止服务
+    # 阶段 7：先重建 php（不与 nginx 同步重建，避免低配机触发 25s depends_on 健康检查超时）
     update_stage "restarting"
-    $COMPOSE stop php nginx &> /dev/null
-    $COMPOSE rm -f php nginx &> /dev/null
+    exec_judge "$COMPOSE up -d --remove-orphans --force-recreate php" "$(msg '重启服务失败')"
 
-    # 启动服务
-    $COMPOSE up -d --remove-orphans
-    if [[ 0 -ne $? ]]; then
-        $COMPOSE down --remove-orphans
-        exec_judge "$COMPOSE up -d" "$(msg '重启服务失败')"
-    fi
-    
-    # 兜底拉起 nginx（避免首启时序竞态）
+    # 阶段 8：等待 php 健康后再重建 nginx 与拉起其余服务（命令行与在线更新统一强校验，绝不假成功）
     update_stage "verifying"
-    local php_healthy="yes"
-    wait_php_healthy || php_healthy=""
-    [ -z "$(docker_name nginx)" ] && $COMPOSE up -d --remove-orphans
+    exec_judge "wait_php_healthy" "$(msg '服务未能在规定时间内恢复')"
+    exec_judge "$COMPOSE up -d --remove-orphans --force-recreate nginx" "$(msg '重启服务失败')"
+    exec_judge "$COMPOSE up -d --remove-orphans" "$(msg '重启服务失败')"
 
     env_set UPDATE_TIME "$(date +%s)"
-    if [[ "$online_update" == "yes" ]] && [[ -z "$php_healthy" ]]; then
-        error "$(msg '服务未能在规定时间内恢复')"
-        exit 1
-    fi
     if [[ "$online_update" == "yes" ]]; then
         US_STATUS="success"
         US_FINISHED=$(date +%s)

@@ -1,11 +1,21 @@
 import {describe, expect, it, vi} from 'vitest'
-import {rollbackCommand, stageState, taskDuration} from './system-update'
+import {rollbackCommand, stageLabel, stageState, taskDuration, UPDATE_STAGES} from './system-update'
 
 vi.mock('@/i18n', () => ({$L: (text: string, ...args: unknown[]) => args.reduce<string>((s, arg) => s.replace('(*)', String(arg)), text)}))
 
 describe('系统更新进度', () => {
     it('阶段状态：之前完成、当前进行或失败、之后等待', () => {
+        expect(UPDATE_STAGES).toContain('pulling_images')
+        expect(stageLabel('pulling_images')).toBe('拉取镜像')
+
+        const imageTask = {status: 'running' as const, stage: 'pulling_images'}
+        expect(stageState('fetching', imageTask)).toBe('finish')
+        expect(stageState('pulling_images', imageTask)).toBe('process')
+        expect(stageState('backup', imageTask)).toBe('wait')
+        expect(stageState('pulling_images', {...imageTask, status: 'failed'})).toBe('error')
+
         const task = {status: 'running' as const, stage: 'pulling'}
+        expect(stageState('pulling_images', task)).toBe('finish')
         expect(stageState('backup', task)).toBe('finish')
         expect(stageState('pulling', task)).toBe('process')
         expect(stageState('composer', task)).toBe('wait')

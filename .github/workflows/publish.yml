@@ -35,8 +35,18 @@ jobs:
             echo "should_release=true" >> $GITHUB_OUTPUT
           fi
 
+  tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
+  deployment-regression:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deployment-regression.yml
+
   create-release:
-    needs: check-version
+    needs: [ check-version, tests, deployment-regression ]
     if: needs.check-version.outputs.should_release == 'true'
     permissions:
       contents: write

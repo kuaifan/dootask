@@ -1,8 +1,10 @@
 name: Tests
 
 on:
+  workflow_call:
+  workflow_dispatch:
   push:
-    branches: [pro, master, dev]
+    branches: [master, dev]
   pull_request:
 
 jobs:

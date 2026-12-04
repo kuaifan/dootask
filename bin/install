@@ -227,14 +227,14 @@ do_fresh_install() {
     fi
     success "$(msg '代码克隆完成')"
     info "$(msg '执行安装 ...')"
-    run_cmd ./cmd install
+    run_cmd ./cmd install || exit $?
     success "$(msg 'DooTask 安装完成')"
 }
 
 # ---------- 动作：续装 ----------
 do_install() {
     info "$(msg '检测到已克隆但尚未安装，执行安装 ...')"
-    run_cmd ./cmd install
+    run_cmd ./cmd install || exit $?
     success "$(msg 'DooTask 安装完成')"
 }
 
@@ -266,12 +266,18 @@ do_upgrade() {
     # 从 raw 取「线上最新 cmd」到临时文件执行：不碰本地 .git、不依赖磁盘旧 cmd，
     # 真正的 git pull / 装依赖 / 迁移 / 重启由这份最新 cmd 完成，一次到位。
     local tmp; tmp="$(mktemp)"
+    trap 'rm -f "${tmp:-}"' EXIT
     if ! fetch_raw "$branch" cmd > "$tmp" || [ ! -s "$tmp" ]; then
         rm -f "$tmp"; die "$(msg '获取最新 cmd 失败，请检查网络后重试')"
     fi
     info "$(msg '开始升级 ...')"
-    run_cmd "$tmp" update
+    local rc=0
+    run_cmd "$tmp" update || rc=$?
     rm -f "$tmp"
+    trap - EXIT
+    if [ "$rc" -ne 0 ]; then
+        exit "$rc"
+    fi
     success "$(msg 'DooTask 升级完成')"
 }
 

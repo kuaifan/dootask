@@ -21,7 +21,7 @@ negative:
   - ./cmd update 会自动备份数据库到 docker/mysql/backup/，失败可还原
   - 本地有未提交改动时 update 会停下来，不强制覆盖
   - 不要直接 git pull + composer install，绕过 cmd 会漏掉迁移和重启
-last_verified: v1.7.90
+last_verified: v1.11.0
 ---
 
 # 升级 DooTask 失败 / cmd update 报错
@@ -30,7 +30,7 @@ last_verified: v1.7.90
 跑 `sudo ./cmd update` 中途失败：拉代码冲突、composer 装不上、migrate 报错、升级完容器起不来。
 
 ## 升级做了什么
-`./cmd update` 串行执行：git pull → 备份数据库到 `docker/mysql/backup/` → `composer install` → `artisan migrate` → 重启 Swoole。本地有改动会停下。
+`./cmd update` 串行执行：单分支 `git fetch` → 预拉取缺失的 Docker 镜像 → 备份数据库到 `docker/mysql/backup/` → 更新代码 → `composer install`（失败时自动回滚代码）→ `artisan migrate --force` 与清理框架静态缓存 → 重启服务。镜像拉取失败或本地有改动时会提前停下，不影响正在运行的服务。
 
 ## 解决
 

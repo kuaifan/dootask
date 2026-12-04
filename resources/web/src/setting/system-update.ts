@@ -41,12 +41,13 @@ export interface UpdateStatusResult extends UpdateTask {
     offset?: number
 }
 
-export const UPDATE_STAGES = ['preparing', 'fetching', 'backup', 'pulling', 'composer', 'migrating', 'restarting', 'verifying'] as const
+export const UPDATE_STAGES = ['preparing', 'fetching', 'pulling_images', 'backup', 'pulling', 'composer', 'migrating', 'restarting', 'verifying'] as const
 
 export function stageLabel(stage: typeof UPDATE_STAGES[number]): string {
     switch (stage) {
         case 'preparing': return $L('准备更新')
         case 'fetching': return $L('获取更新')
+        case 'pulling_images': return $L('拉取镜像')
         case 'backup': return $L('备份数据库')
         case 'pulling': return $L('更新代码')
         case 'composer': return $L('安装依赖')

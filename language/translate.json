@@ -51862,5 +51862,29 @@
         "fr": "Ouvrir les Réglages Système",
         "id": "Buka Pengaturan Sistem",
         "ru": "Открыть системные настройки"
+    },
+    {
+        "key": "拉取镜像",
+        "zh": "",
+        "zh-CHT": "拉取映像",
+        "en": "Pull images",
+        "ko": "이미지 풀",
+        "ja": "イメージを取得",
+        "de": "Images abrufen",
+        "fr": "Récupérer les images",
+        "id": "Tarik image",
+        "ru": "Загрузка образов"
+    },
+    {
+        "key": "应用未声明后台权限",
+        "zh": "",
+        "zh-CHT": "應用未宣告後台權限",
+        "en": "App does not declare backend permission",
+        "ko": "앱에 백엔드 권한이 선언되지 않았습니다",
+        "ja": "アプリにバックエンド権限が宣言されていません",
+        "de": "App deklariert keine Backend-Berechtigung",
+        "fr": "L'application ne déclare pas d'autorisation backend",
+        "id": "Aplikasi tidak mendeklarasikan izin backend",
+        "ru": "Приложение не объявило права доступа к серверной части"
     }
 ]
