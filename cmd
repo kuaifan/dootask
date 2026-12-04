@@ -403,7 +403,7 @@ web_build() {
     local type=$1
     check_node
     if [ ! -d "./node_modules" ]; then
-        npm install
+        npm install || return $?
     fi
     switch_debug "$type"
     #
@@ -420,11 +420,11 @@ electron_operate() {
     local argv=$@
     check_node
     if [ ! -d "./node_modules" ]; then
-        npm install
+        npm install || return $?
     fi
     if [ ! -d "./electron/node_modules" ]; then
         pushd electron || exit
-        npm install
+        npm install || { popd >/dev/null 2>&1 || true; return 1; }
         popd || exit
     fi
     #
