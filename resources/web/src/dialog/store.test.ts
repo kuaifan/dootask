@@ -25,6 +25,7 @@ vi.mock('@/storage/idb', () => ({
     idbSaveLater: vi.fn((key: string, value: unknown) => {
         memory.set(key, value)
     }),
+    idbWhenSaved: vi.fn(async () => {}),
 }))
 
 const d = (id: number, extra: Partial<Dialog> = {}): Dialog => ({id, type: 'group', name: `会话${id}`, ...extra})

@@ -149,10 +149,10 @@ export const useProjectStore = defineStore('project', () => {
             return []
         }
         const replace = options.replace ?? (!options.keys && useOwnerViewStore().enabled)
-        if (replace) {
+        if (replace || (!options.keys && projects.value.length === 0)) {
             resetIncremental('projects')
         }
-        const sync = incremental('projects', options.keys ? {keys: options.keys} : {})
+        const sync = incremental('projects', options.keys ? {keys: options.keys} : {}, 'cacheProjects')
         const slow = setTimeout(() => loading.value++, 2000)
         try {
             const {data} = await get<ProjectPage>('project/lists', sync.query)

@@ -114,10 +114,47 @@ function plain<T>(value: T): T {
     return raw
 }
 
+interface PendingWrite {
+    timer: ReturnType<typeof setTimeout>
+    settled: Promise<void>
+    resolve: () => void
+}
+
+const pending = new Map<IdbKey, PendingWrite>()
+const writing = new Map<IdbKey, Promise<void>>()
+
+function clearTimerOnly(key: IdbKey): PendingWrite | undefined {
+    const entry = pending.get(key)
+    if (entry) {
+        clearTimeout(entry.timer)
+        pending.delete(key)
+    }
+    return entry
+}
+
+function cancelPending(key: IdbKey) {
+    clearTimerOnly(key)?.resolve()
+}
+
 export function idbSet<K extends IdbKey>(key: K, value: IdbSchema[K]): Promise<void> {
-    cancelPending(key)
-    const data = plain(value)
-    return transact('readwrite', store => promisify(store.put(data, key)).then(() => undefined))
+    const prevPending = clearTimerOnly(key)
+    let data: IdbSchema[K]
+    try {
+        data = plain(value)
+    } catch (error) {
+        prevPending?.resolve()
+        throw error
+    }
+    const task = transact('readwrite', store => promisify(store.put(data, key)).then(() => undefined))
+        .finally(() => {
+            if (writing.get(key) === task) {
+                writing.delete(key)
+            }
+            // 无条件 resolve 旧的 settled；如果期间又产生了新待写，idbWhenSaved 的 while 循环会继续等新的一轮
+            prevPending?.resolve()
+        })
+    writing.set(key, task)
+    return task
 }
 
 export function idbDelete(key: IdbKey): Promise<void> {
@@ -143,22 +180,40 @@ export function idbClear(keep: readonly IdbKey[] = []): Promise<void> {
     })
 }
 
-const pending = new Map<IdbKey, ReturnType<typeof setTimeout>>()
-
-function cancelPending(key: IdbKey) {
-    clearTimeout(pending.get(key))
-    pending.delete(key)
-}
-
 /**
  * 延迟写入：频繁变化的数据（如列表缓存）在 delay 毫秒内只写最后一次
  */
 export function idbSaveLater<K extends IdbKey>(key: K, value: IdbSchema[K], delay = 100): void {
-    cancelPending(key)
-    pending.set(key, setTimeout(() => {
+    const existing = clearTimerOnly(key)
+    let resolve = existing?.resolve
+    const settled = existing?.settled ?? new Promise<void>(r => {
+        resolve = r
+    })
+    const timer = setTimeout(() => {
+        const current = pending.get(key)
+        if (current?.timer !== timer) {
+            return
+        }
         pending.delete(key)
-        idbSet(key, value).catch(error => console.warn('[idb]', key, error))
-    }, delay))
+        idbSet(key, value)
+            .catch(error => console.warn('[idb]', key, error))
+            .finally(() => {
+                // 无条件 resolve 当前轮的 settled，避免写入途中新排的 idbSaveLater 导致旧 waiter 永久挂起
+                resolve?.()
+            })
+    }, delay)
+    pending.set(key, {timer, settled, resolve: resolve!})
+}
+
+/**
+ * 等待指定键的延迟写入与在途事务全部完成（无待写时立即返回）
+ * 用来保证增量游标 callAt 不会早于对应的业务缓存落盘
+ */
+export async function idbWhenSaved(key: IdbKey): Promise<void> {
+    while (pending.has(key) || writing.has(key)) {
+        const wait = pending.get(key)?.settled ?? writing.get(key)
+        await wait?.catch(() => {})
+    }
 }
 
 /**

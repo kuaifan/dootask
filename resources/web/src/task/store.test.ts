@@ -19,6 +19,7 @@ vi.mock('@/storage/idb', () => ({
     idbGet: vi.fn(async () => undefined),
     idbSet: vi.fn(async () => {}),
     idbSaveLater: vi.fn(),
+    idbWhenSaved: vi.fn(async () => {}),
 }))
 
 const t = (id: number, extra: Partial<Task> = {}): Task => ({id, parent_id: 0, project_id: 1, column_id: 1, name: `任务${id}`, ...extra})

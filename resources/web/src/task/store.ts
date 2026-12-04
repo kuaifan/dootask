@@ -10,7 +10,7 @@
 import {defineStore} from 'pinia'
 import {computed, ref, watch} from 'vue'
 import {get} from '@/api/client'
-import {incremental} from '@/api/incremental'
+import {incremental, resetIncremental} from '@/api/incremental'
 import {onBasicData} from '@/app/basic-data'
 import {onCacheRead} from '@/app/cache'
 import {putRecords, removeRecords, windowSync} from '@/app/window-sync'
@@ -244,7 +244,10 @@ export const useTaskStore = defineStore('task', () => {
             tasks.value = []
             return
         }
-        const sync = incremental('tasks', query)
+        if (tasks.value.length === 0) {
+            resetIncremental('tasks')
+        }
+        const sync = incremental('tasks', query, 'cacheTasks')
         const project = useProjectStore()
         for (let page = 1; ; page++) {
             if (query['project_id']) {

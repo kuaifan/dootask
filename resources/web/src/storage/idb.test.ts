@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {reactive, ref} from 'vue'
-import {idbCheck, idbClear, idbDelete, idbGet, idbSaveLater, idbSet} from './idb'
+import {idbCheck, idbClear, idbDelete, idbGet, idbSaveLater, idbSet, idbWhenSaved} from './idb'
 
 declare module './idb' {
     interface IdbSchema {
@@ -78,6 +78,21 @@ describe('idb', () => {
         })
         db.close()
         expect(await idbGet('testA')).toBe('https://old.example.com/api/')
+    })
+
+    it('idbWhenSaved 等待延迟写入（含被续期与事务期间新排写入）真正落盘后才返回', async () => {
+        idbSaveLater('testC', [1], 40)
+        setTimeout(() => idbSaveLater('testC', [1, 2], 40), 20)
+        await idbWhenSaved('testC')
+        expect(await idbGet('testC')).toEqual([1, 2])
+
+        // 模拟第一轮写入事务进行中又触发了新一轮延迟写入，不能挂起
+        idbSaveLater('testC', [3], 10)
+        const waiter = idbWhenSaved('testC')
+        await new Promise(resolve => setTimeout(resolve, 10))
+        idbSaveLater('testC', [4], 20)
+        await waiter
+        expect(await idbGet('testC')).toEqual([4])
     })
 
     it('可用性检查', async () => {

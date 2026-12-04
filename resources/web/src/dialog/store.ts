@@ -10,11 +10,11 @@
 import {defineStore} from 'pinia'
 import {computed, ref} from 'vue'
 import {get} from '@/api/client'
-import {incremental} from '@/api/incremental'
+import {incremental, resetIncremental} from '@/api/incremental'
 import {onBasicData} from '@/app/basic-data'
 import {onCacheRead} from '@/app/cache'
 import {putRecords, removeRecords, windowSync} from '@/app/window-sync'
-import {idbGet, idbSaveLater, idbSet} from '@/storage/idb'
+import {idbGet, idbSaveLater, idbSet, idbWhenSaved} from '@/storage/idb'
 import {serverNow} from '@/system/server-time'
 import {useSystemStore} from '@/system/settings'
 import {useUserStore} from '@/user/store'
@@ -112,7 +112,10 @@ export const useDialogStore = defineStore('dialog', () => {
     }
 
     async function fetchPages(): Promise<void> {
-        const sync = incremental('dialogs')
+        if (dialogs.value.length === 0) {
+            resetIncremental('dialogs')
+        }
+        const sync = incremental('dialogs', {}, 'cacheDialogs')
         for (let page = 1; page <= MAX_PAGES; page++) {
             if (!useUserStore().userId) {
                 return
@@ -154,7 +157,6 @@ export const useDialogStore = defineStore('dialog', () => {
         if (await idbGet('dialogBeyond') === hour) {
             return
         }
-        await idbSet('dialogBeyond', hour)
         const oldest = (match: (dialog: Dialog) => boolean) => dialogs.value
             .filter(dialog => dialog.id > 0 && dialog.last_at && match(dialog))
             .reduce<string | null>((min, {last_at}) => !min || last_at! < min ? last_at! : min, null)
@@ -164,6 +166,10 @@ export const useDialogStore = defineStore('dialog', () => {
             todo_at: oldest(dialog => (dialog.todo_num ?? 0) > 0) ?? now,
         })
         save(data)
+        if (data.length > 0) {
+            await idbWhenSaved('cacheDialogs')
+        }
+        await idbSet('dialogBeyond', hour)
     }
 
     /** 拉一个会话；spinner：超过多少毫秒显示加载 */
