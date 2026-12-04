@@ -2,7 +2,8 @@ import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {createPinia, setActivePinia} from 'pinia'
 import {ApiError, request} from '@/api/client'
 import {appToken} from './app-token'
-import {appRequest, appSelectImage, appSelectUsers} from './host-api'
+import {appDialogConfirmCheck, appDialogInput, appRequest, appSelectImage, appSelectUsers, hostMethods, type HostContext} from './host-api'
+import {dialogs, type InputDialog, type MessageDialog} from '@/ui/dialog'
 
 vi.mock('@/api/client', async original => ({
     ...await original<typeof import('@/api/client')>(),
@@ -17,6 +18,7 @@ const token = (renew?: boolean) => appToken('okr', renew)
 
 beforeEach(() => {
     setActivePinia(createPinia())
+    dialogs.splice(0)
     mockRequest.mockReset()
     mockToken.mockReset()
     mockToken.mockImplementation((_appid, renew) => Promise.resolve({token: renew ? 'dta_new' : 'dta_old', expiredAt: 0}))
@@ -87,5 +89,71 @@ describe('appSelectImage', () => {
 
     it('取消抛 cancelled', async () => {
         await expect(appSelectImage({}, () => Promise.resolve(null))).rejects.toMatchObject({code: 'cancelled'})
+    })
+})
+
+describe('dialog 宿主方法', () => {
+    const ctx: HostContext = {
+        appid: 'appstore',
+        win: null,
+        selectUsers: vi.fn(),
+        selectImage: vi.fn(),
+        token,
+        user: () => ({}),
+        command: vi.fn(),
+        download: vi.fn(),
+    }
+
+    it('dialog.confirm 透传 okType，非合法值忽略', async () => {
+        const methods = hostMethods(ctx)
+        const pending = methods['dialog.confirm']!({title: '删除', content: '第一行\n第二行', okType: 'danger', okText: '删除'})
+        const item = dialogs.at(-1) as MessageDialog
+        expect(item).toMatchObject({title: '删除', okType: 'danger', okText: '删除', content: '第一行<br>第二行'})
+        await item.press('ok')
+        await expect(pending).resolves.toBe(true)
+
+        const pendingInvalid = methods['dialog.confirm']!({content: 'x', okType: 'unknown'})
+        const item2 = dialogs.at(-1) as MessageDialog
+        expect(item2.okType).toBe('primary')
+        await item2.press('cancel')
+        await expect(pendingInvalid).resolves.toBe(false)
+    })
+
+    it('dialog.confirmCheck 返回 confirmed 与 checked，取消时 checked 恒为 false，缺少 label 抛 invalid_args', async () => {
+        await expect(appDialogConfirmCheck({title: '卸载'})).rejects.toMatchObject({code: 'invalid_args'})
+
+        const p1 = appDialogConfirmCheck({
+            title: '卸载应用',
+            content: '确定卸载吗？',
+            okType: 'danger',
+            checkbox: {label: '同时删除数据', tip: '不可恢复', danger: true},
+        })
+        const item1 = dialogs.at(-1) as MessageDialog
+        expect(item1.okType).toBe('danger')
+        expect(item1.checkbox).toEqual({label: '同时删除数据', tip: '不可恢复', checked: false, danger: true})
+        await item1.press('ok', true)
+        await expect(p1).resolves.toEqual({confirmed: true, checked: true})
+
+        const p2 = appDialogConfirmCheck({
+            title: '卸载应用',
+            checkbox: {label: '同时删除数据', checked: true},
+        })
+        const item2 = dialogs.at(-1) as MessageDialog
+        await item2.press('cancel', true)
+        await expect(p2).resolves.toEqual({confirmed: false, checked: false})
+    })
+
+    it('dialog.input 透传输入配置，确定返回输入值，取消返回 null', async () => {
+        const p1 = appDialogInput({title: 'URL 安装', placeholder: 'https://...', okType: 'primary', maxlength: 120})
+        const item1 = dialogs.at(-1) as InputDialog
+        expect(item1).toMatchObject({title: 'URL 安装', placeholder: 'https://...', maxlength: 120, autofocus: true, multiline: false, numeric: false})
+        await item1.submit('https://example.com/app.zip')
+        await expect(p1).resolves.toBe('https://example.com/app.zip')
+
+        const p2 = appDialogInput({title: '备注', multiline: true, autofocus: false})
+        const item2 = dialogs.at(-1) as InputDialog
+        expect(item2).toMatchObject({multiline: true, autofocus: false})
+        item2.cancel()
+        await expect(p2).resolves.toBeNull()
     })
 })

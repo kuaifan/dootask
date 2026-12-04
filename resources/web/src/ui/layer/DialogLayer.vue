@@ -11,6 +11,7 @@ import {useWindowSize} from '@vueuse/core'
 import {DialogContent, DialogPortal, DialogRoot, DialogTitle} from 'reka-ui'
 import {Check, CircleAlert, CircleCheck, CircleQuestionMark, CircleX, Info, TriangleAlert, X} from 'lucide-vue-next'
 import DooButton from '../DooButton.vue'
+import DooCheckbox from '../DooCheckbox.vue'
 import DooIcon from '../DooIcon.vue'
 import {buttonLookKey, type ButtonLook, type ButtonType} from '../button'
 import type {DialogAction, DialogItem} from '../dialog'
@@ -52,6 +53,7 @@ const {width: windowWidth} = useWindowSize()
 const card = useTemplateRef<HTMLElement>('card')
 const field = useTemplateRef<HTMLInputElement | HTMLTextAreaElement>('field')
 const value = ref(item.kind === 'input' ? item.value : '')
+const checked = ref(item.kind === 'message' ? !!item.checkbox?.checked : false)
 // 正在等确定的结果（期间按钮都不响应，也关不掉）；超过 SPIN_DELAY 才转圈
 const loading = ref(false)
 const spinning = ref(false)
@@ -131,7 +133,7 @@ function press(action: DialogAction) {
     if (item.kind === 'input') {
         void run(() => action === 'ok' ? item.submit(value.value) : item.cancel())
     } else {
-        void run(() => item.press(action))
+        void run(() => item.press(action, checked.value))
     }
 }
 
@@ -195,11 +197,11 @@ function clear() {
                 @open-auto-focus="onOpenAutoFocus"
                 @keydown.enter="onEnter"
             >
-                <!-- 卡片随退场动画播完一起移除，这时再从列表里删掉 -->
+                <!-- 卡片随退场动画播完一起移除，这时再从列表里删掉；will-change-transform 保持合成层稳定，避免进场缩放结束释放层时 macOS Chrome 文字 0.5px 水平回弹 -->
                 <div
                     ref="card"
                     tabindex="-1"
-                    class="relative bg-surface shadow-lg outline-none"
+                    class="relative bg-surface shadow-lg outline-none will-change-transform"
                     :class="narrow
                         ? 'my-auto rounded-dialog px-5 pt-6 pb-5 text-center group-data-[state=closed]/dialog:animate-modal-narrow-out group-data-[state=open]/dialog:animate-modal-narrow-in'
                         : 'm-auto w-[416px] max-w-full rounded-[18px] px-8 py-[22px] group-data-[state=closed]/dialog:animate-modal-wide-out group-data-[state=open]/dialog:animate-modal-wide-in'"
@@ -230,9 +232,35 @@ function clear() {
                             <DialogTitle class="ml-3 text-[16px] leading-6 font-medium text-text">{{ item.title }}</DialogTitle>
                         </div>
                         <!-- eslint-disable-next-line vue/no-v-html -- 已转义，只保留 <br> 与 <b> -->
-                        <div v-if="item.content" class="pl-10 text-[14px] leading-normal break-all text-text-2" v-html="item.content" />
+                        <div v-if="item.content" class="pl-10 text-[14px] leading-[22px] break-all text-text-2" v-html="item.content" />
                     </template>
                     <DialogTitle v-else class="text-[16px] font-medium text-text">{{ item.title }}</DialogTitle>
+
+                    <!-- 可选复选框：宽屏与正文左对齐；窄屏套灰底圆角块（同输入框）并左对齐；flex 容器消除 inline-flex 基线小数高度，避免进场缩放结束时像素抖动 -->
+                    <div
+                        v-if="item.kind === 'message' && item.checkbox"
+                        class="flex flex-col items-start"
+                        :class="narrow
+                            ? 'mt-4 rounded-block bg-input-bg px-3.5 py-2.5 text-left'
+                            : [item.content ? 'mt-3.5' : 'mt-1.5', 'pl-10']"
+                    >
+                        <DooCheckbox
+                            :model-value="checked"
+                            :disabled="loading"
+                            @update:model-value="value => checked = !!value"
+                        >
+                            <span :class="item.checkbox.danger && !item.checkbox.tip ? 'text-danger-text' : undefined">
+                                {{ item.checkbox.label }}
+                            </span>
+                        </DooCheckbox>
+                        <p
+                            v-if="item.checkbox.tip"
+                            class="mt-1 pl-6 text-[12px] leading-[18px] break-words touch:pl-[30px] touch:text-[13px]"
+                            :class="item.checkbox.danger ? 'text-danger-text' : 'text-text-3'"
+                        >
+                            {{ item.checkbox.tip }}
+                        </p>
+                    </div>
 
                     <!-- 输入框：灰底圆角块；窄屏字号 16（iOS 小于 16 聚焦会放大页面）；宽屏矮一档，悬停与聚焦用内阴影描边 -->
                     <div

@@ -17,7 +17,7 @@ import {apiUrl} from '@/platform/url'
 import type {ShellCommand, ShellCommands} from '@/shell/commands'
 import {runAppCommand} from '@/shell/main-command'
 import {themeName} from '@/system/theme'
-import {dialog, type ConfirmOptions, type MessageOptions} from '@/ui/dialog'
+import {dialog, type ConfirmOptions, type DialogOkType, type MessageOptions} from '@/ui/dialog'
 import {toast} from '@/ui/toast'
 import type {ImageCrop, ImageValue} from '@/upload/image'
 import {useUserBasicStore} from '@/user/basic'
@@ -145,7 +145,15 @@ function platform(): 'web' | 'electron' | 'app' {
     return isElectron ? 'electron' : isApp ? 'app' : 'web'
 }
 
-/** 弹框参数：{title, content, okText, cancelText}，content 为纯文本 */
+const DIALOG_OK_TYPES = new Set<DialogOkType>(['primary', 'danger', 'warning'])
+
+function dialogOkType(value: unknown): DialogOkType | undefined {
+    return typeof value === 'string' && DIALOG_OK_TYPES.has(value as DialogOkType)
+        ? value as DialogOkType
+        : undefined
+}
+
+/** 弹框参数：{title, content, okText, cancelText, okType}，content 为纯文本（支持 \n 换行） */
 function dialogOptions(input: unknown): MessageOptions & ConfirmOptions {
     const options = isRecord(input) ? input : {content: String(input ?? '')}
     return {
@@ -153,7 +161,52 @@ function dialogOptions(input: unknown): MessageOptions & ConfirmOptions {
         content: typeof options.content === 'string' ? options.content : '',
         okText: optionalText(options.okText),
         cancelText: optionalText(options.cancelText),
+        okType: dialogOkType(options.okType),
     }
+}
+
+/** 带复选框的确认框：返回 {confirmed, checked}（取消时 checked 恒为 false） */
+export async function appDialogConfirmCheck(input: unknown): Promise<{confirmed: boolean, checked: boolean}> {
+    const options = isRecord(input) ? input : {}
+    const checkbox = isRecord(options.checkbox) ? options.checkbox : null
+    const label = optionalText(checkbox?.label)
+    if (!label) {
+        throw new HostError('invalid_args', 'checkbox.label is required')
+    }
+    let checked = checkbox?.checked === true
+    const confirmed = await dialog.confirm({
+        ...dialogOptions(options),
+        checkbox: {
+            label,
+            tip: optionalText(checkbox?.tip),
+            checked,
+            danger: checkbox?.danger === true,
+        },
+        onOk: value => {
+            checked = value
+        },
+    })
+    return {confirmed, checked: confirmed && checked}
+}
+
+/** 输入框：确定返回输入值，取消返回 null */
+export function appDialogInput(input: unknown): Promise<string | null> {
+    const options = isRecord(input) ? input : {}
+    const maxlength = typeof options.maxlength === 'number' && options.maxlength > 0
+        ? Math.floor(options.maxlength)
+        : undefined
+    return dialog.input({
+        title: optionalText(options.title),
+        value: typeof options.value === 'string' || typeof options.value === 'number' ? options.value : undefined,
+        placeholder: optionalText(options.placeholder),
+        okText: optionalText(options.okText),
+        okType: dialogOkType(options.okType),
+        cancelText: optionalText(options.cancelText),
+        multiline: options.multiline === true,
+        maxlength,
+        numeric: options.numeric === true,
+        autofocus: options.autofocus !== false,
+    })
 }
 
 /**
@@ -302,6 +355,8 @@ export function hostMethods(ctx: HostContext): HostMethods {
         'dialog.warning': (options: unknown) => dialog.warning(dialogOptions(options)),
         'dialog.error': (options: unknown) => dialog.error(dialogOptions(options)),
         'dialog.confirm': (options: unknown) => dialog.confirm(dialogOptions(options)),
+        'dialog.confirmCheck': (options: unknown) => appDialogConfirmCheck(options),
+        'dialog.input': (options: unknown) => appDialogInput(options),
         'selectUsers': (options: unknown) => appSelectUsers(options, ctx.selectUsers),
         'selectImage': (options: unknown) => appSelectImage(options, ctx.selectImage),
         'previewImage': (urls: unknown, index: unknown) => {

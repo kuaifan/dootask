@@ -70,10 +70,14 @@ describe('App 原生弹窗', () => {
         await expect(result).resolves.toBe(true)
     })
 
-    it('带 signal 的仍用网页弹窗', () => {
+    it('带 signal 或 checkbox 的仍用网页弹窗', () => {
         void dialog.confirm({content: 'x', signal: new AbortController().signal})
         expect(eeui.modalDialog).not.toHaveBeenCalled()
         expect(dialogs).toHaveLength(1)
+
+        void dialog.confirm({content: 'y', checkbox: {label: '同时删除数据'}})
+        expect(eeui.modalDialog).not.toHaveBeenCalled()
+        expect(dialogs).toHaveLength(2)
     })
 
     it('输入框：确定等结果，取消回 null', async () => {

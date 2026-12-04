@@ -30,6 +30,24 @@ export type DialogType = 'confirm' | 'info' | 'success' | 'warning' | 'error'
 /** 确定按钮的颜色 */
 export type DialogOkType = 'primary' | 'danger' | 'warning'
 
+export interface DialogCheckbox {
+    /** 复选框文案 */
+    label: string
+    /** 复选框下方的说明（可选） */
+    tip?: string
+    /** 默认是否勾选，默认 false */
+    checked?: boolean
+    /** 按警示色（红色）显示说明（无说明时作用于复选框文案） */
+    danger?: boolean
+}
+
+export interface MessageDialogCheckbox {
+    label: string
+    tip: string
+    checked: boolean
+    danger: boolean
+}
+
 export type OkResult = void | string | Promise<unknown>
 
 interface CommonOptions {
@@ -57,7 +75,9 @@ export interface ConfirmOptions extends CommonOptions {
     cancelText?: string
     /** 次要按钮（如「不保存」），放在取消前面 */
     extraText?: string
-    onOk?: () => OkResult
+    /** 底部可选复选框（如「同时删除应用数据」）；确定时传给 onOk(checked) */
+    checkbox?: DialogCheckbox
+    onOk?: (checked: boolean) => OkResult
     onCancel?: () => void
     onExtra?: () => void
 }
@@ -104,8 +124,10 @@ export interface MessageDialog extends DialogBase {
     /** 已转义的正文 HTML */
     content: string
     extraText: string
+    /** 底部可选复选框（带复选框时走网页弹窗，不交给 App 原生弹窗） */
+    checkbox?: MessageDialogCheckbox
     /** 返回 Promise 时等结果：resolve 关闭，reject 留着 */
-    press: (action: DialogAction) => void | Promise<void>
+    press: (action: DialogAction, checked?: boolean) => void | Promise<void>
 }
 
 export interface InputDialog extends DialogBase {
@@ -127,12 +149,13 @@ export const dialogs = reactive<DialogItem[]>([])
 
 let seed = 0
 
-/** 正文转义，只保留 <br> 与 <b>（<strong> 换成 <b>） */
+/** 正文转义，保留换行（\n / <br>）与加粗 <b>（<strong> 换成 <b>） */
 export function dialogHtml(content: string): string {
     return content
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
+        .replace(/\r?\n/g, '<br>')
         .replace(/&lt;br\s*\/?&gt;/gi, '<br>')
         .replace(/&lt;(\/?)(b|strong)&gt;/gi, '<$1b>')
 }
@@ -298,7 +321,7 @@ function push(item: MessageDialog, signal: AbortSignal | undefined, aborted: () 
         return
     }
     hideKeyboard()
-    if (!signal && showNativeMessage(item)) {
+    if (!signal && !item.checkbox && showNativeMessage(item)) {
         return
     }
     dialogs.push(item)
@@ -313,6 +336,14 @@ function push(item: MessageDialog, signal: AbortSignal | undefined, aborted: () 
 export const dialog = {
     confirm(options: ConfirmOptions | string): Promise<boolean> {
         const config = typeof options === 'string' ? {content: options} : options
+        const checkbox = config.checkbox?.label
+            ? {
+                    label: config.checkbox.label,
+                    tip: config.checkbox.tip || '',
+                    checked: !!config.checkbox.checked,
+                    danger: !!config.checkbox.danger,
+                }
+            : undefined
         return new Promise(resolve => {
             const item: MessageDialog = {
                 ...base(config),
@@ -323,9 +354,10 @@ export const dialog = {
                 raw: config.content || '',
                 content: dialogHtml(config.content || ''),
                 extraText: config.extraText || '',
-                press: async action => {
+                checkbox,
+                press: async (action, checked = checkbox?.checked ?? false) => {
                     if (action === 'ok') {
-                        await waitOk(config.onOk?.())
+                        await waitOk(config.onOk?.(checked))
                         closeDialog(item.id)
                         resolve(true)
                         return

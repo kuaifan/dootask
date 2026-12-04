@@ -67,6 +67,53 @@ function confirmReject() {
     })
 }
 
+async function confirmCheckboxDanger() {
+    let deleteData = false
+    const ok = await dialog.confirm({
+        title: '卸载应用',
+        content: '确定要卸载「<b>CRM 客户管理</b>」吗？',
+        okType: 'danger',
+        okText: '卸载',
+        checkbox: {
+            label: '同时删除应用数据',
+            tip: '勾选后将永久清空该应用的数据卷，无法恢复。',
+            danger: true,
+        },
+        onOk: async checked => {
+            deleteData = checked
+            await wait(600)
+        },
+    })
+    toast.info(ok ? (deleteData ? '已卸载并删除数据' : '已卸载（保留数据）') : '已取消')
+}
+
+async function confirmCheckboxDefault() {
+    let remember = false
+    const ok = await dialog.confirm({
+        title: '同步成员变更',
+        content: '检测到部门结构有更新，是否立即同步到所有关联项目？',
+        okText: '同步',
+        checkbox: {
+            label: '同步完成后发送通知提醒',
+            tip: '将向受影响的负责人发送一条站内提醒',
+            checked: true,
+        },
+        onOk: checked => {
+            remember = checked
+        },
+    })
+    toast.info(ok ? (remember ? '已同步并发送通知' : '已同步（静默）') : '已取消')
+}
+
+function confirmMultiline() {
+    void dialog.confirm({
+        title: '升级注意事项',
+        content: 'v1.11.0\n本次升级包含数据库结构变更，请先做好备份。\n\nv1.10.0\n升级后需要重新配置部分插件权限。',
+        okType: 'warning',
+        okText: '继续升级',
+    })
+}
+
 async function inputName() {
     const value = await dialog.input({
         title: '重命名',
@@ -343,6 +390,9 @@ async function submitForm() {
                 <h2 class="text-[16px] font-medium text-text-2">对话框</h2>
                 <div class="flex flex-wrap gap-2">
                     <DooButton @click="confirmDelete">删除确认（等 1 秒）</DooButton>
+                    <DooButton @click="confirmCheckboxDanger">带复选框（警示）</DooButton>
+                    <DooButton @click="confirmCheckboxDefault">带复选框（默认勾选）</DooButton>
+                    <DooButton @click="confirmMultiline">多行纯文本（warning）</DooButton>
                     <DooButton @click="confirmExtra">三个按钮</DooButton>
                     <DooButton @click="confirmReject">确定失败</DooButton>
                     <DooButton @click="dialog.info({content: '这是一条说明'})">info</DooButton>

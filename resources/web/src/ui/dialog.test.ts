@@ -13,9 +13,10 @@ const last = <T>() => dialogs.at(-1) as T
 const toastTexts = () => toastState.toasts.map(item => `${item.type}:${item.text}`)
 
 describe('dialogHtml', () => {
-    it('转义 HTML，只保留 <br> 与 <b>', () => {
+    it('转义 HTML，保留换行（\\n / <br>）与 <b>', () => {
         expect(dialogHtml('<script>alert(1)</script>')).toBe('&lt;script&gt;alert(1)&lt;/script&gt;')
         expect(dialogHtml('a<br/>b<BR>c')).toBe('a<br>b<br>c')
+        expect(dialogHtml('第一行\n第二行\r\n第三行')).toBe('第一行<br>第二行<br>第三行')
         expect(dialogHtml('<strong>x</strong> & <b>y</b>')).toBe('<b>x</b> &amp; <b>y</b>')
         expect(dialogHtml('<b onclick="x">y</b>')).toBe('&lt;b onclick="x"&gt;y</b>')
     })
@@ -64,6 +65,36 @@ describe('dialog', () => {
         await item.press('extra')
         expect(extra).toBe(1)
         await expect(result).resolves.toBe(false)
+    })
+
+    it('confirm：带复选框时把勾选状态传给 onOk', async () => {
+        let received: boolean | undefined
+        const result = dialog.confirm({
+            title: '卸载应用',
+            content: '确定卸载吗？',
+            okType: 'danger',
+            checkbox: {label: '同时删除数据', tip: '不可恢复', danger: true},
+            onOk: checked => {
+                received = checked
+            },
+        })
+        const item = last<MessageDialog>()
+        expect(item.checkbox).toEqual({label: '同时删除数据', tip: '不可恢复', checked: false, danger: true})
+        await item.press('ok', true)
+        expect(received).toBe(true)
+        await expect(result).resolves.toBe(true)
+
+        let defaultReceived: boolean | undefined
+        const defaultResult = dialog.confirm({
+            content: '默认勾选',
+            checkbox: {label: '记住选择', checked: true},
+            onOk: checked => {
+                defaultReceived = checked
+            },
+        })
+        await last<MessageDialog>().press('ok')
+        expect(defaultReceived).toBe(true)
+        await expect(defaultResult).resolves.toBe(true)
     })
 
     it('提示框只有一个按钮，按什么都算确定', async () => {
