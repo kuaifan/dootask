@@ -22,7 +22,7 @@ class Memories
     public static function lists(int $userid): array
     {
         $rows = AiMemory::whereUserid($userid)->orderByDesc('id')->get();
-        $nicknames = User::whereIn('userid', $rows->pluck('employee')->filter()->unique())->pluck('nickname', 'userid');
+        $nicknames = User::nicknameMap($rows->pluck('employee'));
         return $rows->map(fn(AiMemory $row) => [
             'id' => $row->id,
             'content' => $row->content,

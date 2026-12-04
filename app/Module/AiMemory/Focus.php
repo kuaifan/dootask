@@ -95,7 +95,7 @@ class Focus
             return ['projects' => [], 'users' => [], 'goals' => []];
         }
         $projectNames = Project::authData($userid)->whereIn('projects.id', $focus->projects)->pluck('projects.name', 'projects.id');
-        $nicknames = User::whereIn('userid', $focus->users)->whereBot(0)->whereNull('disable_at')->pluck('nickname', 'userid');
+        $nicknames = User::nicknameMap($focus->users, fn($q) => $q->whereBot(0)->whereNull('disable_at'));
         return [
             'projects' => array_values(array_filter(array_map(
                 fn($id) => isset($projectNames[$id]) ? ['id' => $id, 'name' => (string)$projectNames[$id]] : null,

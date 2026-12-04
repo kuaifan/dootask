@@ -118,7 +118,7 @@ class Compose
                 $intro .= '<p>' . nl2br(htmlspecialchars($paragraph, ENT_QUOTES)) . '</p>';
             }
         }
-        $nicknames = User::whereIn('userid', $facts['receivers'])->pluck('nickname', 'userid');
+        $nicknames = User::nicknameMap($facts['receivers']);
         $counts = self::fill(Doo::translate('完成(*)项，未完成(*)项', $lang), [count($facts['done']), count($facts['unfinished'])]);
         return [
             'type' => 'card',

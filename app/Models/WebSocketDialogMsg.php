@@ -657,9 +657,7 @@ class WebSocketDialogMsg extends AbstractModel
             }
             // 收集发送者信息
             $senderIds = $msgs->pluck('userid')->unique()->values()->toArray();
-            $senderNames = User::whereIn('userid', array_slice($senderIds, 0, 2))
-                ->pluck('nickname')
-                ->toArray();
+            $senderNames = array_values(User::nicknameMap(array_slice($senderIds, 0, 2)));
             // 组装预览列表（前4条，精简字段）
             $msgIds = $msgs->pluck('id')->toArray();
             $preview = [];
@@ -966,7 +964,7 @@ class WebSocketDialogMsg extends AbstractModel
      */
     public static function templateMentions(array $userids): array
     {
-        $names = User::whereIn('userid', $userids)->pluck('nickname', 'userid');
+        $names = User::nicknameMap($userids);
         return array_values(array_map(fn($userid) => ['userid' => intval($userid), 'nickname' => (string)($names[$userid] ?? $userid)], $userids));
     }
 

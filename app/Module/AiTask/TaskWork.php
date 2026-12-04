@@ -443,7 +443,7 @@ class TaskWork
 
     private static function mentions(array $userids): string
     {
-        $names = User::whereIn('userid', $userids)->pluck('nickname', 'userid');
+        $names = User::nicknameMap($userids);
         $html = '';
         foreach ($userids as $userid) {
             $html .= '<span class="mention user" data-id="' . intval($userid) . '">@' . self::escape((string)($names[$userid] ?? $userid)) . '</span> ';

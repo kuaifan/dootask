@@ -194,7 +194,7 @@ class ProjectFacts
             return [];
         }
         $owners = ProjectTaskUser::whereIn('task_id', $tasks->pluck('id'))->whereOwner(1)->get()->groupBy('task_id');
-        $nicknames = User::whereIn('userid', $owners->flatten()->pluck('userid')->unique())->pluck('nickname', 'userid');
+        $nicknames = User::nicknameMap($owners->flatten()->pluck('userid'));
         $lastMsgs = WebSocketDialogMsg::whereIn('dialog_id', $tasks->pluck('dialog_id')->filter())
             ->groupBy('dialog_id')
             ->selectRaw('dialog_id, MAX(created_at) as last_at')

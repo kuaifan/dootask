@@ -1064,6 +1064,35 @@ class User extends AbstractModel
     }
 
     /**
+     * 批量查询用户昵称映射（userid => nickname）
+     * 补查 email 字段，避免直接 pluck('nickname') 跳过 email 导致无昵称用户脱敏和系统机器人翻译失效
+     *
+     * @param iterable<int|string|null> $userids
+     * @param callable|null $scope 可选附加查询条件（如 fn($q) => $q->whereBot(0)->whereNull('disable_at')）
+     * @return array<int, string>
+     */
+    public static function nicknameMap(iterable $userids, ?callable $scope = null): array
+    {
+        $ids = [];
+        foreach ($userids as $id) {
+            $id = intval($id);
+            if ($id > 0) {
+                $ids[$id] = $id;
+            }
+        }
+        if (empty($ids)) {
+            return [];
+        }
+        $query = self::whereIn('userid', array_values($ids));
+        if ($scope) {
+            $scope($query);
+        }
+        return $query->get(['userid', 'nickname', 'email'])
+            ->mapWithKeys(fn(self $user) => [intval($user->userid) => (string)$user->nickname])
+            ->all();
+    }
+
+    /**
      * 是否机器人
      * @param $userid
      * @return bool
