@@ -32,7 +32,7 @@ import {$L} from '@/i18n'
 
 defineOptions({inheritAttrs: false})
 
-const {width = 520, closable = true, mask = true, placement = 'center', scroll = 'body', ...props} = defineProps<{
+const {width = 520, closable = true, mask = true, placement = 'center', scroll = 'body', restoreFocus = true, ...props} = defineProps<{
     title?: string
     /** 数字：≤ 100 按百分比，否则按像素；字符串原样使用（如 '90vw'） */
     width?: number | string
@@ -44,6 +44,8 @@ const {width = 520, closable = true, mask = true, placement = 'center', scroll =
     scroll?: 'body' | 'modal'
     /** 关闭前调用：返回 false 或 Promise 失败 / 返回 false 时不关 */
     beforeClose?: () => boolean | void | Promise<boolean | void>
+    /** 关闭后是否把焦点还给打开前的触发元素 */
+    restoreFocus?: boolean
     keepAlive?: boolean
     bare?: boolean
 }>()
@@ -55,6 +57,8 @@ const emit = defineEmits<{
     enter: [event: KeyboardEvent]
     /** 内容已显示（每次打开一次），要聚焦内容里的输入框在这里做 */
     opened: []
+    /** 关闭动画结束、FocusScope 卸载时触发 */
+    closed: []
 }>()
 
 defineSlots<{
@@ -154,6 +158,13 @@ function onOpenAutoFocus(event: Event) {
     })
 }
 
+function onCloseAutoFocus(event: Event) {
+    if (!restoreFocus) {
+        event.preventDefault()
+    }
+    emit('closed')
+}
+
 defineExpose({
     close,
     /** 已打开时移到最上层（如再次打开已开着的任务） */
@@ -179,6 +190,7 @@ defineExpose({
                 @focus-outside.prevent
                 @interact-outside.prevent
                 @open-auto-focus="onOpenAutoFocus"
+                @close-auto-focus="onCloseAutoFocus"
                 @pointerdown="onWrapperPointerdown"
                 @click="onWrapperClick"
                 @keydown.enter="emit('enter', $event)"

@@ -125,7 +125,9 @@ export function generateHandlers() {
                 toast.warning($L('暂无可用内容'))
                 throw new Error('No content')
             }
-            await request.onApply?.(result)
+            if (await request.onApply?.(result) === false) {
+                throw new Error('Apply rejected')
+            }
             return true
         },
         /** 弹窗关了：停掉还在生成的，丢掉请求 */

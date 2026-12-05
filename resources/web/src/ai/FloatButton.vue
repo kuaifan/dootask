@@ -144,7 +144,7 @@ onMounted(async () => {
         ? {...saved, collapsed: !!saved.collapsed}
         : narrow.value
             ? {x: MARGIN, y: Math.max(Math.round(height.value / 4), 100), fromRight: true, fromBottom: true, collapsed: false}
-            : {x: 24, y: 100, fromRight: true, fromBottom: true, collapsed: false}
+            : {x: 24, y: 168, fromRight: true, fromBottom: true, collapsed: false}
     clampToView()
     scheduleCollapse()
 })

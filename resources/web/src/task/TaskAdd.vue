@@ -312,13 +312,10 @@ function openAi() {
             const parsed = parseTaskOutput(rawOutput)
             if (!parsed) {
                 void dialog.error($L('AI 内容解析失败，请重试'))
-                return
+                return false
             }
             if (parsed.title) {
                 data.name = parsed.title
-                if (!touch.value) {
-                    void nextTick(() => nameInput.value?.focus())
-                }
             }
             if (parsed.description) {
                 data.content = renderMarkdown(parsed.description)
@@ -327,6 +324,11 @@ function openAi() {
                 const owner = data.owner.length > 0 ? [data.owner[0]!] : [userStore.userId]
                 data.subtasks = parsed.subtasks.map(name => ({name, owner: [...owner], times: []}))
                 advanced.value = true
+            }
+        },
+        onAfterApply: () => {
+            if (!touch.value && data.name) {
+                nameInput.value?.focus()
             }
         },
     })

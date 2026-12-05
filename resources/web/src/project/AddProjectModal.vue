@@ -75,7 +75,7 @@ function openAi() {
             const parsed = parseProjectOutput(rawOutput)
             if (!parsed) {
                 void dialog.error($L('AI 内容解析失败，请重试'))
-                return
+                return false
             }
             if (parsed.name) {
                 data.name = parsed.name
@@ -83,8 +83,10 @@ function openAi() {
             if (parsed.columns.length > 0) {
                 data.columns = parsed.columns
             }
+        },
+        onAfterApply: () => {
             if (!touch.value) {
-                void nextTick(() => nameInput.value?.focus())
+                nameInput.value?.focus()
             }
         },
     })

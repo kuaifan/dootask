@@ -3,7 +3,7 @@
  * - sessionKey 决定场景：生成类（见 compose.ts 的 COMPOSE_SCOPES）按 sessionRef 恢复会话；其余为对话类
  * - onBeforeSend 拿到用户这轮的消息（留空提交时为空数组），返回实际发给模型的消息（调用方在前面插入系统提示和背景）
  * - onRender 把回复转成展示文本（如 JSON 转成可读内容），返回 null 按原文显示
- * - onApply 在用户点"应用"时调用，返回 Promise 时等结果，失败不关
+ * - onApply 在用户点"应用"时调用，返回 false 或 Promise 失败时不关闭、不触发 onAfterApply
  * - AI 助手是否可用看 useMicroAppStore().assistantVisible（装了 AI 应用、成员在 AI 助手的工作范围内；App 里还要系统设置已取到且没隐藏 AI）
  */
 import {languageList, languageName} from '@/i18n'
@@ -49,7 +49,9 @@ export interface AiAssistantRequest {
     showApplyButton?: boolean
     onBeforeSend?: (context: AiMessage[]) => AiMessage[]
     onRender?: (result: AiApplyResult) => string | null
-    onApply?: (result: AiApplyResult) => void | Promise<unknown>
+    onApply?: (result: AiApplyResult) => boolean | void | Promise<unknown>
+    /** 应用成功、弹窗关闭并释放焦点陷阱后调用（如把焦点放回目标编辑器） */
+    onAfterApply?: () => void
 }
 
 /** 系统条件性提示块占位符，后端替换为用户上下文 + 资源格式指南 */

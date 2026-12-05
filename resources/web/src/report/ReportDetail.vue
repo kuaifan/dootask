@@ -112,10 +112,10 @@ function analyze() {
     })
 }
 
-async function saveAnalysis(id: number, text: string, model: string): Promise<void> {
+async function saveAnalysis(id: number, text: string, model: string): Promise<boolean | void> {
     if (!text) {
         toast.warning($L('AI 未生成内容'))
-        return
+        return false
     }
     saving.value = true
     try {

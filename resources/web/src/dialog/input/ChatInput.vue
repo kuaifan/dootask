@@ -748,7 +748,11 @@ function openMessageAi() {
         onApply: ({rawOutput}) => {
             setContent(renderMarkdown(rawOutput))
             saveDraft(currentHtml())
-            void nextTick(focus)
+        },
+        onAfterApply: () => {
+            if (!touch.value) {
+                focus()
+            }
         },
     })
 }

@@ -170,11 +170,26 @@ useEventListener(document, 'keydown', event => {
     }
 })
 
+const applied = ref(false)
+let pendingAfterApply: (() => void) | null = null
+
 watch(open, value => {
-    if (!value) {
+    if (value) {
+        applied.value = false
+        pendingAfterApply = null
+    } else {
         pendingAutoSubmit.value = false
     }
 })
+
+function onWindowClosed() {
+    const after = pendingAfterApply
+    pendingAfterApply = null
+    applied.value = false
+    if (after) {
+        void nextTick(after)
+    }
+}
 
 // ==================== 自动提交 ====================
 
@@ -348,7 +363,11 @@ async function apply(turn: AiTurn) {
     }
     agent.patch(reply.id, {applyLoading: true})
     try {
-        await hook(result)
+        if (await hook(result) === false) {
+            return
+        }
+        pendingAfterApply = request.value.onAfterApply ?? null
+        applied.value = !!pendingAfterApply
         open.value = false
     } catch (error) {
         if (!(error instanceof ApiError && error.handled)) {
@@ -418,6 +437,8 @@ defineExpose({
         :mode="mode"
         :title="title"
         :wide="!empty"
+        :restore-focus="!applied"
+        @closed="onWindowClosed"
     >
         <template #actions>
             <HistoryMenu v-if="mode === 'chat'" />

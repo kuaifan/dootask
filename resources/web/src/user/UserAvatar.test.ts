@@ -50,9 +50,10 @@ describe('UserAvatar', () => {
         expect(wrapper.find('div').exists()).toBe(false)
     })
 
-    it('AI 助手（userid = -1）直接显示头像', () => {
+    it('AI 助手（userid = -1）直接显示头像且不显示状态点', () => {
         const wrapper = mountAvatar({userid: -1, size: 30})
         expect(wrapper.find('img').exists()).toBe(true)
         expect(wrapper.find('span.bg-skeleton').exists()).toBe(false)
+        expect(wrapper.find('em').exists()).toBe(false)
     })
 })

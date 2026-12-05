@@ -30,14 +30,20 @@ declare module '@/storage/idb' {
     }
 }
 
-const {mode, title, wide = false} = defineProps<{
+const {mode, title, wide = false, restoreFocus = true} = defineProps<{
     mode: 'chat' | 'modal'
     title: string
     /** 弹窗：有内容时加宽 */
     wide?: boolean
+    /** 弹窗关闭后是否把焦点还给触发元素 */
+    restoreFocus?: boolean
 }>()
 
 const open = defineModel<boolean>('open', {default: false})
+
+const emit = defineEmits<{
+    closed: []
+}>()
 
 defineSlots<{
     /** sheet：手机上的底部面板，内容要自己让出底部安全区（底色跟着输入区） */
@@ -330,6 +336,9 @@ function animateWindow(el: Element, show: boolean, done: () => void) {
             animation.cancel()
         }
         done()
+        if (!show) {
+            emit('closed')
+        }
     }
 }
 
@@ -400,7 +409,9 @@ defineExpose({prepareForNavigate})
         bare
         :placement="mode === 'chat' ? 'sheet' : 'top'"
         :width="wide ? 600 : 440"
+        :restore-focus="restoreFocus"
         class="transition-[width] duration-300"
+        @closed="emit('closed')"
     >
         <div
             class="flex shrink-0 items-center gap-2 pr-2.5 pl-6"

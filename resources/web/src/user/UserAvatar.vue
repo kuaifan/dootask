@@ -3,7 +3,7 @@
  * 用户头像：按 userid 取基础资料（先显示缓存，过期再查），带在线状态点
  * - 有头像图显示图片；系统默认头像（/avatar.png）不显示图片，改显示主色底的名字首字（中文 1 个字，其他 2 个字符）
  * - 状态点：在线、自己、机器人为主色，离线为警告色；离职、删除的用户盖一层半透明，不显示状态点
- * - userid -1 是 AI 助手
+ * - userid -1 是 AI 助手（不显示状态点）
  */
 import {computed, ref, watch} from 'vue'
 import {useUserBasicStore, type UserBasic} from './basic'
@@ -57,7 +57,7 @@ const scale = computed(() => size === 32 ? undefined : {transform: `scale(${Math
     <div v-if="valid" class="relative inline-flex shrink-0 items-center rounded-full" :title="user?.nickname">
         <template v-if="user">
             <em
-                v-if="dot && !user.disable_at"
+                v-if="dot && userid !== -1 && !user.disable_at"
                 class="absolute right-0 bottom-0 z-0 size-2 origin-bottom-right rounded-full border border-surface"
                 :class="user.delete_at ? 'bg-text-4' : online ? 'bg-primary' : 'bg-warning'"
                 :style="scale"

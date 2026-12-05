@@ -8,7 +8,7 @@
  * - 提交成功后重置为本周周报并重新取模板，emit saved（Electron 子窗口里不在本窗口提示成功）
  * - AI 整理汇报（AI 可用时显示）：打开 AI 助手，应用时把 Markdown 结果转成 HTML 替换内容
  */
-import {nextTick, reactive, ref, useTemplateRef, watch} from 'vue'
+import {reactive, ref, useTemplateRef, watch} from 'vue'
 import {ChevronLeft, ChevronRight, LoaderCircle, Share, Wrench} from 'lucide-vue-next'
 import {htmlPlainText} from '@/ai/assistant'
 import {setPageName} from '@/ai/page-names'
@@ -193,19 +193,20 @@ function organize() {
         onApply: ({rawOutput}) => {
             if (!rawOutput) {
                 toast.warning($L('AI 未生成内容'))
-                return
+                return false
             }
             const html = renderMarkdown(rawOutput).trim()
             if (!html || !htmlPlainText(html)) {
                 void dialog.error($L('AI 内容解析失败，请重试'))
-                return
+                return false
             }
             form.content = html
-            // 等新内容传进编辑器再聚焦：先聚焦的话编辑器会把旧内容回写，盖掉刚应用的结果
-            if (!touch.value) {
-                void nextTick(() => editor.value?.focus())
-            }
             toast.success($L('已应用整理结果'))
+        },
+        onAfterApply: () => {
+            if (!touch.value) {
+                editor.value?.focus()
+            }
         },
     })
 }
