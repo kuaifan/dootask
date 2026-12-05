@@ -172,8 +172,8 @@ defineExpose({
         <div v-if="context" class="flex shrink-0 px-3 pb-2">
             <span
                 v-if="contextAttached"
-                class="inline-flex h-6 max-w-[min(100%,280px)] items-center gap-1 rounded-full bg-fill pr-1.5 pl-2 text-xs text-text-2 cursor-default"
-                :title="$L('发送时附带当前页面')"
+                class="inline-flex h-6 max-w-[min(100%,280px)] items-center gap-1 rounded-full border border-transparent bg-fill pr-1.5 pl-2 text-xs text-text-2 cursor-default"
+                :title="`${$L('发送时附带当前页面')}\n${context.label}`"
             >
                 <DooIcon :icon="CONTEXT_ICONS[context.type]" class="shrink-0 text-primary" />
                 <span class="truncate">{{ context.label }}</span>
@@ -190,7 +190,7 @@ defineExpose({
                 v-else
                 type="button"
                 class="inline-flex h-6 max-w-[min(100%,280px)] cursor-pointer items-center gap-1 rounded-full border border-dashed border-border px-2 text-xs text-text-3 transition-colors hover:border-border-hover hover:text-text-2"
-                :title="$L('附带当前页面')"
+                :title="`${$L('附带当前页面')}\n${context.label}`"
                 @click="contextAttached = true"
             >
                 <DooIcon :icon="Plus" class="shrink-0" />

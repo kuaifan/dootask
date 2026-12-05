@@ -1111,7 +1111,7 @@ class AssistantController extends AbstractController
             intval(Request::input('dialog_msg_id')),
             trim(Request::input('card_id', '')),
             trim(Request::input('action', '')),
-            Request::only(['created', 'report_id', 'trigger_id', 'msg_id'])
+            Request::only(['created', 'report_id', 'trigger_id', 'msg_id', 'version_id', 'applied_mode'])
         );
         return Base::retSuccess('success', $card);
     }

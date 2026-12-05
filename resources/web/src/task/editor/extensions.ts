@@ -8,6 +8,7 @@ import {TableKit} from '@tiptap/extension-table'
 import {Placeholder} from '@tiptap/extensions'
 import StarterKit from '@tiptap/starter-kit'
 import {Checklist, ChecklistItem, ContentCodeBlock, ContentImage, LINK_OPTIONS, SpanUnderline, TextColor} from '@/editor/schema'
+import {AiDiff} from '@/editor/rich/ai-diff'
 
 export interface TaskEditorExtensionOptions {
     placeholder: () => string
@@ -34,6 +35,7 @@ export function taskEditorExtensions(options: TaskEditorExtensionOptions): Exten
         TableKit.configure({
             table: {HTMLAttributes: {border: '1', style: 'border-collapse: collapse; width: 100%;'}},
         }),
+        AiDiff,
         // 触屏上编辑框点开全屏前是只读的，也要显示占位；真正只读时由调用方返回空字符串
         Placeholder.configure({placeholder: () => options.placeholder(), showOnlyWhenEditable: false}),
     ]

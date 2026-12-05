@@ -16,6 +16,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * @property string|null $text 内容（主要用于文档类型搜索）
  * @property int|null $size 大小(B)
  * @property int|null $userid 会员ID
+ * @property string|null $source 来源：user/ai/ai_rollback
+ * @property string|null $summary 修改摘要
  * @property \Illuminate\Support\Carbon|null $created_at
  * @property \Illuminate\Support\Carbon|null $updated_at
  * @property \Illuminate\Support\Carbon|null $deleted_at

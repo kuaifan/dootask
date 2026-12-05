@@ -85,22 +85,53 @@ class TextExtractor
         $phpWord = WordIOFactory::load($this->filePath);
         $text = '';
 
-        // Extract text from each section
+        // Extract text from each section (including tables)
         foreach ($phpWord->getSections() as $section) {
             foreach ($section->getElements() as $element) {
-                if (method_exists($element, 'getText')) {
-                    $text .= $element->getText() . "\n";
-                } elseif (method_exists($element, 'getElements')) {
-                    foreach ($element->getElements() as $childElement) {
-                        if (method_exists($childElement, 'getText')) {
-                            $text .= $childElement->getText() . "\n";
-                        }
-                    }
-                }
+                $text .= $this->extractWordElement($element);
             }
         }
 
         return $text;
+    }
+
+    private function extractWordElement(mixed $element): string
+    {
+        if ($element instanceof \PhpOffice\PhpWord\Element\Table) {
+            $tableText = '';
+            foreach ($element->getRows() as $row) {
+                $cells = [];
+                foreach ($row->getCells() as $cell) {
+                    $cellBuf = '';
+                    foreach ($cell->getElements() as $child) {
+                        $cellBuf .= $this->extractWordElement($child);
+                    }
+                    $trimmed = trim(preg_replace('/\s+/', ' ', $cellBuf) ?? '');
+                    if ($trimmed !== '') {
+                        $cells[] = $trimmed;
+                    }
+                }
+                if (!empty($cells)) {
+                    $tableText .= implode("\t", $cells) . "\n";
+                }
+            }
+            return $tableText;
+        }
+        if (is_object($element) && method_exists($element, 'getText')) {
+            $value = $element->getText();
+            if (is_string($value)) {
+                return $value . "\n";
+            }
+            return $this->extractWordElement($value);
+        }
+        if (is_object($element) && method_exists($element, 'getElements')) {
+            $buf = '';
+            foreach ($element->getElements() as $childElement) {
+                $buf .= $this->extractWordElement($childElement);
+            }
+            return $buf;
+        }
+        return '';
     }
 
     /**

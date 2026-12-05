@@ -46,6 +46,45 @@ export async function saveContent(id: number, content: string): Promise<{size: n
     return {size: data.size, msg}
 }
 
+export interface AiFilePatchResult {
+    file_id: number
+    dry_run: boolean
+    prev_version_id: number
+    version_id: number
+    size: number
+    applied_ops?: number
+    summary?: string
+}
+
+export interface AiFileRollbackResult {
+    file_id: number
+    prev_version_id: number
+    version_id: number
+    restored_from_id: number
+    size: number
+    summary?: string
+}
+
+export async function patchAiFile(params: {
+    id: number
+    base_version_id: number
+    operations: Record<string, unknown>[]
+    dry_run?: boolean
+    summary?: string
+}): Promise<{data: AiFilePatchResult, msg: string}> {
+    const {data, msg} = await post<AiFilePatchResult>('file/ai/patch', params)
+    return {data, msg}
+}
+
+export async function rollbackAiFile(id: number, targetVersionId: number, summary = ''): Promise<{data: AiFileRollbackResult, msg: string}> {
+    const {data, msg} = await post<AiFileRollbackResult>('file/ai/rollback', {
+        id,
+        target_version_id: targetVersionId,
+        ...summary ? {summary} : {},
+    })
+    return {data, msg}
+}
+
 /** 在线预览页（服务端转换后的预览，带版本号和时间戳避免缓存）；key 服务端已编码好，原样拼上 */
 export function previewUrl({name = '', key = ''}: FileContentData, now = Date.now()): string {
     const query = new URLSearchParams({version: window.systemInfo.version, __: String(now)})

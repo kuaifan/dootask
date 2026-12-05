@@ -201,7 +201,7 @@ function tryAutoSubmit() {
         return
     }
     pendingAutoSubmit.value = false
-    if (agent.messages.length === 0) {
+    if (!compose.value || agent.messages.length === 0) {
         void submit()
     }
 }

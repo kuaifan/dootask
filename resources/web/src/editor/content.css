@@ -255,3 +255,66 @@
 .rich-content.ProseMirror-hideselection *::selection {
     background: transparent;
 }
+
+/* AI 原地 Diff 审阅：红底删除线原文 + 绿底建议块 + 接受/拒绝微型按钮（纯 Decoration 不落盘） */
+.rich-content .ai-diff-del {
+    border-radius: 3px;
+    background: var(--color-danger-soft);
+    color: var(--color-danger-text);
+    text-decoration: line-through;
+}
+
+.rich-content .ai-diff-widget {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 4px;
+    vertical-align: baseline;
+    user-select: none;
+}
+
+.rich-content .ai-diff-add {
+    padding: 0 4px;
+    border: 1px solid var(--color-success-border);
+    border-radius: 3px;
+    background: var(--color-success-soft);
+    color: var(--color-success-text);
+}
+
+.rich-content .ai-diff-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.rich-content .ai-diff-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border: 1px solid var(--color-border);
+    border-radius: 4px;
+    background: var(--color-surface);
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.rich-content .ai-diff-btn-accept {
+    color: var(--color-success-text);
+    border-color: var(--color-success-border);
+}
+
+.rich-content .ai-diff-btn-accept:hover {
+    background: var(--color-success-soft);
+}
+
+.rich-content .ai-diff-btn-reject {
+    color: var(--color-danger-text);
+    border-color: var(--color-danger-border);
+}
+
+.rich-content .ai-diff-btn-reject:hover {
+    background: var(--color-danger-soft);
+}

@@ -8,9 +8,10 @@
  * - 提交成功后重置为本周周报并重新取模板，emit saved（Electron 子窗口里不在本窗口提示成功）
  * - AI 整理汇报（AI 可用时显示）：打开 AI 助手，应用时把 Markdown 结果转成 HTML 替换内容
  */
-import {reactive, ref, useTemplateRef, watch} from 'vue'
+import {onScopeDispose, reactive, ref, useTemplateRef, watch} from 'vue'
 import {ChevronLeft, ChevronRight, LoaderCircle, Share, Wrench} from 'lucide-vue-next'
 import {htmlPlainText} from '@/ai/assistant'
+import {registerActiveEditor} from '@/ai/editor-bridge'
 import {setPageName} from '@/ai/page-names'
 import {get, post} from '@/api/client'
 import {alertApiError, toastApiError} from '@/api/feedback'
@@ -42,7 +43,23 @@ const emit = defineEmits<{
 const user = useUserStore()
 const microApps = useMicroAppStore()
 const touch = useTouch()
-const editor = useTemplateRef<{focus: () => void}>('editor')
+const editor = useTemplateRef<InstanceType<typeof RichEditor>>('editor')
+
+onScopeDispose(registerActiveEditor({
+    entityType: 'report',
+    entityId: () => form.id || reportId,
+    fileType: () => 'document',
+    getState: () => ({
+        readonly: false,
+        dirty: !!form.content.trim(),
+        selection: editor.value?.getSelection(),
+        draft_excerpt: form.content || undefined,
+    }),
+    applyDraft: ({content, mode, review, reason}) => {
+        const res = editor.value?.applyDraft(content, mode, {review, reason}) ?? {applied: false}
+        return {...res, dirty: !!form.content.trim()}
+    },
+}))
 
 const form = reactive({
     /** 已有汇报的 ID（新增时为该周期已提交过的） */

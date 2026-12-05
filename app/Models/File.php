@@ -786,7 +786,7 @@ class File extends AbstractModel
      * @param File|null $data   发送内容，默认为[id]
      * @param array $userid     指定会员，默认为可查看文件的人
      */
-    public function pushMsg($action, $data = null, $userid = null)
+    public function pushMsg($action, $data = null, $userid = null, bool $ignoreSelf = true)
     {
         if ($data === null) {
             $data = [
@@ -809,10 +809,12 @@ class File extends AbstractModel
             $msg['time'] = time();
         }
         $params = [
-            'ignoreFd' => Request::header('fd'),
             'userid' => $userid,
             'msg' => $msg
         ];
+        if ($ignoreSelf) {
+            $params['ignoreFd'] = Request::header('fd');
+        }
         $task = new PushTask($params, false);
         Task::deliver($task);
     }

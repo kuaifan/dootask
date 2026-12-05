@@ -11,6 +11,7 @@ import TextAlign from '@tiptap/extension-text-align'
 import {Placeholder} from '@tiptap/extensions'
 import StarterKit from '@tiptap/starter-kit'
 import {Checklist, ChecklistItem, ContentCodeBlock, ContentImage, LINK_OPTIONS, SpanUnderline, TextColor} from '../schema'
+import {AiDiff} from './ai-diff'
 import {Find} from './find'
 import {Indent} from './indent'
 import {Video} from './video'
@@ -35,6 +36,7 @@ export function richEditorExtensions(placeholder = ''): Extensions {
         Indent,
         Video,
         Find,
+        AiDiff,
         Placeholder.configure({placeholder}),
     ]
 }

@@ -15,7 +15,7 @@ export interface CardContext {
 }
 
 export interface CardState {
-    status?: 'created' | 'submitted' | 'dismissed' | string
+    status?: 'created' | 'submitted' | 'dismissed' | 'applied' | 'rolled_back' | string
     created?: {index: number, task_id: number}[]
     /** report_draft 提交后的汇报 */
     report_id?: number
@@ -25,6 +25,9 @@ export interface CardState {
     msg_id?: number
     /** followup 「延期一天」后的截止时间 */
     end_at?: string
+    /** file_diff_preview / file_updated 对应的版本ID与写入模式 */
+    version_id?: number
+    applied_mode?: 'save' | 'draft'
     /** 谁点的（项目职责的卡片项目成员都能点） */
     by?: number
 }
@@ -86,4 +89,33 @@ export interface FollowupData {
     /** 最后一次有人动过（任务改动或讨论区消息） */
     last_active?: string
     remind?: string
+}
+
+/** 文件差异预览卡（写前审阅：展示 diff，点「应用修改」调用 file/ai/patch 或写入草稿） */
+export interface FileDiffPreviewData {
+    file_id?: number
+    name?: string
+    base_version_id?: number
+    summary?: string
+    operations?: Record<string, unknown>[]
+    target?: 'save' | 'draft'
+    draft_content?: string
+    draft_mode?: 'replace' | 'append' | 'replace_selection'
+    diff?: {
+        added_lines?: number
+        removed_lines?: number
+        unified?: string
+        truncated?: boolean
+    }
+}
+
+/** 文件已更新卡（写后回报：可打开文件或一键撤销至 prev_version_id） */
+export interface FileUpdatedData {
+    file_id?: number
+    name?: string
+    version_id?: number
+    prev_version_id?: number
+    summary?: string
+    added_lines?: number
+    removed_lines?: number
 }

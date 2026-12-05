@@ -10,12 +10,16 @@
 import {post} from '@/api/client'
 import {appPageConfig} from '@/microapp/host'
 import {onSocket, sendSocket} from '@/realtime/socket'
+import {
+    applyActiveEditorDraftAsync, execActiveOfficeAction, getActiveEditorStateAsync, type DraftApplyMode,
+} from '../editor-bridge'
 import {executeAction} from './actions'
 import {
     basePageContext, collectElements, nativeAppPage, refMapOf, resolveActiveContext, UNREACHABLE_TEXT,
     type ActiveContext, type ElementInfo, type OperationScope, type PageContext,
 } from './context'
 import {performInput} from './input'
+import {extractDocumentSelection, extractVisibleContent} from './visible-content'
 
 interface OperationRequest {
     requestId: string
@@ -73,6 +77,21 @@ async function getPageContext(payload: Record<string, unknown>): Promise<PageCon
     const context = basePageContext(active.doc, offset)
     context.frame = {scope: active.scope, app_name: active.appName, operable: true}
     lastContext = active
+    if (payload.include_visible_text !== false) {
+        const visible = extractVisibleContent(active.doc, {
+            maxChars: Number(payload.max_visible_chars) || undefined,
+        })
+        if (visible.text) {
+            context.visible_text = visible.text
+            if (visible.truncated) {
+                context.visible_text_truncated = true
+            }
+        }
+    }
+    const pageSel = extractDocumentSelection(active.doc)
+    if (pageSel) {
+        context.selection = pageSel
+    }
     if (payload.include_elements === false) {
         refElements = new Map()
         return context
@@ -176,6 +195,32 @@ function handleRequest(action: string, payload: Record<string, unknown>): Promis
             return executeAction(payload.name, (payload.params ?? {}) as Record<string, unknown>)
         case 'execute_element_action':
             return executeElementAction(payload)
+        case 'get_editor_state':
+            return getActiveEditorStateAsync({
+                entity_type: typeof payload.entity_type === 'string' ? payload.entity_type : undefined,
+                entity_id: Number(payload.entity_id) || undefined,
+            })
+        case 'apply_editor_draft':
+            if (typeof payload.content !== 'string') {
+                throw new Error('缺少 content 参数')
+            }
+            return applyActiveEditorDraftAsync({
+                entity_type: typeof payload.entity_type === 'string' ? payload.entity_type : undefined,
+                entity_id: Number(payload.entity_id) || undefined,
+                content: payload.content,
+                mode: (typeof payload.mode === 'string' ? payload.mode : 'replace') as DraftApplyMode,
+                review: typeof payload.review === 'boolean' ? payload.review : undefined,
+                reason: typeof payload.reason === 'string' ? payload.reason : undefined,
+            })
+        case 'exec_office_action':
+            if (typeof payload.cmd !== 'string' || !payload.cmd.trim()) {
+                throw new Error('缺少 cmd 参数')
+            }
+            return execActiveOfficeAction({
+                entity_id: Number(payload.entity_id) || undefined,
+                cmd: payload.cmd.trim(),
+                params: payload.params && typeof payload.params === 'object' ? payload.params as Record<string, unknown> : {},
+            })
         default:
             throw new Error(`未知的操作类型: ${action}`)
     }

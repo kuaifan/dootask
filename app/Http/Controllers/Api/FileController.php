@@ -14,6 +14,8 @@ use App\Models\FileUser;
 use App\Models\User;
 use App\Models\UserRecentItem;
 use App\Services\CollaborationFileService;
+use App\Module\AiFile\Adapters\AttachmentAdapter;
+use App\Module\AiFile\AiFileException;
 use App\Module\Base;
 use App\Module\Down;
 use App\Module\Lock;
@@ -235,7 +237,7 @@ class FileController extends AbstractController
      */
     public function fetch()
     {
-        User::auth();
+        $user = User::auth();
         //
         $path = trim(Request::input('path'));
         $offset = intval(Request::input('offset', 0));
@@ -245,8 +247,15 @@ class FileController extends AbstractController
             return Base::retError('参数错误：path 不能为空');
         }
 
-        // 直接传入路径，ManticoreFile 内部处理 URL 解析
-        $result = ManticoreFile::extractFileContentPaginated($path, $offset, $limit);
+        // 校验路径归属与用户查看权限，防止任意 uploads 路径横向越权
+        try {
+            $authorizedPath = AttachmentAdapter::authorizeFetchPath($user, $path);
+        } catch (AiFileException $e) {
+            return Base::retError($e->getMessage(), $e->toErrorData());
+        }
+
+        // 使用鉴权后的规范相对路径提取文本
+        $result = ManticoreFile::extractFileContentPaginated($authorizedPath, $offset, $limit);
 
         if (isset($result['error'])) {
             return Base::retError($result['error']);
@@ -948,7 +957,7 @@ class FileController extends AbstractController
         //
         $file = File::permissionFind(intval($id), $user);
         //
-        $data = FileContent::select(['id', 'size', 'userid', 'created_at'])
+        $data = FileContent::select(['id', 'size', 'userid', 'source', 'summary', 'created_at'])
             ->whereFid($file->id)
             ->orderByDesc('id')
             ->paginate(Base::getPaginate(100, 20));

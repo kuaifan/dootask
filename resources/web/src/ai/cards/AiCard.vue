@@ -10,13 +10,18 @@ import type {DootaskLinkType} from '@/app/dootask-link'
 import MarkdownView from '@/ui/markdown/MarkdownView.vue'
 import type {CardPart} from '../protocol'
 import BatchPreviewCard from './BatchPreviewCard.vue'
+import FileDiffPreviewCard from './FileDiffPreviewCard.vue'
+import FileUpdatedCard from './FileUpdatedCard.vue'
 import FollowupCard from './FollowupCard.vue'
 import MemorySavedCard from './MemorySavedCard.vue'
 import ProjectRiskCard from './ProjectRiskCard.vue'
 import ReportDraftCard from './ReportDraftCard.vue'
 import RoutineProposalCard from './RoutineProposalCard.vue'
 import TaskListCard from './TaskListCard.vue'
-import {cardRaisedKey, type BatchPreviewData, type CardContext, type CardState, type FollowupData, type MemorySavedData, type ProjectRiskData, type ReportDraftData, type RoutineProposalData, type TaskListData} from './types'
+import {
+    cardRaisedKey, type BatchPreviewData, type CardContext, type CardState, type FileDiffPreviewData, type FileUpdatedData,
+    type FollowupData, type MemorySavedData, type ProjectRiskData, type ReportDraftData, type RoutineProposalData, type TaskListData,
+} from './types'
 
 const {part, context, beforeNavigate} = defineProps<{
     part: CardPart
@@ -91,6 +96,22 @@ async function submit(action: string, params: Record<string, unknown> = {}) {
             :state="state"
             :can-act="context.canAct"
             :submit="submit"
+        />
+        <FileDiffPreviewCard
+            v-else-if="part.card === 'file_diff_preview'"
+            :data="data as FileDiffPreviewData"
+            :state="state"
+            :can-act="context.canAct"
+            :submit="submit"
+            :before-navigate="beforeNavigate"
+        />
+        <FileUpdatedCard
+            v-else-if="part.card === 'file_updated'"
+            :data="data as FileUpdatedData"
+            :state="state"
+            :can-act="context.canAct"
+            :submit="submit"
+            :before-navigate="beforeNavigate"
         />
         <MarkdownView v-else :text="String(part.fallback ?? '')" :before-navigate="beforeNavigate" />
     </div>

@@ -17,6 +17,7 @@ import {reportViewing} from '@/report/viewing'
 import {searchViewing} from '@/search/viewing'
 import {openDrawer, type DrawerName} from '@/shell/drawers'
 import {useTaskStore} from '@/task/store'
+import {activeDocumentSelection, activeSelectionFor} from './editor-bridge'
 import {pageName} from './page-names'
 
 /** 判断页面要看的路由部分（当前路由，或 router.resolve 出的二级页面路由） */
@@ -39,6 +40,8 @@ export interface PageContext {
     entity: {type: PageEntityType, id: number | string, name: string} | null
     /** 没有对象时页面里正在看的内容（搜索词、日历范围），显示在标签上并交给服务端 */
     title?: string
+    /** 活跃编辑器里的当前划选文本（存在时显示字数并随 page_context 发给服务端） */
+    selection?: {text: string, chars: number}
 }
 
 function page(key: string, pageLabel: string, title = ''): PageContext {
@@ -174,26 +177,38 @@ const SETTING_LABELS: Record<string, string> = {
     'manage-setting-system': '系统设置',
 }
 
+/** 若当前页面实体对应的编辑器存在划选文本，或普通页面存在浏览器划选文本，则附带到上下文中 */
+function attachSelection(context: PageContext | null): PageContext | null {
+    if (!context) {
+        return null
+    }
+    const targetType = context.entity?.type
+        ?? (context.key === 'report-new' ? 'report' : null)
+    const editorSelection = targetType ? activeSelectionFor(targetType, context.entity?.id ?? 0) : null
+    const selection = editorSelection ?? activeDocumentSelection()
+    return selection ? {...context, selection} : context
+}
+
 /** 当前页面的上下文；不认识的页面为 null */
 export function pageContextOf(route: PageRoute): PageContext | null {
     const viewing = useTaskStore().viewing
     if (viewing > 0) {
-        return taskContext(viewing)
+        return attachSelection(taskContext(viewing))
     }
     if (dialogModalOpen.value && currentDialog.id > 0) {
-        return dialogContext(currentDialog.id)
+        return attachSelection(dialogContext(currentDialog.id))
     }
     const app = openedMicroApp()
     if (app) {
-        return microAppContext(app)
+        return attachSelection(microAppContext(app))
     }
     if (searchViewing.modalOpen) {
         return searchContext(searchViewing.modalKeyword)
     }
     if (openDrawer.value) {
-        return drawerContext(openDrawer.value)
+        return attachSelection(drawerContext(openDrawer.value))
     }
-    return routeContext(route)
+    return attachSelection(routeContext(route))
 }
 
 /** 只按路由判断的上下文 */
@@ -262,14 +277,16 @@ export function pageContextType(context: PageContext): PageContextType {
 
 /** 标签上显示的文字 */
 export function pageContextLabel(context: PageContext): string {
-    return context.entity?.name || context.title || $L(context.pageLabel)
+    const base = context.entity?.name || context.title || $L(context.pageLabel)
+    return context.selection ? $L('(*) · 已选中 (*) 字', base, context.selection.chars) : base
 }
 
-/** 发送时的 page_context：有对象时给对象类型、ID、名称；没有对象时给页面名和正在看的内容 */
-export function pageContextPayload(context: PageContext): {items: {type: string, id: string | number, title: string}[]} {
+/** 发送时的 page_context：有对象时给对象类型、ID、名称（有划选文本时附带 selection）；没有对象时给页面名和正在看的内容 */
+export function pageContextPayload(context: PageContext): {items: {type: string, id: string | number, title: string, selection?: string}[]} {
+    const selection = context.selection?.text ? {selection: context.selection.text} : {}
     const entity = context.entity
     if (entity) {
-        return {items: [{type: entity.type, id: entity.id, title: entity.name}]}
+        return {items: [{type: entity.type, id: entity.id, title: entity.name, ...selection}]}
     }
-    return {items: [{type: context.pageLabel, id: '', title: context.title ?? ''}]}
+    return {items: [{type: context.pageLabel, id: '', title: context.title ?? '', ...selection}]}
 }

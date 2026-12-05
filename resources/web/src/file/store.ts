@@ -52,8 +52,21 @@ declare module '@/realtime/socket' {
             | {action: 'delete', data: {id: number}}
             /** 打包进度（见 pack.ts） */
             | {action: 'compress', data: {name: string, url: string, progress: number}}
-            /** 有人保存了内容（见 content/FileContent.vue）；time 为秒 */
-            | {action: 'content', data: {id: number}, nickname: string, time: number}
+            /** 有人或 AI 保存了内容（见 content/FileContent.vue）；time 为秒 */
+            | {
+                action: 'content'
+                data: {
+                    id: number
+                    source?: 'user' | 'ai' | 'ai_rollback'
+                    version_id?: number
+                    prev_version_id?: number
+                    restored_from_id?: number
+                    summary?: string
+                    operator_id?: number
+                }
+                nickname: string
+                time: number
+            }
     }
 }
 

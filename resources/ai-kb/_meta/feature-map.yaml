@@ -123,6 +123,7 @@ features:
       - file.preview.concept
       - file.search.howto
       - file.collaboration.howto
+      - file.ai-edit.howto
       - file.version.concept
       - file.webdav.howto
 

@@ -149,6 +149,7 @@ watch(floating, value => {
 
 watch(floatOpen, value => {
     if (!value) {
+        stopMoving?.()
         fullscreen.value = false
     }
 })
@@ -164,18 +165,40 @@ watch([viewport.width, viewport.height], () => {
 let stopMoving: (() => void) | undefined
 
 function track(event: PointerEvent, onMove: (dx: number, dy: number) => void) {
+    stopMoving?.()
     const startX = event.clientX
     const startY = event.clientY
+    const captureEl = event.currentTarget instanceof Element ? event.currentTarget : null
+    const pointerId = event.pointerId
+    try {
+        captureEl?.setPointerCapture(pointerId)
+    } catch {
+        // ignore unsupported pointer capture
+    }
     moving.value = true
     const cleanups = [
-        useEventListener(window, 'pointermove', (move: PointerEvent) => onMove(move.clientX - startX, move.clientY - startY)),
+        useEventListener(window, 'pointermove', (move: PointerEvent) => {
+            if (move.buttons === 0) {
+                stopMoving?.()
+                return
+            }
+            onMove(move.clientX - startX, move.clientY - startY)
+        }),
         useEventListener(window, 'pointerup', () => stopMoving?.()),
         useEventListener(window, 'pointercancel', () => stopMoving?.()),
         useEventListener(window, 'contextmenu', () => stopMoving?.()),
+        useEventListener(window, 'blur', () => stopMoving?.()),
     ]
     stopMoving = () => {
         cleanups.forEach(cleanup => cleanup())
         stopMoving = undefined
+        try {
+            if (captureEl?.hasPointerCapture(pointerId)) {
+                captureEl.releasePointerCapture(pointerId)
+            }
+        } catch {
+            // ignore
+        }
         moving.value = false
         save()
     }
@@ -348,11 +371,14 @@ defineExpose({prepareForNavigate})
 <template>
     <template v-if="floating">
         <Teleport to="body">
+            <!-- 拖动/缩放期间铺一层透明拦截膜，防止指针滑入底层 iframe 后丢失 pointerup -->
+            <div v-if="open && moving" class="fixed inset-0 cursor-move select-none" :style="{zIndex: zIndex - 1}" />
             <!-- appear：第一次从浮动按钮打开时，浮窗和 open 同时出现，也要有展开动画 -->
             <Transition appear :css="false" @enter="(el, done) => animateWindow(el, true, done)" @leave="(el, done) => animateWindow(el, false, done)">
                 <div
                     v-if="open"
                     ref="windowEl"
+                    data-ai-assistant-ui="true"
                     class="pointer-events-auto fixed flex flex-col overflow-hidden bg-surface shadow-lg"
                     :class="[
                         fullscreen ? 'inset-3 rounded-2xl' : 'rounded-2xl',
@@ -414,6 +440,7 @@ defineExpose({prepareForNavigate})
         @closed="emit('closed')"
     >
         <div
+            data-ai-assistant-ui="true"
             class="flex shrink-0 items-center gap-2 pr-2.5 pl-6"
             :class="mode === 'chat' ? 'h-[54px] pl-4' : 'h-[60px]'"
         >
@@ -429,7 +456,7 @@ defineExpose({prepareForNavigate})
                 <DooIcon :icon="X" :stroke-width="1.5" class="transition-transform duration-200 group-hover/close:-rotate-90" />
             </button>
         </div>
-        <div class="flex min-h-0 flex-1 flex-col">
+        <div data-ai-assistant-ui="true" class="flex min-h-0 flex-1 flex-col">
             <slot :sheet="mode === 'chat'" />
         </div>
     </DooModal>

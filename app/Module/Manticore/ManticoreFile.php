@@ -5,6 +5,8 @@ namespace App\Module\Manticore;
 use App\Models\File;
 use App\Models\FileContent;
 use App\Models\FileUser;
+use App\Module\AiFile\Adapters\DrawioAdapter;
+use App\Module\AiFile\Adapters\MindAdapter;
 use App\Module\Apps;
 use App\Module\Base;
 use App\Module\TextExtractor;
@@ -34,7 +36,7 @@ class ManticoreFile
     /**
      * 可搜索的文件类型
      */
-    public const SEARCHABLE_TYPES = ['document', 'word', 'excel', 'ppt', 'txt', 'md', 'text', 'code'];
+    public const SEARCHABLE_TYPES = ['document', 'word', 'excel', 'ppt', 'txt', 'md', 'text', 'code', 'mind', 'drawio'];
 
     /**
      * 最大内容长度（字符）- 提取后的文本内容限制（服务全文检索范围）。
@@ -462,9 +464,17 @@ class ManticoreFile
                 return $contentData['content'];
             }
 
-            // 2.2 通过路径提取
+            // 2.2 通过路径提取（思维导图与流程图走结构化纯文本提取）
             $filePath = $contentData['url'] ?? null;
             if ($filePath && str_starts_with($filePath, 'uploads/')) {
+                if ($file->type === 'mind') {
+                    $raw = @file_get_contents(public_path($filePath));
+                    return is_string($raw) ? MindAdapter::extractPlainText($raw) : '';
+                }
+                if ($file->type === 'drawio') {
+                    $raw = @file_get_contents(public_path($filePath));
+                    return is_string($raw) ? DrawioAdapter::extractPlainText($raw) : '';
+                }
                 $result = self::extractFromPath($filePath);
                 if (is_string($result)) {
                     return $result;

@@ -2,7 +2,7 @@
 
 > 此文件由 `php artisan doc:api-map` 生成，勿手改。
 
-接口总数：392
+接口总数：399
 
 ## 路由规则
 
@@ -378,6 +378,18 @@ API 使用动态路由（见 `routes/web.php`），URL 段映射为控制器方�
 | api/file/dav/conflicts | dav__conflicts() | get | 获取 WebDAV 路径冲突明细 |
 | api/file/dav/conflictrename | dav__conflictrename() | post | 管理员重命名 WebDAV 冲突文件 |
 | api/file/dav/userrevoke | dav__userrevoke() | post | 撤销用户全部 WebDAV 应用密码 |
+
+## file/ai（FileAiController）
+
+| URL | 方法名 | HTTP | 说明 |
+| --- | --- | --- | --- |
+| api/file/ai/outline | ai__outline() | get | 获取文件大纲与版本信息 |
+| api/file/ai/read | ai__read() | get | 分片或按视图读取文件内容 |
+| api/file/ai/patch | ai__patch() | post | 结构化局部修改文件 |
+| api/file/ai/write | ai__write() | post | 整篇覆盖写入文件 |
+| api/file/ai/create | ai__create() | post | 创建文件并一步写入内容 |
+| api/file/ai/rollback | ai__rollback() | post | 撤销至指定历史版本 |
+| api/file/ai/attachment | ai__attachment() | get | 授权读取任务附件或消息文件 |
 
 ## file（FileController）
 

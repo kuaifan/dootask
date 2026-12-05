@@ -7,6 +7,7 @@ import type {LanguageName} from '@/i18n'
 import {dayjs} from '@/utils/dayjs'
 
 const INNER_API = 'http://nginx/api/'
+export const OFFICE_AI_BRIDGE_GUID = 'asc.{D007A5C0-A1B2-4C3D-8E9F-D007A5C0A101}'
 
 export interface OfficeSource {
     /** 文件类型（word / excel / ppt）或扩展名 */
@@ -25,6 +26,7 @@ export interface OfficeSource {
 export interface OfficeUser {
     id: string
     name: string
+    image?: string
 }
 
 /** 文档标识：id-更新时间戳（接口带 only_update_at 返回的 id、update_at），历史版本再加后缀 */
@@ -41,7 +43,10 @@ export function officeLang(language: LanguageName): string {
     return language === 'zh-CHT' ? 'zh-TW' : language
 }
 
-export function officeConfig(source: OfficeSource, options: {token: string, user: OfficeUser, language: LanguageName, dark: boolean, electron: boolean}) {
+export function officeConfig(
+    source: OfficeSource,
+    options: {token: string, user: OfficeUser, language: LanguageName, dark: boolean, electron: boolean, pluginConfigUrl?: string},
+) {
     const fileType = officeFileType(source.type)
     const title = source.name.includes('.') ? source.name : `${source.name}.${source.ext || fileType}`
     const separator = source.url.includes('?') ? '&' : '?'
@@ -63,6 +68,14 @@ export function officeConfig(source: OfficeSource, options: {token: string, user
                 forcesave: true,
                 help: false,
             },
+            ...options.pluginConfigUrl
+                ? {
+                        plugins: {
+                            autostart: [OFFICE_AI_BRIDGE_GUID],
+                            pluginsData: [options.pluginConfigUrl],
+                        },
+                    }
+                : {},
             callbackUrl: edit ? `${INNER_API}file/content/office?id=${source.callbackId}&dootask-token=${encodeURIComponent(options.token)}` : null,
         },
     }

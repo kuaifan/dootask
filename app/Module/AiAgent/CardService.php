@@ -6,6 +6,7 @@ use App\Exceptions\ApiException;
 use App\Models\AiFollowupIgnore;
 use App\Models\AiMemory;
 use App\Models\AiMessage;
+use App\Models\FileContent;
 use App\Models\ProjectTask;
 use App\Models\ProjectTaskUser;
 use App\Models\ProjectUser;
@@ -103,6 +104,8 @@ class CardService
                 'risk_delay' => self::delayed($part, self::cardTask($part, 'project_risk', ['overdue'])),
                 'risk_claim' => self::claimed(self::cardTask($part, 'project_risk', ['unowned']), $userid),
                 'memory_forget' => self::forgotten($part, $userid),
+                'file_apply' => self::fileApplied($part, $params),
+                'file_rollback' => self::fileRolledBack($part, $params),
                 'dismiss' => ['status' => 'dismissed'],
                 default => throw new ApiException('参数错误'),
             };
@@ -188,6 +191,42 @@ class CardService
             throw new ApiException('记忆还在，删除后再试');
         }
         return ['status' => 'forgotten'];
+    }
+
+    /**
+     * 文件差异预览卡「应用修改」：客户端调 file/ai/patch 落盘（或写入编辑器草稿）后回报
+     */
+    private static function fileApplied(array $part, array $params): array
+    {
+        $fileId = intval($part['data']['file_id'] ?? 0);
+        if (($part['card'] ?? '') !== 'file_diff_preview' || $fileId <= 0) {
+            throw new ApiException('参数错误');
+        }
+        $mode = (string) ($params['applied_mode'] ?? 'save');
+        if ($mode === 'draft') {
+            return ['status' => 'applied', 'applied_mode' => 'draft'];
+        }
+        $versionId = intval($params['version_id'] ?? 0);
+        if ($versionId <= 0 || !FileContent::whereFid($fileId)->whereId($versionId)->exists()) {
+            throw new ApiException('文件版本不存在');
+        }
+        return ['status' => 'applied', 'version_id' => $versionId];
+    }
+
+    /**
+     * 文件已更新卡「撤销修改」：客户端调 file/ai/rollback 还原后回报
+     */
+    private static function fileRolledBack(array $part, array $params): array
+    {
+        $fileId = intval($part['data']['file_id'] ?? 0);
+        if (($part['card'] ?? '') !== 'file_updated' || $fileId <= 0) {
+            throw new ApiException('参数错误');
+        }
+        $versionId = intval($params['version_id'] ?? 0);
+        if ($versionId <= 0 || !FileContent::whereFid($fileId)->whereId($versionId)->exists()) {
+            throw new ApiException('文件版本不存在');
+        }
+        return ['status' => 'rolled_back', 'version_id' => $versionId];
     }
 
     /**

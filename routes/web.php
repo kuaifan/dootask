@@ -5,6 +5,7 @@ use App\Http\Controllers\IndexController;
 use App\Http\Controllers\WebDavProtocolController;
 use App\Http\Controllers\Api\TestController;
 use App\Http\Controllers\Api\FileController;
+use App\Http\Controllers\Api\FileAiController;
 use App\Http\Controllers\Api\FileDavController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\PushController;
@@ -77,6 +78,7 @@ Route::prefix('api')->middleware(['webapi'])->group(function () {
     Route::any('dialog/{method}/{action}',              DialogController::class);
     // 文件
     Route::any('file/dav/{action}',                     FileDavController::class)->defaults('method', 'dav');
+    Route::any('file/ai/{action}',                      FileAiController::class)->defaults('method', 'ai');
     Route::any('file/{method}',                         FileController::class);
     Route::any('file/{method}/{action}',                FileController::class);
     // 分片上传

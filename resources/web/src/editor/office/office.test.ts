@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest'
 import {dayjs} from '@/utils/dayjs'
-import {officeConfig, officeDocumentKey, officeFileType} from './office'
+import {OFFICE_AI_BRIDGE_GUID, officeConfig, officeDocumentKey, officeFileType} from './office'
 
 const options = {token: 't', user: {id: '1', name: 'a'}, language: 'zh-CHT' as const, dark: true, electron: false}
 
@@ -32,6 +32,23 @@ describe('officeConfig', () => {
         expect(config.editorConfig.callbackUrl).toBeNull()
         expect(config.document.title).toBe(' ')
         expect(config.document.url).toBe('http://nginx/api/dialog/msg/download/?token=t')
+    })
+
+    it('未传 pluginConfigUrl 时不挂载 AI 桥接插件', () => {
+        const config = officeConfig({type: 'excel', name: 'sales', url: 'file/content/?id=9', documentKey: '9-100', callbackId: 9}, options)
+        expect(config.editorConfig.plugins).toBeUndefined()
+    })
+
+    it('传入 pluginConfigUrl 时挂载后台 AI 桥接插件并自动启动', () => {
+        const url = 'https://demo.dootask.com/ai/assets/office-ai-bridge/config.json'
+        const config = officeConfig(
+            {type: 'excel', name: 'sales', url: 'file/content/?id=9', documentKey: '9-100', callbackId: 9},
+            {...options, pluginConfigUrl: url},
+        )
+        expect(config.editorConfig.plugins).toEqual({
+            autostart: [OFFICE_AI_BRIDGE_GUID],
+            pluginsData: [url],
+        })
     })
 })
 

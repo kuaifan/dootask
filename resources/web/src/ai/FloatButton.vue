@@ -285,6 +285,7 @@ function onPointerLeave(event: PointerEvent) {
     <div
         v-if="position"
         ref="wrapper"
+        data-ai-assistant-ui="true"
         class="pointer-events-auto fixed flex items-center"
         :class="[position.fromRight ? 'justify-end' : 'justify-start', dragging ? 'ai-float-dragging' : 'ai-float-snap']"
         :style="wrapperStyle"

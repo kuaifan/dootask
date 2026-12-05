@@ -23,6 +23,8 @@ interface HistoryRow {
     id: number
     userid: number
     size: number
+    source?: 'user' | 'ai' | 'ai_rollback' | string
+    summary?: string | null
     created_at: string
 }
 
@@ -72,9 +74,14 @@ onMounted(load)
     <div :style="{width: `${width}px`}">
         <DooTable :columns="columns" :data="list" :loading="loading" :empty-text="emptyText" :max-height="windowState.height - 180" plain>
             <template #cell-userid="{row}">
-                <div class="flex items-center gap-1.5">
+                <div class="flex min-w-0 items-center gap-1.5">
                     <UserAvatar :userid="row.userid" :size="22" />
                     <UserName class="min-w-0 truncate" :userid="row.userid" />
+                    <span
+                        v-if="row.source === 'ai' || row.source === 'ai_rollback'"
+                        v-tooltip="row.summary || ''"
+                        class="shrink-0 rounded bg-primary/10 px-1 py-0.5 text-[11px] leading-none text-primary"
+                    >{{ row.source === 'ai_rollback' ? $L('AI撤销') : 'AI' }}</span>
                 </div>
             </template>
             <template #cell-action="{row, index}">

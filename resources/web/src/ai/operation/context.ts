@@ -62,6 +62,11 @@ export interface PageContext {
     ref_map?: Record<string, {role: string, name?: string}>
     /** ARIA 快照 YAML（模型主要看这个） */
     snapshot?: string
+    /** 当前屏幕可视区域内用户能看到的页面正文（已排除 AI 浮窗） */
+    visible_text?: string
+    visible_text_truncated?: boolean
+    /** 当前页面中用户划选的文本 */
+    selection?: {text: string, chars: number}
     query?: string
     keyword_matched?: boolean
     vector_matched?: boolean

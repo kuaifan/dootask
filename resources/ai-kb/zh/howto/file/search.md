@@ -17,10 +17,10 @@ related_pages: [file]
 prerequisites: []
 negative:
   - 「文件」页内置搜索只匹配文件名 / 文件 ID，不搜文件内容
-  - 文件内容搜索需走全局搜索（Manticore 索引），仅文档类与文本类文件被索引
+  - 文件内容搜索需走全局搜索（Manticore 索引），覆盖文档、文本/代码、Office、PDF、思维导图与流程图内容
   - 单次返回最多 100 条，默认 50 条
   - 搜索范围 = 自己的文件 + 共享给自己的文件，不跨他人私有空间
-last_verified: v1.7.90
+last_verified: v1.11.0
 ---
 
 # 搜索文件
@@ -42,8 +42,8 @@ last_verified: v1.7.90
 
 ## 文件内容搜索（全局搜索）
 - 入口：全局搜索框 → 选择「文件」标签
-- 索引由 Manticore 提供，仅文档类（document / txt / code / pdf 抽取出的文本）被索引
-- office 文件（doc/xls/ppt）已索引后可按内容关键词命中
+- 索引由 Manticore 提供，覆盖在线文档（document）、纯文本/代码（txt / code）、思维导图（mind 节点与备注）、流程图（drawio 节点与连线标签）以及 PDF 抽取出的文本
+- office 文件（doc/xls/ppt，含 Word 表格）已索引后可按内容关键词命中
 - 图片本身不参与内容索引；如需理解图中文字，可把图片交给 AI 助手直接识别（多模态）
 
 ## 不支持

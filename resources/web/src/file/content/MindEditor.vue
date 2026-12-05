@@ -7,11 +7,18 @@
  * - 左下快捷栏：缩放 10–300%、图形和样式（只读时隐藏）、展开层级、居中、移动（拖动画布，只读时默认开）
  * - exportImage(type, name)：导出 PNG / PDF，文件名没给时取根节点文字（都没有时"无标题"）
  */
-import {ref, useTemplateRef, watch} from 'vue'
-import {Hand, ListCollapse, LocateFixed, Palette, Shapes, ZoomIn} from 'lucide-vue-next'
+import {computed, ref, useTemplateRef, watch} from 'vue'
+import {Copy, GitFork, Hand, ListCollapse, LocateFixed, Palette, Plus, Shapes, ZoomIn} from 'lucide-vue-next'
+import {notifyEditorSelectionChange, type EditorSelection} from '@/ai/editor-bridge'
+import {aiEditorFloatActions, aiEditorMenuItem, runAiEditorMenuCommand, triggerSelectionAiAction} from '@/ai/editor-menu'
+import SelectionAiBar, {type SelectionAiAction, type SelectionAnchor} from '@/ai/SelectionAiBar.vue'
 import {$L} from '@/i18n'
 import {apiUrl} from '@/platform/url'
 import {themeName} from '@/system/theme'
+import type {DropdownOption} from '@/ui/dropdown'
+import {openMenu} from '@/ui/menu'
+import {toast} from '@/ui/toast'
+import {useTouch} from '@/ui/viewport'
 import type {FileContentData} from './content'
 import FileFrame from './FileFrame.vue'
 import {canonicalMind, mindContent} from './mind'
@@ -50,16 +57,118 @@ const LEVELS = [
 /** 命令执行后等导图处理完再恢复移动模式 */
 const HAND_RESTORE_DELAY = 300
 
+const root = useTemplateRef<HTMLElement>('root')
 const frame = useTemplateRef<InstanceType<typeof FileFrame>>('frame')
+const touch = useTouch()
 const loading = ref(true)
 const hand = ref(readonly)
 const zoom = ref(100)
+const selection = ref<EditorSelection | undefined>(undefined)
+const selectionAnchor = ref<SelectionAnchor | null>(null)
 const src = apiUrl(`../minder/index.html?type=manual&readonly=${readonly ? 'yes' : 'no'}`)
 /** 最近一次发给 / 收到导图的原始串，相同的不再重复下发 */
 let synced = ''
 /** 最近一次同步到导图的规范化内容：初始化兜底和切换主题引起的无实质变化回传不改写 model（避免误标「未保存」） */
 let baseline = ''
 let handTimer: ReturnType<typeof setTimeout> | undefined
+
+const floatActions = computed(() => aiEditorFloatActions('mind', {readonly}))
+const floatBarVisible = computed(() => !touch.value && !!selectionAnchor.value && !!selection.value?.text && floatActions.value.length > 0)
+
+function parseSelection(raw: unknown): EditorSelection | undefined {
+    if (!raw || typeof raw !== 'object') {
+        return undefined
+    }
+    const obj = raw as Record<string, unknown>
+    const text = typeof obj['text'] === 'string' ? obj['text'].trim() : ''
+    if (!text) {
+        return undefined
+    }
+    const label = typeof obj['label'] === 'string' && obj['label'].trim() ? obj['label'].trim() : undefined
+    return {text, ...label ? {label} : {}}
+}
+
+function parseAnchor(raw: unknown): SelectionAnchor | null {
+    if (!raw || typeof raw !== 'object') {
+        return null
+    }
+    const obj = raw as Record<string, unknown>
+    const x = Number(obj['x'])
+    const topY = Number(obj['topY'])
+    const bottomY = Number(obj['bottomY'])
+    const b = obj['bounds'] as Record<string, unknown> | undefined
+    if (!Number.isFinite(x) || !Number.isFinite(topY) || !Number.isFinite(bottomY) || !b) {
+        return null
+    }
+    const left = Number(b['left'])
+    const top = Number(b['top'])
+    const right = Number(b['right'])
+    const bottom = Number(b['bottom'])
+    if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(right) || !Number.isFinite(bottom)) {
+        return null
+    }
+    return {x, topY, bottomY, bounds: {left, top, right, bottom}}
+}
+
+function clearSelectionAnchor() {
+    selectionAnchor.value = null
+}
+
+function onFloatAction(action: SelectionAiAction) {
+    clearSelectionAnchor()
+    triggerSelectionAiAction(action)
+}
+
+function openMindContextMenu(iframeX: number, iframeY: number) {
+    clearSelectionAnchor()
+    if (touch.value) {
+        return
+    }
+    const hostRect = root.value?.getBoundingClientRect()
+    if (!hostRect) {
+        return
+    }
+    const selectedText = selection.value?.text ?? ''
+    const hasSelection = !!selectedText
+    const aiItem = aiEditorMenuItem('mind', {readonly, hasSelection})
+    const items: DropdownOption[] = []
+    if (aiItem) {
+        items.push(aiItem)
+    }
+    const firstNativeDivided = !!aiItem
+    if (!readonly) {
+        items.push(
+            {label: $L('新增子节点'), icon: GitFork, command: 'mind:appendChild', disabled: !hasSelection, divided: firstNativeDivided},
+            {label: $L('新增同级节点'), icon: Plus, command: 'mind:appendSibling', disabled: !hasSelection},
+        )
+    }
+    items.push(
+        {label: $L('复制'), icon: Copy, command: 'mind:copy', disabled: !hasSelection, divided: readonly ? firstNativeDivided : true},
+        {label: $L('居中'), icon: LocateFixed, command: 'mind:center'},
+        {label: $L('展开全部节点'), icon: ListCollapse, command: 'mind:expandAll'},
+    )
+    openMenu({
+        target: {x: Math.round(hostRect.left + iframeX), y: Math.round(hostRect.top + iframeY)},
+        items,
+        onSelect: ({command}) => {
+            const cmd = String(command)
+            if (runAiEditorMenuCommand(cmd, 'mind', {readonly, hasSelection})) {
+                return
+            }
+            if (cmd === 'mind:appendChild') {
+                execCommand('AppendChildNode', $L('默认节点'))
+            } else if (cmd === 'mind:appendSibling') {
+                execCommand('AppendSiblingNode', $L('默认节点'))
+            } else if (cmd === 'mind:copy' && selectedText) {
+                void navigator.clipboard?.writeText(selectedText).then(() => toast.success($L('复制成功')))
+            } else if (cmd === 'mind:center') {
+                execCommand('goCenter')
+            } else if (cmd === 'mind:expandAll') {
+                execCommand('ExpandToLevel', 99)
+            }
+        },
+    })
+}
 
 /** 内容是响应式代理，postMessage 克隆不了，转成纯 JSON 再发 */
 function post(message: Record<string, unknown>) {
@@ -90,13 +199,31 @@ function onMessage(data: Record<string, unknown>) {
                 break
             }
             baseline = nextCanonical
+            synced = JSON.stringify(incoming)
             model.value = incoming
-            synced = JSON.stringify(model.value)
             break
         }
         case 'save':
             emit('save')
             break
+        case 'selection': {
+            selection.value = parseSelection(data['selection'])
+            notifyEditorSelectionChange()
+            selectionAnchor.value = selection.value ? parseAnchor(data['rect']) : null
+            break
+        }
+        case 'selectionClear':
+            clearSelectionAnchor()
+            break
+        case 'contextMenu': {
+            const nextSel = parseSelection(data['selection'])
+            if (nextSel) {
+                selection.value = nextSel
+                notifyEditorSelectionChange()
+            }
+            openMindContextMenu(Number(data['x']) || 0, Number(data['y']) || 0)
+            break
+        }
     }
 }
 
@@ -131,12 +258,23 @@ watch(model, value => {
 watch(zoom, value => execCommand('Zoom', value))
 watch(themeName, theme => !loading.value && post({action: 'setTheme', theme}))
 
-defineExpose({exportImage})
+function getSelection(): EditorSelection | undefined {
+    return selection.value
+}
+
+defineExpose({exportImage, getSelection})
 </script>
 
 <template>
-    <div class="relative size-full">
+    <div ref="root" class="relative size-full">
         <FileFrame ref="frame" :src @message="onMessage" />
+        <SelectionAiBar
+            :visible="floatBarVisible"
+            :anchor="selectionAnchor"
+            :actions="floatActions"
+            :z-index="20"
+            @select="onFloatAction"
+        />
         <div v-if="loading" class="absolute inset-0 flex items-center justify-center"><DooSpin /></div>
         <div class="absolute bottom-5 left-5 z-10 flex h-9 items-center rounded-md bg-surface px-1.5 text-[18px] text-text-2 shadow-md">
             <DooPopover trigger="hover" placement="top">

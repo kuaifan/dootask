@@ -10,8 +10,12 @@
  * - Ctrl / ⌘ + S emit save；外部改了 v-model 且与编辑器内容不同时替换编辑器内容
  */
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch} from 'vue'
+import {useEventListener} from '@vueuse/core'
 import {Editor} from '@tiptap/core'
 import {Check, Maximize2} from 'lucide-vue-next'
+import {notifyEditorSelectionChange} from '@/ai/editor-bridge'
+import {aiEditorFloatActions, aiEditorMenuItem, runAiEditorMenuCommand, triggerSelectionAiAction} from '@/ai/editor-menu'
+import SelectionAiBar, {type SelectionAiAction, type SelectionAnchor} from '@/ai/SelectionAiBar.vue'
 import {openExternal} from '@/app/open'
 import {$L} from '@/i18n'
 import type {DropdownOption} from '@/ui/dropdown'
@@ -21,6 +25,8 @@ import ImageBrowser from '@/upload/ImageBrowser.vue'
 import {sameContent} from '../content'
 import {type EditorCommand, useEditorTools} from '../tools'
 import {IMAGE_MAX_COUNT} from '../upload'
+import AiDiffBar from './AiDiffBar.vue'
+import type {AiDiffProposal} from './ai-diff'
 import {richEditorExtensions} from './extensions'
 import FindBar from './FindBar.vue'
 import RichToolbar, {type ToolbarAction} from './RichToolbar.vue'
@@ -47,6 +53,91 @@ const previewOpen = ref(false)
 const previewHtml = ref('')
 /** 让工具栏的激活状态、查找结果跟着编辑器刷新 */
 const version = ref(0)
+const selectionAnchor = ref<SelectionAnchor | null>(null)
+let pointerDragging = false
+
+const floatActions = computed(() => aiEditorFloatActions('rich', {readonly}))
+
+function clearSelectionAnchor() {
+    selectionAnchor.value = null
+}
+
+function updateSelectionAnchor() {
+    if (touch.value || pointerDragging || floatActions.value.length === 0) {
+        selectionAnchor.value = null
+        return
+    }
+    const {from, to} = editor.state.selection
+    if (from === to || !getSelection()) {
+        selectionAnchor.value = null
+        return
+    }
+    const scrollEl = (fullscreen.value ? fullHost.value : host.value)?.parentElement
+    const boundsRect = scrollEl?.getBoundingClientRect()
+    const bounds = boundsRect
+        ? {left: boundsRect.left, top: boundsRect.top, right: boundsRect.right, bottom: boundsRect.bottom}
+        : {left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight}
+
+    let rect: {left: number, top: number, right: number, bottom: number} | null = null
+    const domSel = window.getSelection()
+    if (domSel && domSel.rangeCount > 0 && !domSel.isCollapsed) {
+        const rangeRect = domSel.getRangeAt(0).getBoundingClientRect()
+        if (rangeRect.width > 0 || rangeRect.height > 0) {
+            rect = rangeRect
+        }
+    }
+    if (!rect) {
+        try {
+            const start = editor.view.coordsAtPos(from)
+            const end = editor.view.coordsAtPos(to)
+            rect = {
+                left: Math.min(start.left, end.left),
+                top: Math.min(start.top, end.top),
+                right: Math.max(start.right, end.right),
+                bottom: Math.max(start.bottom, end.bottom),
+            }
+        } catch {
+            selectionAnchor.value = null
+            return
+        }
+    }
+    if (rect.bottom < bounds.top || rect.top > bounds.bottom) {
+        selectionAnchor.value = null
+        return
+    }
+    selectionAnchor.value = {
+        x: Math.round((rect.left + rect.right) / 2),
+        topY: Math.round(rect.top),
+        bottomY: Math.round(rect.bottom),
+        bounds,
+    }
+}
+
+function onEditorMouseDown(event: MouseEvent) {
+    if (event.button === 0) {
+        pointerDragging = true
+    }
+    clearSelectionAnchor()
+}
+
+useEventListener(window, 'mouseup', () => {
+    if (!pointerDragging) {
+        return
+    }
+    pointerDragging = false
+    requestAnimationFrame(updateSelectionAnchor)
+})
+
+useEventListener(window, 'keydown', (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+        clearSelectionAnchor()
+    }
+})
+
+function onFloatAction(action: SelectionAiAction) {
+    clearSelectionAnchor()
+    triggerSelectionAiAction(action)
+}
 
 const editor: Editor = new Editor({
     content: content.value,
@@ -99,6 +190,15 @@ const editor: Editor = new Editor({
     onUpdate: () => {
         content.value = editor.getHTML()
     },
+    onSelectionUpdate: () => {
+        notifyEditorSelectionChange()
+        if (!pointerDragging) {
+            requestAnimationFrame(updateSelectionAnchor)
+        }
+    },
+    onBlur: () => {
+        clearSelectionAnchor()
+    },
     onTransaction: () => version.value++,
 })
 
@@ -119,7 +219,10 @@ watch(() => readonly, value => {
 })
 
 onMounted(() => host.value?.appendChild(editor.view.dom))
-onBeforeUnmount(() => editor.destroy())
+onBeforeUnmount(() => {
+    editor.destroy()
+    notifyEditorSelectionChange()
+})
 
 /* ---------- 全屏、预览 ---------- */
 
@@ -156,6 +259,7 @@ function onPreviewClick(event: MouseEvent) {
 /* ---------- 右键菜单 ---------- */
 
 function onContextMenu(event: MouseEvent) {
+    clearSelectionAnchor()
     if (touch.value || readonly) {
         return
     }
@@ -165,11 +269,20 @@ function onContextMenu(event: MouseEvent) {
     if ((event.target as Element).tagName === 'IMG' && pos) {
         editor.commands.setNodeSelection(pos.inside > -1 ? pos.inside : pos.pos)
     }
+    const hasSelection = !!getSelection()
+    const aiItem = aiEditorMenuItem('rich', {readonly, hasSelection})
     const extra: DropdownOption[] = fullscreen.value ? [] : [{label: $L('全屏'), icon: Maximize2, command: 'full', divided: true}]
+    const baseItems = tools.menuItems(extra)
+    const items: DropdownOption[] = aiItem
+        ? [aiItem, ...baseItems.map((item, index) => index === 0 ? {...item, divided: true} : item)]
+        : baseItems
     openMenu({
         target: {x: event.clientX, y: event.clientY},
-        items: tools.menuItems(extra),
+        items,
         onSelect: ({command}) => {
+            if (runAiEditorMenuCommand(String(command), 'rich', {readonly, hasSelection})) {
+                return
+            }
             if (command === 'full') {
                 fullscreen.value = true
             } else {
@@ -181,16 +294,100 @@ function onContextMenu(event: MouseEvent) {
 
 const uploading = computed(() => tools.uploading.value > 0)
 
-defineExpose({focus: () => editor.commands.focus()})
+function getSelection(): {text: string} | undefined {
+    const {from, to} = editor.state.selection
+    if (from === to) {
+        return undefined
+    }
+    const text = editor.state.doc.textBetween(from, to, '\n').trim()
+    return text ? {text} : undefined
+}
+
+function getVisibleText(): string | undefined {
+    const dom = editor.view?.dom
+    if (!dom) {
+        return undefined
+    }
+    const vh = window.innerHeight || 0
+    const vw = window.innerWidth || 0
+    const lines: string[] = []
+    for (const child of Array.from(dom.children)) {
+        const rect = child.getBoundingClientRect()
+        if (vh > 0 && vw > 0 && rect.width > 0 && rect.height > 0) {
+            if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) {
+                continue
+            }
+        }
+        const t = (child.textContent ?? '').trim()
+        if (t) {
+            lines.push(t)
+        }
+    }
+    const joined = lines.join('\n').trim()
+    return joined || undefined
+}
+
+function applyDraft(
+    nextContent: string,
+    mode: 'replace' | 'append' | 'replace_selection' = 'replace',
+    options: {review?: boolean, reason?: string} = {},
+): {applied: boolean, reviewing?: boolean} {
+    if (!editor.isEditable) {
+        return {applied: false}
+    }
+    if (options.review) {
+        const {from, to} = editor.state.selection
+        const docSize = editor.state.doc.content.size
+        const range = mode === 'append'
+            ? {from: docSize, to: docSize}
+            : mode === 'replace_selection' && from !== to
+                ? {from, to}
+                : {from: 0, to: docSize}
+        const ok = editor.commands.proposeAiDiff({
+            ...range,
+            suggestedHtml: nextContent,
+            reason: options.reason,
+        })
+        return {applied: ok, reviewing: ok}
+    }
+    if (mode === 'replace_selection') {
+        return {applied: editor.chain().focus().insertContent(nextContent).run()}
+    }
+    if (mode === 'append') {
+        const end = editor.state.doc.content.size
+        return {applied: editor.chain().focus().insertContentAt(end, nextContent).run()}
+    }
+    return {applied: editor.commands.setContent(nextContent, {emitUpdate: true})}
+}
+
+function proposeDiff(proposal: AiDiffProposal): boolean {
+    return editor.isEditable ? editor.commands.proposeAiDiff(proposal) : false
+}
+
+defineExpose({
+    focus: () => editor.commands.focus(),
+    getSelection,
+    getVisibleText,
+    applyDraft,
+    proposeDiff,
+    acceptAllDiffs: () => editor.commands.acceptAllAiDiffs(),
+    rejectAllDiffs: () => editor.commands.rejectAllAiDiffs(),
+})
 </script>
 
 <template>
     <div class="relative flex h-full min-h-0 flex-col">
         <template v-if="!readonly && !fullscreen">
             <RichToolbar class="shrink-0 border-b border-separator" :editor :tools :version :compact="touch" @action="onAction" />
+            <AiDiffBar :editor :version />
             <FindBar v-if="finding" class="shrink-0" :editor :version @close="finding = false" />
         </template>
-        <div class="min-h-0 flex-1 overflow-auto px-4 py-3" @contextmenu="onContextMenu">
+        <div
+            class="min-h-0 flex-1 overflow-auto px-4 py-3"
+            @mousedown="onEditorMouseDown"
+            @scroll="clearSelectionAnchor"
+            @contextmenu="onContextMenu"
+        >
             <div ref="host" class="h-full [&>.rich-content]:min-h-full" />
         </div>
         <div v-if="uploading && !fullscreen" class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-surface/60 text-text-2">
@@ -201,8 +398,14 @@ defineExpose({focus: () => editor.commands.focus()})
                 <RichToolbar class="flex-1" :editor :tools :version :compact="touch" fullscreen @action="onAction" />
                 <DooButton class="mr-2 shrink-0" type="primary" size="small" :icon="Check" @click="fullscreen = false">{{ $L('完成') }}</DooButton>
             </div>
+            <AiDiffBar :editor :version />
             <FindBar v-if="finding" class="shrink-0" :editor :version @close="finding = false" />
-            <div class="relative min-h-0 flex-1 overflow-auto px-4 pt-2 pb-[calc(var(--safe-bottom)+16px)]" @contextmenu="onContextMenu">
+            <div
+                class="relative min-h-0 flex-1 overflow-auto px-4 pt-2 pb-[calc(var(--safe-bottom)+16px)]"
+                @mousedown="onEditorMouseDown"
+                @scroll="clearSelectionAnchor"
+                @contextmenu="onContextMenu"
+            >
                 <div ref="fullHost" class="mx-auto min-h-full max-w-[900px] [&>.rich-content]:min-h-[60vh]" />
                 <div v-if="uploading" class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-surface/60 text-text-2">
                     <DooSpin />{{ $L('正在上传文件...') }}
@@ -214,5 +417,13 @@ defineExpose({focus: () => editor.commands.focus()})
             <div class="rich-content" @click="onPreviewClick" v-html="previewHtml" />
         </DooModal>
         <ImageBrowser v-model:open="tools.browseOpen.value" v-model="tools.browsed.value" :max="IMAGE_MAX_COUNT" />
+        <SelectionAiBar
+            fixed
+            :visible="selectionAnchor !== null"
+            :anchor="selectionAnchor"
+            :actions="floatActions"
+            :z-index="fullscreen ? 2000 : 60"
+            @select="onFloatAction"
+        />
     </div>
 </template>

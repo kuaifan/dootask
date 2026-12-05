@@ -9,14 +9,18 @@
  * - 页面全屏进浮层栈：层级跟其它浮层统一，返回手势（安卓返回键等）退出全屏
  * - Ctrl / ⌘ + S emit save
  */
-import {onMounted, ref, useTemplateRef, watch} from 'vue'
-import {useWindowSize} from '@vueuse/core'
-import {Image as ImageIcon} from 'lucide-vue-next'
+import {computed, onMounted, ref, useTemplateRef, watch} from 'vue'
+import {useEventListener, useWindowSize} from '@vueuse/core'
+import {Copy, Image as ImageIcon} from 'lucide-vue-next'
 import {type ExposeParam, MdEditor, NormalToolbar, type ToolbarNames} from 'md-editor-v3'
+import {notifyEditorSelectionChange} from '@/ai/editor-bridge'
+import {aiEditorFloatActions, aiEditorMenuItem, runAiEditorMenuCommand, triggerSelectionAiAction} from '@/ai/editor-menu'
+import SelectionAiBar, {type SelectionAiAction, type SelectionAnchor} from '@/ai/SelectionAiBar.vue'
 import {$L} from '@/i18n'
 import {useLayer} from '@/ui/layer/stack'
 import {openMenu} from '@/ui/menu'
-import {useNarrow} from '@/ui/viewport'
+import {toast} from '@/ui/toast'
+import {useNarrow, useTouch} from '@/ui/viewport'
 import ImageBrowser from '@/upload/ImageBrowser.vue'
 import type {ImageValue} from '@/upload/image'
 import {chooseFiles} from '@/utils/upload'
@@ -46,6 +50,7 @@ const TOOLBARS: ToolbarNames[] = [
 const root = useTemplateRef<HTMLElement>('root')
 const editor = useTemplateRef<ExposeParam>('editor')
 const narrow = useNarrow()
+const touch = useTouch()
 const {width} = useWindowSize()
 const browseOpen = ref(false)
 const browsed = ref<ImageValue[]>([])
@@ -105,11 +110,195 @@ onMounted(() => {
     }
 })
 
-defineExpose({focus: () => editor.value?.focus()})
+let lastSelectionText = ''
+const selectionAnchor = ref<SelectionAnchor | null>(null)
+let pointerDown: {x: number, y: number} | null = null
+
+const floatActions = computed(() => aiEditorFloatActions('markdown'))
+
+function clearSelectionAnchor() {
+    selectionAnchor.value = null
+}
+
+function updateSelectionAnchor(mouseEvent?: MouseEvent) {
+    if (touch.value || floatActions.value.length === 0) {
+        selectionAnchor.value = null
+        return
+    }
+    const text = (editor.value?.getSelectedText?.() ?? '').trim()
+    if (!text) {
+        selectionAnchor.value = null
+        return
+    }
+    const area = root.value?.querySelector('.md-editor-content') ?? root.value
+    const boundsRect = area?.getBoundingClientRect()
+    const bounds = boundsRect
+        ? {left: boundsRect.left, top: boundsRect.top, right: boundsRect.right, bottom: boundsRect.bottom}
+        : {left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight}
+
+    let anchor: SelectionAnchor | null = null
+    const domSel = window.getSelection()
+    if (domSel && domSel.rangeCount > 0 && !domSel.isCollapsed) {
+        const rangeRect = domSel.getRangeAt(0).getBoundingClientRect()
+        if (rangeRect.width > 0 || rangeRect.height > 0) {
+            anchor = {
+                x: Math.round((rangeRect.left + rangeRect.right) / 2),
+                topY: Math.round(rangeRect.top),
+                bottomY: Math.round(rangeRect.bottom),
+                bounds,
+            }
+        }
+    }
+    if (!anchor && mouseEvent) {
+        const start = pointerDown ?? {x: mouseEvent.clientX, y: mouseEvent.clientY}
+        anchor = {
+            x: Math.round((start.x + mouseEvent.clientX) / 2),
+            topY: Math.round(Math.min(start.y, mouseEvent.clientY)),
+            bottomY: Math.round(Math.max(start.y, mouseEvent.clientY)),
+            bounds,
+        }
+    }
+    selectionAnchor.value = anchor
+}
+
+function onMouseDown(event: MouseEvent) {
+    clearSelectionAnchor()
+    pointerDown = event.button === 0 ? {x: event.clientX, y: event.clientY} : null
+}
+
+function onMouseUp(event: MouseEvent) {
+    syncSelection()
+    if (event.button === 0) {
+        requestAnimationFrame(() => updateSelectionAnchor(event))
+    }
+    pointerDown = null
+}
+
+function onKeyUp(event: KeyboardEvent) {
+    syncSelection()
+    if (event.key === 'Escape') {
+        clearSelectionAnchor()
+        return
+    }
+    if (event.shiftKey || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a')) {
+        requestAnimationFrame(() => updateSelectionAnchor())
+    } else if (!(editor.value?.getSelectedText?.() ?? '').trim()) {
+        clearSelectionAnchor()
+    }
+}
+
+useEventListener(window, 'keydown', (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+        clearSelectionAnchor()
+    }
+})
+
+function onFloatAction(action: SelectionAiAction) {
+    clearSelectionAnchor()
+    triggerSelectionAiAction(action)
+}
+
+function syncSelection() {
+    const text = (editor.value?.getSelectedText?.() ?? '').trim()
+    if (text !== lastSelectionText) {
+        lastSelectionText = text
+        notifyEditorSelectionChange()
+    }
+}
+
+function getSelection(): {text: string} | undefined {
+    const live = (editor.value?.getSelectedText?.() ?? '').trim()
+    const text = live || lastSelectionText
+    return text ? {text} : undefined
+}
+
+function getVisibleText(): string | undefined {
+    const el = root.value
+    if (!el) {
+        return undefined
+    }
+    const vh = window.innerHeight || 0
+    const vw = window.innerWidth || 0
+    const area = el.querySelector('.md-editor-preview') ?? el.querySelector('.cm-content')
+    if (!area) {
+        return content.value.trim() || undefined
+    }
+    const lines: string[] = []
+    for (const child of Array.from(area.children)) {
+        const rect = child.getBoundingClientRect()
+        if (vh > 0 && vw > 0 && rect.width > 0 && rect.height > 0) {
+            if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) {
+                continue
+            }
+        }
+        const t = (child.textContent ?? '').trim()
+        if (t) {
+            lines.push(t)
+        }
+    }
+    return lines.join('\n').trim() || undefined
+}
+
+function replaceSelection(text: string): boolean {
+    if (!editor.value) {
+        return false
+    }
+    editor.value.insert(() => ({targetValue: text}))
+    lastSelectionText = ''
+    notifyEditorSelectionChange()
+    return true
+}
+
+function onContextMenu(event: MouseEvent) {
+    clearSelectionAnchor()
+    if (touch.value) {
+        return
+    }
+    syncSelection()
+    const selected = getSelection()?.text ?? ''
+    const hasSelection = !!selected
+    const aiItem = aiEditorMenuItem('markdown', {hasSelection})
+    if (!aiItem) {
+        return
+    }
+    event.preventDefault()
+    openMenu({
+        target: {x: event.clientX, y: event.clientY},
+        items: [
+            aiItem,
+            {label: $L('复制'), icon: Copy, command: 'copy', disabled: !hasSelection, divided: true},
+        ],
+        onSelect: ({command}) => {
+            if (command === 'copy' && selected) {
+                void navigator.clipboard?.writeText(selected).then(() => toast.success($L('复制成功')))
+                return
+            }
+            runAiEditorMenuCommand(String(command), 'markdown', {hasSelection})
+        },
+    })
+}
+
+defineExpose({
+    focus: () => editor.value?.focus(),
+    getSelection,
+    getVisibleText,
+    replaceSelection,
+})
 </script>
 
 <template>
-    <div ref="root" class="relative h-full min-h-0" @click="previewClickedImage($event, root)" @paste.capture="onTransfer" @drop.capture="onTransfer">
+    <div
+        ref="root"
+        class="relative h-full min-h-0"
+        @click="previewClickedImage($event, root)"
+        @mousedown="onMouseDown"
+        @mouseup="onMouseUp"
+        @keyup="onKeyUp"
+        @wheel.passive="clearSelectionAnchor"
+        @contextmenu="onContextMenu"
+        @paste.capture="onTransfer"
+        @drop.capture="onTransfer"
+    >
         <MdEditor
             ref="editor"
             v-model="content"
@@ -143,5 +332,13 @@ defineExpose({focus: () => editor.value?.focus()})
             <DooSpin />{{ $L('正在上传文件...') }}
         </div>
         <ImageBrowser v-model:open="browseOpen" v-model="browsed" :max="IMAGE_MAX_COUNT" />
+        <SelectionAiBar
+            fixed
+            :visible="selectionAnchor !== null"
+            :anchor="selectionAnchor"
+            :actions="floatActions"
+            :z-index="pageFullscreen ? zIndex + 2 : 60"
+            @select="onFloatAction"
+        />
     </div>
 </template>

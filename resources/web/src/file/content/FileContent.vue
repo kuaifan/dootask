@@ -19,8 +19,9 @@
  */
 import {computed, onScopeDispose, ref, useTemplateRef, watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
-import {ChevronDown, Clock, Link} from 'lucide-vue-next'
-import {alertApiError} from '@/api/feedback'
+import {ChevronDown, Clock, Link, Sparkles, Undo2, X} from 'lucide-vue-next'
+import {registerActiveEditor} from '@/ai/editor-bridge'
+import {alertApiError, toastApiError} from '@/api/feedback'
 import {onWindowClose} from '@/app/electron-shell'
 import {windowState} from '@/app/window-state'
 import {$L} from '@/i18n'
@@ -36,13 +37,14 @@ import {dayjs} from '@/utils/dayjs'
 import FileLinkModal from '../FileLinkModal.vue'
 import {fileFullName} from '../list'
 import {useFileStore, type FileItem} from '../store'
-import {fetchContent, isOffice, previewUrl, saveContent, type FileContentData} from './content'
+import {fetchContent, isOffice, previewUrl, rollbackAiFile, saveContent, type FileContentData} from './content'
 import FileBody from './FileBody.vue'
 import FileFrame from './FileFrame.vue'
 import FileHistory from './FileHistory.vue'
 
 const LOADING_DELAY = 600
 const MAX_VIEWERS = 11
+const AI_NOTICE_AUTO_HIDE = 10_000
 
 const {file} = defineProps<{
     file: FileItem
@@ -73,6 +75,13 @@ const viewers = ref([user.userId])
 const unsavedOpen = ref(false)
 const historyOpen = ref(false)
 const linkOpen = ref(false)
+const aiRollingBack = ref(false)
+const aiBanner = ref<{
+    kind: 'updated' | 'conflict'
+    summary: string
+    prevVersionId: number
+    rollbackConflict?: boolean
+} | null>(null)
 const mindExports = [
     {label: $L('导出PNG图片'), command: 'png'},
     {label: $L('导出PDF文件'), command: 'pdf'},
@@ -90,8 +99,47 @@ const editable = computed(() => !file.only_view)
 const readonly = computed(() => file.type === 'document' && !editing.value)
 const spinning = computed(() => loadingShown.value || (isPreview.value && !frameLoaded.value))
 
+const aiNoticeBottomClass = computed(() => (file.type === 'drawio' || office.value) ? 'bottom-11' : 'bottom-5')
+
 let loadingTimer: ReturnType<typeof setTimeout> | undefined
+let aiNoticeTimer: ReturnType<typeof setTimeout> | undefined
+let aiNoticeHovered = false
 let requestKey = 0
+
+function clearAiNoticeTimer() {
+    clearTimeout(aiNoticeTimer)
+    aiNoticeTimer = undefined
+}
+
+function scheduleAiNoticeAutoHide() {
+    clearAiNoticeTimer()
+    if (aiBanner.value?.kind !== 'updated' || aiNoticeHovered || aiRollingBack.value) {
+        return
+    }
+    aiNoticeTimer = setTimeout(() => {
+        if (aiBanner.value?.kind === 'updated' && !aiNoticeHovered && !aiRollingBack.value) {
+            aiBanner.value = null
+        }
+    }, AI_NOTICE_AUTO_HIDE)
+}
+
+function onAiNoticeEnter() {
+    aiNoticeHovered = true
+    clearAiNoticeTimer()
+}
+
+function onAiNoticeLeave() {
+    aiNoticeHovered = false
+    scheduleAiNoticeAutoHide()
+}
+
+watch(aiBanner, value => {
+    if (value?.kind === 'updated') {
+        scheduleAiNoticeAutoHide()
+    } else {
+        clearAiNoticeTimer()
+    }
+})
 
 function setDetail(data: FileContentData) {
     detail.value = data
@@ -136,6 +184,7 @@ async function save() {
         toast.success(msg)
         store.save({...file, size, ...ext.value ? {ext: ext.value} : {}})
         ext.value = ''
+        aiBanner.value = null
         editing.value = !windowState.portrait
     } catch (error) {
         alertApiError(error)
@@ -156,6 +205,34 @@ function requestSave() {
 
 function discard() {
     unsavedOpen.value = false
+    aiBanner.value = null
+    ext.value = ''
+    void load()
+}
+
+let selfRollbackVersionId = 0
+
+async function undoAiUpdate() {
+    const prevId = aiBanner.value?.prevVersionId ?? 0
+    if (!prevId || aiRollingBack.value) {
+        return
+    }
+    aiRollingBack.value = true
+    try {
+        const {data, msg} = await rollbackAiFile(file.id, prevId)
+        selfRollbackVersionId = Number(data?.version_id) || 0
+        aiBanner.value = null
+        toast.success(msg)
+        await load()
+    } catch (error) {
+        toastApiError(error)
+    } finally {
+        aiRollingBack.value = false
+    }
+}
+
+function loadAiLatest() {
+    aiBanner.value = null
     ext.value = ''
     void load()
 }
@@ -193,6 +270,7 @@ function confirmDiscard(): Promise<boolean> {
 
 watch(() => file.id, () => {
     detail.value = null
+    aiBanner.value = null
     ext.value = ''
     viewers.value = [user.userId]
     void load()
@@ -236,8 +314,73 @@ onScopeDispose(onSocket('path', ({data}) => {
     }
 }))
 
+onScopeDispose(registerActiveEditor({
+    entityType: 'file',
+    entityId: () => file.id,
+    fileType: () => file.type,
+    getState: () => ({
+        readonly: !editable.value || readonly.value || isPreview.value,
+        dirty: dirty.value,
+        selection: body.value?.getSelection(),
+        draft_excerpt: dirty.value && typeof detail.value?.content === 'string' ? detail.value.content : undefined,
+        visible_excerpt: body.value?.getVisibleText(),
+    }),
+    getLiveState: () => office.value ? (body.value?.getLiveState() ?? Promise.resolve(null)) : Promise.resolve(null),
+    applyDraft: async ({content, mode, review, reason}) => {
+        if (!editable.value || isPreview.value) {
+            return {applied: false, dirty: dirty.value}
+        }
+        if (file.type === 'document' && !editing.value) {
+            editing.value = true
+        }
+        const res = await (body.value?.applyDraft(content, mode, {review, reason}) ?? {applied: false})
+        return {...res, dirty: dirty.value}
+    },
+    execOfficeAction: (cmd, params) => {
+        if (!office.value) {
+            return Promise.reject(new Error('当前打开的不是 Office 文件'))
+        }
+        if (!editable.value && cmd !== 'get_state') {
+            return Promise.reject(new Error('当前文件为只读模式，无法修改'))
+        }
+        return body.value?.execOfficeAction(cmd, params) ?? Promise.reject(new Error('Office 编辑器尚未就绪'))
+    },
+}))
+
 onScopeDispose(onSocket('file', message => {
     if (message.action !== 'content' || Number(message.data.id) !== file.id) {
+        return
+    }
+    const source = message.data.source
+    if (source === 'ai') {
+        const summary = message.data.summary?.trim() ?? ''
+        const prevVersionId = Number(message.data.prev_version_id) || 0
+        if (!dirty.value && !office.value) {
+            aiBanner.value = {kind: 'updated', summary, prevVersionId}
+            void load()
+        } else {
+            aiBanner.value = {kind: 'conflict', summary, prevVersionId}
+        }
+        return
+    }
+    if (source === 'ai_rollback') {
+        const vid = Number(message.data.version_id) || 0
+        if (vid > 0 && vid === selfRollbackVersionId) {
+            selfRollbackVersionId = 0
+            return
+        }
+        if (!dirty.value && !office.value) {
+            aiBanner.value = null
+            toast.info($L('已恢复到历史版本'))
+            void load()
+        } else {
+            aiBanner.value = {
+                kind: 'conflict',
+                summary: message.data.summary?.trim() ?? '',
+                prevVersionId: 0,
+                rollbackConflict: true,
+            }
+        }
         return
     }
     void dialog.confirm({
@@ -262,7 +405,10 @@ if (isElectron) {
     }))
 }
 
-onScopeDispose(() => clearTimeout(loadingTimer))
+onScopeDispose(() => {
+    clearTimeout(loadingTimer)
+    clearAiNoticeTimer()
+})
 
 defineExpose({confirmDiscard, dirty})
 </script>
@@ -347,9 +493,84 @@ defineExpose({confirmDiscard, dirty})
                         <FileHistory class="p-3" :file @restore="onRestore" />
                     </template>
                 </DooPopover>
+                <Transition
+                    enter-active-class="transition duration-200 ease-out"
+                    enter-from-class="translate-y-3 scale-[0.98] opacity-0"
+                    enter-to-class="translate-y-0 scale-100 opacity-100"
+                    leave-active-class="transition duration-150 ease-in"
+                    leave-from-class="translate-y-0 scale-100 opacity-100"
+                    leave-to-class="translate-y-2 scale-[0.98] opacity-0"
+                >
+                    <div
+                        v-if="aiBanner"
+                        data-ai-file-notice
+                        class="absolute left-1/2 z-30 flex max-w-[calc(100%-32px)] -translate-x-1/2 items-center gap-2.5 rounded-2xl border bg-surface py-1.5 pr-2 pl-3.5 text-[13px] sm:max-w-[min(640px,calc(100%-160px))]"
+                        :class="[
+                            aiNoticeBottomClass,
+                            aiBanner.kind === 'conflict'
+                                ? 'ai-file-notice-conflict border-warning-border text-warning-text'
+                                : 'ai-file-notice border-primary-border text-text',
+                        ]"
+                        @mouseenter="onAiNoticeEnter"
+                        @mouseleave="onAiNoticeLeave"
+                    >
+                        <DooIcon :icon="Sparkles" class="shrink-0" :class="aiBanner.kind === 'conflict' ? 'text-warning-text' : 'text-primary'" />
+                        <span class="min-w-0 flex-1 truncate">
+                            <template v-if="aiBanner.kind === 'updated'">
+                                {{ aiBanner.summary ? $L('AI 已更新此文件：(*)', aiBanner.summary) : $L('AI 已更新此文件') }}
+                            </template>
+                            <template v-else-if="aiBanner.rollbackConflict">
+                                {{ $L('AI 已回滚此文件，但当前有未保存修改') }}
+                            </template>
+                            <template v-else>
+                                {{ $L('AI 已生成新版本，但当前有未保存修改') }}
+                            </template>
+                        </span>
+                        <div class="flex shrink-0 items-center gap-1.5">
+                            <template v-if="aiBanner.kind === 'updated'">
+                                <button
+                                    v-if="editable && aiBanner.prevVersionId > 0"
+                                    type="button"
+                                    class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-primary-soft px-2.5 text-xs font-medium text-primary-text transition-colors hover:bg-primary-soft-hover disabled:cursor-default disabled:opacity-60"
+                                    :disabled="aiRollingBack"
+                                    @click="undoAiUpdate"
+                                >
+                                    <DooIcon :icon="Undo2" class="text-[13px]" />
+                                    <span>{{ $L('撤销') }}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="flex size-6 cursor-pointer items-center justify-center rounded-full text-text-3 transition-colors hover:bg-fill-hover hover:text-text"
+                                    :aria-label="$L('关闭')"
+                                    @click="aiBanner = null"
+                                >
+                                    <DooIcon :icon="X" />
+                                </button>
+                            </template>
+                            <template v-else>
+                                <DooButton size="small" type="primary" @click="loadAiLatest">{{ $L('加载 AI 版本') }}</DooButton>
+                                <DooButton size="small" @click="aiBanner = null">{{ $L('保留本地') }}</DooButton>
+                            </template>
+                        </div>
+                    </div>
+                </Transition>
             </div>
         </template>
         <div v-if="spinning" class="absolute inset-0 z-20 flex items-center justify-center"><DooSpin /></div>
         <FileLinkModal v-model:open="linkOpen" :file />
     </div>
 </template>
+
+<style scoped>
+.ai-file-notice {
+    box-shadow:
+        0 12px 32px color-mix(in srgb, var(--color-primary) 20%, transparent),
+        0 4px 16px color-mix(in srgb, var(--color-mask) 35%, transparent);
+}
+
+.ai-file-notice-conflict {
+    box-shadow:
+        0 12px 32px color-mix(in srgb, var(--color-warning) 22%, transparent),
+        0 4px 16px color-mix(in srgb, var(--color-mask) 35%, transparent);
+}
+</style>
