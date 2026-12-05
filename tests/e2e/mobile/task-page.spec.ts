@@ -20,7 +20,11 @@ test('任务页打开任务讨论', async ({page, request}) => {
     })
 
     try {
+        const loaded = page.waitForResponse(res => res.url().includes('project/task/lists') && res.url().includes(`project_id=${projectId}`))
         await page.goto(`/manage/project/${projectId}`)
+        await loaded
+        // 列表存量任务较多时新任务排在底部，BoardCard 按视口懒渲染，先滚到底部触发渲染
+        await page.getByText('添加任务', {exact: true}).first().scrollIntoViewIfNeeded()
         await page.getByText(name, {exact: true}).first().click()
         await expect(page).toHaveURL(new RegExp(`/manage/task/${taskId}$`))
         await expect.poll(taskOnTop).toBe(true)

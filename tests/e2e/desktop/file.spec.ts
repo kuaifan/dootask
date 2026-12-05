@@ -34,3 +34,62 @@ test('上传并打开文件', async ({page, request}) => {
         }
     }
 })
+
+test('文件页切换板块后退与侧栏记忆', async ({page, request}) => {
+    const api = await Api.login(request)
+    const tag = uniqueName('e2e-dnav').replace(' ', '-')
+    const nameA = `${tag}-A`
+    const nameB = `${tag}-B`
+    let idA = 0
+
+    const isBoardActive = (label: string) => page.locator('div', {hasText: new RegExp(`^${label}$`)}).last()
+        .evaluate(el => el.className.includes('after:bg-primary'))
+
+    try {
+        const folderA = await api.call<{id: number}>('file/add', {id: 0, pid: 0, name: nameA, type: 'folder'})
+        idA = folderA.id
+        const {id: idB} = await api.call<{id: number}>('file/add', {id: 0, pid: idA, name: nameB, type: 'folder'})
+
+        await page.goto('/manage/file?board=mine')
+        await expect(page).toHaveURL(/\/manage\/file\?board=mine$/)
+        await page.getByPlaceholder('搜索名称', {exact: true}).fill(nameA)
+        await page.getByText(nameA, {exact: true}).first().click()
+        await expect(page).toHaveURL(new RegExp(`/manage/file/${idA}\\?board=mine$`))
+        await page.getByText(nameB, {exact: true}).first().click()
+        await expect(page).toHaveURL(new RegExp(`/manage/file/${idB}\\?board=mine$`))
+
+        // 切换板块（原地替换）后浏览器后退：板块激活态与 URL 对得上
+        await page.getByText('共享文件', {exact: true}).first().click()
+        await expect(page).toHaveURL(/\/manage\/file\?board=shared$/)
+        await expect.poll(() => isBoardActive('共享文件')).toBe(true)
+
+        await page.goBack()
+        await expect(page).toHaveURL(new RegExp(`/manage/file/${idA}\\?board=mine$`))
+        await expect.poll(() => isBoardActive('我的文件')).toBe(true)
+
+        // 进入子目录 B 后切走再从侧栏进文件页：回到上次的板块与文件夹
+        await page.getByText(nameB, {exact: true}).first().click()
+        await expect(page).toHaveURL(new RegExp(`/manage/file/${idB}\\?board=mine$`))
+        await expect(page.locator(`ul li[data-id="${idB}"]`)).toBeVisible()
+
+        await page.getByText('仪表盘', {exact: true}).first().click()
+        await expect(page).toHaveURL(/\/manage\/dashboard/)
+        await page.getByText('文件', {exact: true}).first().click()
+        await expect(page).toHaveURL(new RegExp(`/manage/file/${idB}\\?board=mine$`))
+        await expect.poll(() => isBoardActive('我的文件')).toBe(true)
+
+        // 切到共享文件再离开重进：回到共享文件板块
+        await page.getByText('共享文件', {exact: true}).first().click()
+        await expect(page).toHaveURL(/\/manage\/file\?board=shared$/)
+        await expect.poll(() => isBoardActive('共享文件')).toBe(true)
+        await page.getByText('仪表盘', {exact: true}).first().click()
+        await expect(page).toHaveURL(/\/manage\/dashboard/)
+        await page.getByText('文件', {exact: true}).first().click()
+        await expect(page).toHaveURL(/\/manage\/file\?board=shared$/)
+        await expect.poll(() => isBoardActive('共享文件')).toBe(true)
+    } finally {
+        if (idA > 0) {
+            await api.call('file/remove', {ids: [idA]}).catch(() => {})
+        }
+    }
+})

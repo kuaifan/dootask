@@ -17,6 +17,8 @@ test('建任务', async ({page, request}) => {
         await input.press('Enter')
 
         await expect(input).toBeHidden()
+        // 列表存量任务较多时新任务排在底部，BoardCard 按视口懒渲染，先滚到底部触发渲染
+        await page.locator('main').getByText('添加任务', {exact: true}).first().scrollIntoViewIfNeeded()
         await expect(page.getByText(name, {exact: true})).toBeVisible()
     } finally {
         const {data} = await api.call<{data: {id: number, name: string}[]}>('project/task/lists', {project_id: projectId, keys: {name}})
