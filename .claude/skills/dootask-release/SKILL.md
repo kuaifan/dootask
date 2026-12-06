@@ -223,6 +223,10 @@ push 到 `pro` 只是触发器，真正的构建/出包由 GitHub Actions 完成
   需 `gh` 已登录且 token 含 `workflow` 权限；触发后可挂后台轮询结果。
 - 选「不发布」则结束。
 
+### 后续联动：同步官网与帮助文档（可选）
+
+主程序发布流程全部结束后，可提醒用户：如需将本次版本的更新日志、功能文档、官网公告或界面截图同步到官网仓库，可切换到同级官网仓库（默认 `../dootask-website`，或实际所在目录）执行 `dootask-website-sync` 技能（详见 `<website-repo>/.claude/skills/dootask-website-sync/SKILL.md`）。
+
 ## 失败处理
 
 任何步骤失败立即停止、报告错误信息，交用户决定；不要自动重试或跳过。
