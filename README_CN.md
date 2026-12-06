@@ -5,7 +5,11 @@
 - [截图预览](./README_PREVIEW.md)
 - [演示站点](https://www.dootask.com/)
 
-![DooTask 产品全景预览](./resources/screenshots/hero-cn.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./resources/screenshots/hero-cn-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./resources/screenshots/hero-cn.png">
+  <img alt="DooTask 产品全景预览" src="./resources/screenshots/hero-cn.png">
+</picture>
 
 **QQ交流群**
 

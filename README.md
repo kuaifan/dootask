@@ -5,7 +5,11 @@ English | **[中文文档](./README_CN.md)**
 - [Screenshot Preview](./README_PREVIEW.md)
 - [Demo Site](https://www.dootask.com/)
 
-![DooTask Workspace Overview](./resources/screenshots/hero-en.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./resources/screenshots/hero-en-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./resources/screenshots/hero-en.png">
+  <img alt="DooTask Workspace Overview" src="./resources/screenshots/hero-en.png">
+</picture>
 
 **QQ Group**
 
