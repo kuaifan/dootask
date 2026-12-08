@@ -660,7 +660,7 @@ if (["dev"].includes(argv[2])) {
         process.exit(1)
     })
 } else if (["upload-changelog"].includes(argv[2])) {
-    // 上传 changelog 到 R2（GitHub Actions）
+    // 上传中英文 changelog 到 R2（GitHub Actions）
     (async () => {
         if (!r2.r2Configured()) {
             console.error("缺少 R2_* 环境变量")
@@ -674,7 +674,14 @@ if (["dev"].includes(argv[2])) {
         const client = r2.createR2Client()
         const content = fs.readFileSync(changelogPath, 'utf8')
         await r2.putText(client, 'changelog.md', content)
-        console.log('Changelog uploaded')
+        console.log('Changelog uploaded: changelog.md')
+
+        const changelogEnPath = path.resolve(__dirname, "../CHANGELOG.en.md")
+        if (fs.existsSync(changelogEnPath)) {
+            const contentEn = fs.readFileSync(changelogEnPath, 'utf8')
+            await r2.putText(client, 'changelog-en.md', contentEn)
+            console.log('Changelog uploaded: changelog-en.md')
+        }
     })().catch(err => {
         console.error(err.message || err)
         process.exit(1)

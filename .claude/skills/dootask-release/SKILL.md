@@ -138,9 +138,9 @@ git log <changelogRange> --stat
 node .claude/skills/dootask-release/scripts/version_bump.js <patch|minor|major|X.Y.Z>
 ```
 
-**2.3 撰写 CHANGELOG**
+**2.3 撰写中英文 CHANGELOG（`CHANGELOG.md` + `CHANGELOG.en.md`）**
 
-按 `CHANGELOG.md` 现有格式，在文件顶部 `# Changelog` 说明段之后、紧挨上一个 `## [...]` 之前，插入新版本区段：
+按 `CHANGELOG.md` 与 `CHANGELOG.en.md` 现有格式，分别在文件顶部 `# Changelog` 说明段之后、紧挨上一个 `## [...]` 之前，同步插入本次新版本区段：
 
 ```markdown
 ## [<version>]
@@ -160,12 +160,12 @@ node .claude/skills/dootask-release/scripts/version_bump.js <patch|minor|major|X
 
 撰写要求（对齐项目历史风格）：
 - 小节标题用**英文 Title Case**：`Features` / `Bug Fixes` / `Performance` / `Documentation` / `Security` / `Miscellaneous`，**不要译成中文**；**没有内容的小节整段省略**。
-- 条目正文用**通俗友好的简体中文**，面向**普通用户**描述更新带来的直接好处，**避免技术术语**（如 refactor、merge branch、commit lint、bump deps 等）。
+- `CHANGELOG.md` 条目正文用**通俗友好的简体中文**，`CHANGELOG.en.md` 条目正文用**自然地道的英文**（与中文版逐条一一对应、版本号和小节结构完全一致），面向**普通用户**描述更新带来的直接好处，**避免技术术语**（如 refactor、merge branch、commit lint、bump deps 等）。
 - 过滤掉对用户无意义的提交（纯构建/依赖/CI/合并提交、本技能自身的脚手架改动等）。
 - 仅凭提交标题无法判断是否对用户有价值时，结合提交的完整描述正文和实际代码改动（`git show <hash>`）再决定，不要只看一行就下结论。
 - 合并相似项；每个小节内**按用户价值与影响范围排序，重要的在前**。
 
-**2.4 报告**：展示新版本号与你写的 changelog 区段，请用户过目。
+**2.4 报告**：展示新版本号与你写的中英文 changelog 区段，请用户过目。
 
 ---
 
@@ -196,7 +196,7 @@ node .claude/skills/dootask-release/scripts/version_bump.js <patch|minor|major|X
 
 提交规范：
 - 提交信息使用 `release: v<新版本号>`（与历史一致，参见 `git log --oneline | grep '^release:'`）
-- **只 add 本次发布相关改动**，按文件名/目录显式添加（例如 `git add package.json CHANGELOG.md language/translate.json public/language public/js`），不要用 `git add -A` / `git add .`，以免卷入未跟踪的本地实验文件
+- **只 add 本次发布相关改动**，按文件名/目录显式添加（例如 `git add package.json CHANGELOG.md CHANGELOG.en.md language/translate.json public/language public/js`），不要用 `git add -A` / `git add .`，以免卷入未跟踪的本地实验文件
 - 不打 git tag（现行发布流程不使用 tag）
 - 确认前先核对：`/tmp/dootask-release-translated.json` 等临时文件不在仓库内，工作区不应残留发布无关的未跟踪文件
 
