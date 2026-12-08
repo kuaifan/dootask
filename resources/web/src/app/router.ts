@@ -3,8 +3,9 @@
  */
 import {getActivePinia} from 'pinia'
 import {createRouter, createWebHashHistory, createWebHistory, type RouteRecordRaw} from 'vue-router'
-import {isWechat} from '@/platform/env'
+import {isApp, isWechat} from '@/platform/env'
 import {isLocalHost} from '@/platform/location'
+import {reloadPage} from '@/platform/page'
 import {useUserStore} from '@/user/store'
 
 declare module 'vue-router' {
@@ -120,4 +121,44 @@ router.beforeEach(to => {
     }
     const from = new URL(router.resolve(to).href, window.location.origin).href
     return {name: 'login', query: {from}, replace: true}
+})
+
+const CHUNK_RELOAD_KEY = '__dootask_chunk_reload__'
+const CHUNK_RELOAD_WINDOW = 10_000
+
+/** 动态导入路由 chunk 失败（如 App 本地服务中断/重启或发版替换） */
+export function isChunkLoadError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error ?? '')
+    return /Importing a module script failed|Failed to fetch dynamically imported module|error loading dynamically imported module|ChunkLoadError|Unable to preload CSS/i.test(message)
+}
+
+/**
+ * 路由懒加载失败自愈：WebKit 会将失败的 ESM import 缓存进 Module Map，原地再次点击仍会失败；
+ * 在 App 本地服务模式下先切至目标 hash 再重载一次（10 秒内同一路径最多一次，防止循环刷新）
+ */
+export function recoverChunkLoadError(error: unknown, targetPath: string): boolean {
+    if (!isChunkLoadError(error) || !isApp || !isHashRouter || !targetPath) {
+        return false
+    }
+    try {
+        const raw = sessionStorage.getItem(CHUNK_RELOAD_KEY)
+        if (raw) {
+            const last = JSON.parse(raw) as {path?: string, at?: number}
+            if (last.path === targetPath && typeof last.at === 'number' && Date.now() - last.at < CHUNK_RELOAD_WINDOW) {
+                console.warn('[router] chunk 重载冷却中，跳过自动刷新', {targetPath})
+                return false
+            }
+        }
+        sessionStorage.setItem(CHUNK_RELOAD_KEY, JSON.stringify({path: targetPath, at: Date.now()}))
+    } catch {
+        // sessionStorage 不可用时仍尝试恢复一次
+    }
+    console.warn('[router] 动态模块加载失败，切至目标路径并刷新恢复', {targetPath, error})
+    window.location.hash = `#${targetPath.startsWith('/') ? targetPath : `/${targetPath}`}`
+    reloadPage()
+    return true
+}
+
+router.onError((error, to) => {
+    recoverChunkLoadError(error, to?.fullPath ?? '')
 })

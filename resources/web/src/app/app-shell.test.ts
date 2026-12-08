@@ -98,6 +98,13 @@ describe('setupAppShell', () => {
         await vi.waitFor(() => expect(reload).toHaveBeenCalled())
         expect(webview.hideSnapshot).not.toHaveBeenCalled()
         vi.unstubAllGlobals()
+
+        // 无打开浮层但 body 残留 pointer-events: none 时，回前台后自动清理
+        document.body.style.pointerEvents = 'none'
+        window.__onAppActive!()
+        await vi.waitFor(() => expect(webview.hideSnapshot).toHaveBeenCalled())
+        vi.advanceTimersByTime(400)
+        expect(document.body.style.pointerEvents).toBe('')
     })
 
     it('深链接补上开头的 /；点推送通知回到消息页并打开会话', () => {

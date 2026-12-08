@@ -216,15 +216,28 @@ export async function idbWhenSaved(key: IdbKey): Promise<void> {
     }
 }
 
+const CHECK_TIMEOUT = 3000
+
 /**
- * 检查 IndexedDB 是否可用（App 回到前台时用，iOS 上连接可能已失效）
+ * 检查 IndexedDB 是否可用（App 回到前台时用，iOS 上连接可能已失效或事务永久挂起）
  */
-export async function idbCheck(): Promise<boolean> {
+export async function idbCheck(timeout = CHECK_TIMEOUT): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-        await transact('readwrite', store => promisify(store.put(Date.now(), '__test__')))
-        return true
-    } catch (error) {
-        console.warn('[idb]', error)
-        return false
+        const check = transact('readwrite', store => promisify(store.put(Date.now(), '__test__')))
+            .then(() => true, error => {
+                console.warn('[idb]', error)
+                return false
+            })
+        const timedOut = new Promise<false>(resolve => {
+            timer = setTimeout(() => {
+                connection = null
+                console.warn('[idb] check timeout', timeout)
+                resolve(false)
+            }, timeout)
+        })
+        return await Promise.race([check, timedOut])
+    } finally {
+        clearTimeout(timer)
     }
 }

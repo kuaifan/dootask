@@ -95,7 +95,22 @@ describe('idb', () => {
         expect(await idbGet('testC')).toEqual([4])
     })
 
-    it('可用性检查', async () => {
+    it('可用性检查（含挂起超时返回 false）', async () => {
+        expect(await idbCheck()).toBe(true)
+
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        // 模拟 iOS 后台恢复后事务/打开永久挂起：触发 InvalidStateError 清空连接后 open 永不回调
+        vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+            throw new DOMException('closed', 'InvalidStateError')
+        })
+        vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => ({} as IDBOpenDBRequest))
+        try {
+            expect(await idbCheck(30)).toBe(false)
+            expect(warn).toHaveBeenCalled()
+        } finally {
+            vi.restoreAllMocks()
+        }
+        // 超时后已重置连接，下一次检查可正常恢复
         expect(await idbCheck()).toBe(true)
     })
 })

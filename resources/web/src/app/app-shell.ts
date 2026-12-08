@@ -17,7 +17,7 @@ import {reloadPage} from '@/platform/page'
 import {refreshSafeArea} from '@/platform/safe-area'
 import {apiUrl} from '@/platform/url'
 import {runCommand} from '@/shell/commands'
-import {masked} from '@/ui/layer/stack'
+import {hasLayer, masked} from '@/ui/layer/stack'
 import {idbCheck} from '@/storage/idb'
 import {useUserStore} from '@/user/store'
 import {checkAppUpdate} from './app-update'
@@ -26,11 +26,15 @@ import {router} from './router'
 import {windowState} from './window-state'
 
 const SNAPSHOT_DELAY = 500
+const POINTER_LOCK_CHECK_DELAY = 400
 const PUSH_ALIAS_DELAY = 6000
 const UPDATE_CHECK_DELAY = 3000
 
 let appActive = true
 let lastUpdateCheck = ''
+let deactiveAt = 0
+let snapshotTimer: ReturnType<typeof setTimeout> | undefined
+let pointerCheckTimer: ReturnType<typeof setTimeout> | undefined
 
 /** 设备名：安卓的 deviceName 为空，用型号（型号里不带品牌时前面加品牌） */
 export function deviceName(info: Pick<AppDeviceInfo, 'brand' | 'model' | 'modelName' | 'deviceName' | 'systemName'>): string {
@@ -86,14 +90,34 @@ function dailyUpdateCheck() {
     }
 }
 
+function clearStaleBodyPointerLock() {
+    clearTimeout(pointerCheckTimer)
+    pointerCheckTimer = setTimeout(() => {
+        if (appActive && !hasLayer() && document.body.style.pointerEvents === 'none') {
+            console.warn('[app-shell] clearing stale body pointer-events: none')
+            document.body.style.pointerEvents = ''
+        }
+    }, POINTER_LOCK_CHECK_DELAY)
+}
+
 function onActive() {
     appActive = true
+    clearTimeout(snapshotTimer)
+    const backgroundMs = deactiveAt > 0 ? Math.max(0, Date.now() - deactiveAt) : 0
+    deactiveAt = 0
+    const start = Date.now()
     void idbCheck().then(ok => {
+        const costMs = Date.now() - start
         if (!ok) {
+            console.warn('[app-shell] active idbCheck failed, reloading', {backgroundMs, costMs})
             reloadPage()
             return
         }
+        if (backgroundMs >= 5000 || costMs >= 500) {
+            console.info('[app-shell] active recovered', {backgroundMs, costMs})
+        }
         appModule('webview')?.hideSnapshot()
+        clearStaleBodyPointerLock()
         refreshSafeArea()
         dailyUpdateCheck()
     })
@@ -101,10 +125,14 @@ function onActive() {
 
 function onDeactive() {
     appActive = false
-    setTimeout(() => {
+    deactiveAt = Date.now()
+    clearTimeout(snapshotTimer)
+    clearTimeout(pointerCheckTimer)
+    snapshotTimer = setTimeout(() => {
         if (appActive) {
             return
         }
+        console.info('[app-shell] deactive -> createSnapshot')
         appModule('webview')?.createSnapshot(ok => {
             if (ok && !appActive) {
                 appModule('webview')?.showSnapshot()
