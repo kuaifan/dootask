@@ -203,7 +203,17 @@ class RequestContext
      */
     public static function clean(?string $requestId = null): void
     {
-        $requestId = self::getCurrentRequestId($requestId);
+        if ($requestId === null) {
+            $request = request();
+            if (!$request || !isset($request->attributes) || !$request->attributes->has(static::CONTEXT_KEY)) {
+                return;
+            }
+            $requestId = $request->attributes->get(static::CONTEXT_KEY);
+            $request->attributes->remove(static::CONTEXT_KEY);
+        } else {
+            $requestId = self::getCurrentRequestId($requestId);
+        }
+
         if ($requestId === null) {
             return;
         }

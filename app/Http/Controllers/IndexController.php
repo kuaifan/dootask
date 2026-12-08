@@ -14,7 +14,6 @@ use App\Module\Extranet;
 use App\Module\RandomColor;
 use App\Tasks\LoopTask;
 use App\Tasks\AppPushTask;
-use App\Tasks\JokeSoupTask;
 use App\Tasks\DeleteTmpTask;
 use App\Tasks\EmailNoticeTask;
 use App\Tasks\AutoArchivedTask;
@@ -303,8 +302,6 @@ class IndexController extends InvokeController
         Task::deliver(new LoopTask());
         // 签到提醒
         Task::deliver(new CheckinRemindTask());
-        // 获取笑话/心灵鸡汤
-        Task::deliver(new JokeSoupTask());
         // 未领取任务通知
         Task::deliver(new UnclaimedTaskRemindTask());
         // 待办提醒

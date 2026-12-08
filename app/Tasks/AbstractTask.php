@@ -5,6 +5,7 @@ namespace App\Tasks;
 
 use App\Models\TaskWorker;
 use App\Module\Base;
+use App\Services\RequestContext;
 use Carbon\Carbon;
 use Hhxsv5\LaravelS\Swoole\Task\Task;
 
@@ -57,12 +58,17 @@ abstract class AbstractTask extends Task
      */
     final public function handle()
     {
+        // Swoole Task Worker 为常驻进程，不走 HTTP 中间件；每次任务前后清理 RequestContext，
+        // 避免 Base::setting()、Apps::isInstalled() 等进程内上下文缓存长期滞留
+        RequestContext::clean();
         TaskWorker::whereId($this->twid)->update(['start_at' => Carbon::now()]);
         //
         try {
             $this->start();
         } catch (\Throwable $e) {
             $this->failed("start", $e);
+        } finally {
+            RequestContext::clean();
         }
     }
 

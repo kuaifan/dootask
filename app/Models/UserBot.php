@@ -6,7 +6,6 @@ use App\Module\Base;
 use App\Module\Doo;
 use App\Module\Ihttp;
 use App\Module\Timer;
-use App\Tasks\JokeSoupTask;
 use Cache;
 use Carbon\Carbon;
 use Throwable;
@@ -432,20 +431,7 @@ class UserBot extends AbstractModel
         }
         //
         if ($checkins && $botUser = User::botGetOrCreate('check-in')) {
-            $getJokeSoup = function($type, $userid) {
-                $pre = $type == "up" ? "每日开心：" : "心灵鸡汤：";
-                $key = $type == "up" ? "jokes" : "soups";
-                $array = Base::json2array(Cache::get(JokeSoupTask::keyName($key)));
-                if ($array) {
-                    $item = $array[array_rand($array)];
-                    if ($item) {
-                        Doo::setLanguage($userid);
-                        return Doo::translate($pre . $item);
-                    }
-                }
-                return null;
-            };
-            $sendMsg = function($type, $checkin) use ($errorTime, $alreadyTip, $getJokeSoup, $botUser, $targetDate, $nowDate) {
+            $sendMsg = function($type, $checkin) use ($errorTime, $alreadyTip, $botUser, $targetDate, $nowDate) {
                 $displayDate = $targetDate ?: $nowDate;
                 $dialog = WebSocketDialog::checkUserDialog($botUser, $checkin['userid']);
                 if (!$dialog) {
@@ -486,11 +472,10 @@ class UserBot extends AbstractModel
                 Cache::put($cacheKey, "yes", Carbon::now()->addDay());
                 // 打卡成功
                 $time = date("H:i") . ($displayDate != $nowDate ? " ({$displayDate})" : "");
-                $subcontent = $getJokeSoup($type, $checkin['userid']);
                 $send([
                     'content' => $type == "up" ? '上班打卡成功，打卡时间:(*)' : '下班打卡成功，打卡时间:(*)',
                     'args' => [$time],
-                ], $subcontent ? [$subcontent] : [], $type != "up");
+                ], [], $type != "up");
             };
             // 根据打卡类型发送通知
             if ($checkType === 'up') {
