@@ -1,11 +1,11 @@
 /**
  * App 原生任务详情页的数据订阅（见 bridge.md「任务」）
- * - 原生任务页不自己请求接口：任务、描述、附件、子任务取自网页 store，与网页共用缓存与实时推送；关联任务每个页面自己取
+ * - 原生任务页不自己请求接口：任务、描述、附件、子任务、关联任务、AI 员工均取自网页 store，与网页共用内存缓存与实时推送
  * - 每个打开的原生任务页是一个 session，打开期间监听该任务的数据，变化时推送 task.update（只带变化的部分）
  * - 打开的是子任务时改订它的主任务，focusId 为该子任务
  * - 网页点「领取任务」后打开原生页要弹出领取：已开着同一任务时直接推 task.receive，否则记下时间由随后的 task.watch 带上
  */
-import {effectScope, onScopeDispose, shallowRef, watch, type EffectScope, type ShallowRef} from 'vue'
+import {effectScope, onScopeDispose, watch, type EffectScope} from 'vue'
 import {ApiError} from '@/api/client'
 import {$L} from '@/i18n'
 import {useColumnStore} from '@/project/columns'
@@ -19,7 +19,7 @@ import {saveTaskBrowse} from '@/task/actions'
 import {DEFAULT_SWATCH, TASK_COLORS} from '@/task/colors'
 import {useTaskDetailStore} from '@/task/detail'
 import {useTaskEmployee, type TaskEmployee} from '@/task/detail/ai-employee'
-import {fetchRelatedTasks, type RelatedTask} from '@/task/related'
+import type {RelatedTask} from '@/task/related'
 import {useTaskStore} from '@/task/store'
 import type {Task, TaskFile} from '@/task/types'
 import {useUserBasicStore} from '@/user/basic'
@@ -35,7 +35,6 @@ const RECEIVE_WAIT = 3000
 interface TaskSession {
     taskId: number
     scope: EffectScope
-    related: ShallowRef<RelatedTask[]>
     /** 交给 AI 员工的指派与可选员工（订阅开始后才有） */
     employee: TaskEmployee | null
     /** 上次推送的任务（JSON） */
@@ -309,7 +308,8 @@ export function taskPreload({taskId: value}: {taskId: string}) {
     if (!useTaskStore().find(id) || !useTaskStore().find(taskId)) {
         return null
     }
-    const snapshot = collect(taskId, [])
+    const detail = useTaskDetailStore()
+    const snapshot = collect(taskId, detail.relatedTasks(taskId))
     return pageData(id, taskId, snapshot, snapshot.content !== null ? htmlBlocks(snapshot.content, useUserStore().userId) : null)
 }
 
@@ -321,12 +321,7 @@ function takeReceive(): boolean {
 }
 
 function loadRelated(state: TaskSession) {
-    const {taskId} = state
-    fetchRelatedTasks(taskId).then(list => {
-        if (state.taskId === taskId) {
-            state.related.value = list
-        }
-    }).catch(() => undefined)
+    useTaskDetailStore().loadRelated(state.taskId).catch(() => undefined)
 }
 
 /** 描述、附件、子任务、关联任务、项目自定义字段（取回后经监听推送） */
@@ -360,7 +355,7 @@ async function watchTask({session, id: value}: {session: string, id: unknown}) {
         invalidParams()
     }
     unwatch(session)
-    const state: TaskSession = {taskId: 0, scope: effectScope(true), related: shallowRef([]), employee: null, task: '', content: null, users: new Map()}
+    const state: TaskSession = {taskId: 0, scope: effectScope(true), employee: null, task: '', content: null, users: new Map()}
     sessions.set(session, state)
     const tasks = useTaskStore()
     let fetched = 0
@@ -378,12 +373,15 @@ async function watchTask({session, id: value}: {session: string, id: unknown}) {
         throw new Error('Session closed')
     }
     state.taskId = taskId
-    const snapshot = collect(taskId, [])
-    const first = diff(state, snapshot)
+    const detail = useTaskDetailStore()
     state.scope.run(() => {
         onScopeDispose(tasks.protect(taskId))
         state.employee = useTaskEmployee(() => taskId)
-        watch(() => collect(taskId, state.related.value, state.employee), data => emitUpdate(session, diff(state, data)))
+    })
+    const snapshot = collect(taskId, detail.relatedTasks(taskId), state.employee)
+    const first = diff(state, snapshot)
+    state.scope.run(() => {
+        watch(() => collect(taskId, detail.relatedTasks(taskId), state.employee), data => emitUpdate(session, diff(state, data)))
         // 任务跨项目移动后，拉取目标项目的自定义字段定义（触发 collect 重新推送）
         watch(() => tasks.find(taskId)?.project_id, (next, prev) => {
             if (next && next !== prev) {
@@ -391,7 +389,7 @@ async function watchTask({session, id: value}: {session: string, id: unknown}) {
             }
         })
         // 关联任务没有随任务推送，服务器只通知「有变化」
-        watch(() => useTaskDetailStore().relationVersion.get(taskId), () => loadRelated(state))
+        watch(() => detail.relationVersion.get(taskId), () => loadRelated(state))
     })
     const latest = fetched === taskId ? Promise.resolve() : fetchTask(taskId)
     latest.then(() => {

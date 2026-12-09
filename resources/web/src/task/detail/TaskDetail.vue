@@ -119,7 +119,7 @@ const assists = computed(() => (task.task_user ?? []).filter(item => item.owner 
 const tags = computed(() => task.task_tag ?? [])
 const files = computed(() => detailStore.taskFiles(task.id))
 const subtasks = computed(() => taskStore.tasks.filter(item => item.parent_id === task.id).sort((a, b) => a.id - b.id))
-const relatedCount = ref(0)
+const relatedCount = computed(() => detailStore.relatedTasks(task.id).length)
 const employee = useTaskEmployee(() => task.id)
 const assignment = employee.assignment
 
@@ -129,7 +129,6 @@ const revealedFieldIds = ref(new Set<number>())
 watch(() => task.id, () => {
     force.value = new Set()
     revealedFieldIds.value = new Set()
-    relatedCount.value = 0
     subName.value = ''
     subOpen.value = false
 })
@@ -901,7 +900,7 @@ const stackClass = computed(() => ['flex min-h-8 min-w-0 flex-col', windowState.
                     <template v-if="!task.parent_id">
                         <div v-show="relatedCount > 0" :class="labelClass"><DooIcon :icon="Hash" />{{ $L('关联任务') }}</div>
                         <div v-show="relatedCount > 0" :class="stackClass">
-                            <RelatedTasks :task :readonly class="mt-0.5 w-full" @count="relatedCount = $event" />
+                            <RelatedTasks :task :readonly class="mt-0.5 w-full" />
                         </div>
                     </template>
                 </div>

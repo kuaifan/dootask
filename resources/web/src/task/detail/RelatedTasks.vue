@@ -2,15 +2,15 @@
 /**
  * 主任务的关联任务（在消息 / 描述里互相提到的任务）：方向图标（我提到它 →、它提到我 ←、互相 ⇄）、编号、名称、
  * 不同项目时的项目名、列表名、状态；点一行打开该任务，悬停露出 × 解除关联（只读时没有）
- * - 推送说关联有变化（relationVersion）时重新拉；列表变化时 emit count（使用方据此决定是否显示这一栏）
+ * - 数据按任务 ID 缓存在 taskDetail store（内存），二次打开直接展示并静默刷新，避免抖动
  */
-import {computed, ref, watch} from 'vue'
+import {computed, watch} from 'vue'
 import {ArrowLeft, ArrowLeftRight, ArrowRight, X} from 'lucide-vue-next'
 import {$L} from '@/i18n'
 import {runCommand} from '@/shell/commands'
 import {dialog} from '@/ui/dialog'
 import {useTaskDetailStore} from '../detail'
-import {fetchRelatedTasks, removeRelatedTask, type RelatedTask} from '../related'
+import {removeRelatedTask, type RelatedTask} from '../related'
 import TaskFlowTag from '../TaskFlowTag.vue'
 import type {Task} from '../types'
 
@@ -19,38 +19,20 @@ const {task, readonly = false} = defineProps<{
     readonly?: boolean
 }>()
 
-const emit = defineEmits<{
-    count: [count: number]
-}>()
-
 const detailStore = useTaskDetailStore()
-const list = ref<RelatedTask[]>([])
-let requestKey = 0
+const list = computed(() => detailStore.relatedTasks(task.id))
 
-watch(() => list.value.length, count => emit('count', count))
 watch(
     () => [task.id, detailStore.relationVersion.get(task.id) ?? 0],
-    ([id], old) => {
-        if (old && old[0] !== id) {
-            list.value = []
-        }
-        void load()
-    },
+    () => void load(),
     {immediate: true},
 )
 
 async function load() {
-    const id = task.id
-    const key = ++requestKey
     try {
-        const related = await fetchRelatedTasks(id)
-        if (key === requestKey) {
-            list.value = related
-        }
+        await detailStore.loadRelated(task.id)
     } catch {
-        if (key === requestKey) {
-            list.value = []
-        }
+        // 静默失败，保留已有缓存
     }
 }
 
