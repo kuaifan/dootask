@@ -35,17 +35,26 @@ export const titleBarHidden = readonly(hidden)
 const mainInsets = shallowRef<TitleBarInsets | null>(null)
 export const mainTitleBar = readonly(mainInsets)
 
+function updateTitleBar(insets: TitleBarInsets | null | undefined, apply: (insets: TitleBarInsets) => void) {
+    if (!insets) {
+        return
+    }
+    const root = document.documentElement
+    root.dataset['titlebar'] = ''
+    root.style.setProperty('--titlebar-top', `${insets.top}px`)
+    apply(insets)
+}
+
+function applySubWindowInsets(insets: TitleBarInsets) {
+    hidden.value = true
+    const root = document.documentElement
+    root.style.setProperty('--titlebar-left', `${insets.left}px`)
+    root.style.setProperty('--titlebar-right', `${insets.right}px`)
+}
+
 /** 让 Electron 按 center 摆放系统按钮，返回的位置（及之后进出全屏时推送的位置）交给 apply */
 function bindTitleBar(center: () => number, apply: (insets: TitleBarInsets) => void) {
-    const update = (insets: TitleBarInsets | null | undefined) => {
-        if (!insets) {
-            return
-        }
-        const root = document.documentElement
-        root.dataset['titlebar'] = ''
-        root.style.setProperty('--titlebar-top', `${insets.top}px`)
-        apply(insets)
-    }
+    const update = (insets: TitleBarInsets | null | undefined) => updateTitleBar(insets, apply)
     watch([center, themeName], async () => {
         const symbolColor = getComputedStyle(document.documentElement).getPropertyValue('--color-text-2').trim()
         update(await electronInvoke<TitleBarInsets | null>('windowTitleBar', {center: center(), symbolColor}))
@@ -53,16 +62,23 @@ function bindTitleBar(center: () => number, apply: (insets: TitleBarInsets) => v
     onScopeDispose(electronListen<TitleBarInsets>('windowTitleBarInsets', update))
 }
 
+/**
+ * 独立窗口挂载前预取系统标题栏状态，避免首帧先按普通窗口画完再跳成隐藏标题栏布局
+ */
+export async function initWindowTitleBar(): Promise<void> {
+    if (!env.isSubWindow) {
+        return
+    }
+    const symbolColor = getComputedStyle(document.documentElement).getPropertyValue('--color-text-2').trim()
+    const insets = await electronInvoke<TitleBarInsets | null>('windowTitleBar', {center: 26, symbolColor}).catch(() => null)
+    updateTitleBar(insets, applySubWindowInsets)
+}
+
 export function useWindowTitleBar(center: () => number): void {
     if (!env.isSubWindow) {
         return
     }
-    bindTitleBar(center, insets => {
-        hidden.value = true
-        const root = document.documentElement
-        root.style.setProperty('--titlebar-left', `${insets.left}px`)
-        root.style.setProperty('--titlebar-right', `${insets.right}px`)
-    })
+    bindTitleBar(center, applySubWindowInsets)
 }
 
 export function useMainWindowTitleBar(): void {

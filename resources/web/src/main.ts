@@ -13,6 +13,7 @@ import {setupNewWindowClick} from './app/new-window-click'
 import {startRealtime} from './app/realtime'
 import {isHashRouter, router} from './app/router'
 import {initSession} from './app/session'
+import {initWindowTitleBar} from './app/title-bar'
 import {restoreSettingStack} from './setting/reload'
 import './app/window-state'
 import './ai/operation'
@@ -53,7 +54,7 @@ async function start(): Promise<void> {
     setupAppShell()
     setupBack()
     setupSharedWebView()
-    const cleared = await initSession()
+    const [cleared] = await Promise.all([initSession(), initWindowTitleBar()])
     app.use(router).use(ui).mount('#app')
     void restoreSettingStack()
     startRealtime()

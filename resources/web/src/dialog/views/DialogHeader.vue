@@ -458,7 +458,7 @@ onBeforeUnmount(() => {
                 <div ref="inlineTypes" class="shrink-0" :class="[closable ? 'mr-1 ml-3.5' : 'mr-2.5 ml-4', !typesFit && 'pointer-events-none invisible absolute right-0']">
                     <LandscapeTypes :inline="true" />
                 </div>
-                <DooDropdown v-if="singleRow && !typesFit" :items="typeMenu" placement="bottom-end" class="mr-2.5 ml-4 shrink-0" @command="command => selectType(command as TypeTab)">
+                <DooDropdown v-if="singleRow && inlineTypesWidth > 0 && !typesFit" :items="typeMenu" placement="bottom-end" class="mr-2.5 ml-4 shrink-0" @command="command => selectType(command as TypeTab)">
                     <button type="button" class="flex cursor-pointer items-center rounded-[5px] bg-primary-soft px-1.5 text-[12px] leading-6 font-medium whitespace-nowrap text-primary">
                         <TypeLabel :item="currentType" />
                         <DooIcon :icon="ChevronDown" class="ml-0.5 text-[14px]" />
@@ -546,7 +546,7 @@ onBeforeUnmount(() => {
             </div>
         </header>
 
-        <div v-if="typesShow && closable && !portrait && !singleRow && !typesFit" class="-mt-1 flex h-[30px] shrink-0 items-center px-3 pb-1">
+        <div v-if="typesShow && closable && !portrait && !singleRow && inlineTypesWidth > 0 && !typesFit" class="-mt-1 flex h-[30px] shrink-0 items-center px-3 pb-1">
             <div class="w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <LandscapeTypes :inline="true" />
             </div>
