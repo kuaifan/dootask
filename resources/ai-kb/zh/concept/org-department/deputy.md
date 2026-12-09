@@ -21,9 +21,9 @@ negative:
   - 部门负责人不能同时是自己部门的部门管理员（接口会拦截）
   - 部门管理员不能罢免自己（只有系统管理员能罢免）
   - 部门负责人/管理员不等于系统管理员（userIsAdmin），不能进系统设置
-  - 罢免部门管理员会同步把他从该部门移除并退出部门群
+  - 罢免部门管理员默认保留其为部门普通成员与部门群成员（role 降为 0）；传 `keep_member=0` 时才会同时移出部门并退出部门群
   - 负责人视角只增加只读范围，不改变本人原有项目权限
-last_verified: v1.8.69
+last_verified: v1.11.0
 ---
 
 # 部门负责人与部门管理员
@@ -38,7 +38,7 @@ last_verified: v1.8.69
 
 ## 关键属性
 - 任命/罢免接口分别为 `department__adddeputy` / `department__deldeputy`，仅系统管理员可调用
-- 任命部门管理员会自动把该用户加入部门（写入 `users.department`）并加入部门群（important=true 不可被普通群操作打散）
+- 任命部门管理员会自动把该用户加入部门（写入 `user_department_members`）并加入部门群（important=true 不可被普通群操作打散）
 - 部门负责人是 owner_userid 字段的唯一持有人；变更走 `department__add`（传 id + 新 owner_userid 即编辑）
 
 ## 能做什么

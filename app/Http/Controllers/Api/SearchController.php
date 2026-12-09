@@ -7,6 +7,7 @@ use App\Models\File;
 use App\Models\Project;
 use App\Models\ProjectTask;
 use App\Models\User;
+use App\Models\UserDepartmentMember;
 use App\Models\UserTag;
 use App\Models\WebSocketDialog;
 use App\Models\WebSocketDialogMsg;
@@ -64,6 +65,7 @@ class SearchController extends AbstractController
                     ->select(User::$basicField)
                     ->get()
                     ->keyBy('userid');
+                UserDepartmentMember::preloadUsers($users);
 
                 foreach ($results as &$item) {
                     $userData = $users->get($item['userid']);
@@ -104,6 +106,7 @@ class SearchController extends AbstractController
             ->orderByDesc('line_at')
             ->take($take)
             ->get();
+        UserDepartmentMember::preloadUsers($users);
 
         // 获取用户标签
         $userids = $users->pluck('userid')->toArray();

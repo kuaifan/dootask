@@ -175,7 +175,7 @@ class MultiOwnerDepartmentTest extends TestCase
 
         $this->assertNotNull($oldDialogUser, '默认更换负责人时原主应保留在部门群中');
         $this->assertEquals(0, (int)$oldDialogUser->role, '原主应降为普通成员');
-        $this->assertContains($dept->id, User::find($oldOwner->userid)->department, '默认更换负责人时原主应保留在 users.department 中');
+        $this->assertContains($dept->id, User::find($oldOwner->userid)->department, '默认更换负责人时原主应保留在部门成员中');
         $this->assertEquals(1, (int)$newRole, '新主 role 应为 1');
     }
 
@@ -192,7 +192,7 @@ class MultiOwnerDepartmentTest extends TestCase
             'owner_userid' => $newOwner->userid,
         ], 0, false);
 
-        $this->assertNotContains($dept->id, User::find($oldOwner->userid)->department, 'keepOldOwner=false 时原主应从 users.department 移除');
+        $this->assertNotContains($dept->id, User::find($oldOwner->userid)->department, 'keepOldOwner=false 时原主应从部门成员移除');
         $this->assertFalse(
             WebSocketDialogUser::where('dialog_id', $dept->dialog_id)->where('userid', $oldOwner->userid)->exists(),
             'keepOldOwner=false 时原主应退出部门群'
@@ -294,8 +294,8 @@ class MultiOwnerDepartmentTest extends TestCase
         $dept = $this->makeDepartment($owner->userid);
         $this->simulateAddDeputy($dept, $deputy->userid);
 
-        // 任命后部门管理员应该入 users.department 并加入部门群
-        $this->assertContains($dept->id, User::find($deputy->userid)->department, '任命部门管理员后应加入 users.department');
+        // 任命后部门管理员应加入部门成员表并加入部门群
+        $this->assertContains($dept->id, User::find($deputy->userid)->department, '任命部门管理员后应加入部门成员表');
         $this->assertTrue(
             WebSocketDialogUser::where('dialog_id', $dept->dialog_id)->where('userid', $deputy->userid)->exists(),
             '任命部门管理员后应加入部门群'
@@ -306,7 +306,7 @@ class MultiOwnerDepartmentTest extends TestCase
 
         $dept = $dept->fresh();
         $this->assertNotContains($deputy->userid, $dept->deputy_userids);
-        $this->assertContains($dept->id, User::find($deputy->userid)->department, '默认罢免部门管理员后应保留在 users.department');
+        $this->assertContains($dept->id, User::find($deputy->userid)->department, '默认罢免部门管理员后应保留在部门成员表');
         $dialogUser = WebSocketDialogUser::where('dialog_id', $dept->dialog_id)
             ->where('userid', $deputy->userid)->first();
         $this->assertNotNull($dialogUser, '默认罢免部门管理员后应保留在部门群中');
@@ -325,7 +325,7 @@ class MultiOwnerDepartmentTest extends TestCase
 
         $dept = $dept->fresh();
         $this->assertNotContains($deputy->userid, $dept->deputy_userids);
-        $this->assertNotContains($dept->id, User::find($deputy->userid)->department, 'keepMember=false 时应从 users.department 移除');
+        $this->assertNotContains($dept->id, User::find($deputy->userid)->department, 'keepMember=false 时应从部门成员表移除');
         $this->assertFalse(
             WebSocketDialogUser::where('dialog_id', $dept->dialog_id)->where('userid', $deputy->userid)->exists(),
             'keepMember=false 时应退出部门群'

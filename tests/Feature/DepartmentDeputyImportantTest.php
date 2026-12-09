@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Models\UserDepartment;
+use App\Models\UserDepartmentMember;
 use App\Models\WebSocketDialog;
 use App\Models\WebSocketDialogUser;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -60,11 +61,7 @@ class DepartmentDeputyImportantTest extends TestCase
         $dept->save();
 
         // 负责人加入部门
-        $owner = User::find($ownerUserid);
-        if ($owner) {
-            $owner->department = "," . $dept->id . ",";
-            $owner->save();
-        }
+        UserDepartmentMember::addMember((int)$dept->id, (int)$ownerUserid, false);
 
         return $dept->fresh();
     }
@@ -298,9 +295,8 @@ class DepartmentDeputyImportantTest extends TestCase
                 'department_id' => $dept->id,
                 'userid' => $deputy->userid,
             ]);
-            // deputy 加入 users.department + 部门群（避免 saveDepartment 路径意外）
-            $deputy->department = "," . $dept->id . ",";
-            $deputy->save();
+            // deputy 加入部门成员表 + 部门群（避免 saveDepartment 路径意外）
+            UserDepartmentMember::addMember((int)$dept->id, (int)$deputy->userid, false);
             WebSocketDialogUser::updateInsert([
                 'dialog_id' => $dept->dialog_id,
                 'userid' => $deputy->userid,

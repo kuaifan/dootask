@@ -19,11 +19,11 @@ prerequisites:
   - 目标部门下没有子部门（否则需先删除子部门）
 negative:
   - 含子部门的部门**不能直接删**，会报「含有子部门无法删除」，必须先删所有子部门
-  - 删除会**自动**把所有成员从该部门移出（`users.department` 字段中移除该部门 ID）
+  - 删除会**自动**把所有成员从该部门移出（清理 `user_department_members` 中该部门的记录）
   - 删除会**自动解散**该部门绑定的部门群（dialog_id 对应群）
   - 删除后无法恢复
   - 仅系统管理员可调用
-last_verified: v1.7.90
+last_verified: v1.11.0
 ---
 
 # 删除部门
@@ -45,7 +45,7 @@ last_verified: v1.7.90
 ## 删除时系统的副作用
 | 副作用 | 说明 |
 |---|---|
-| 移出全体成员 | 所有 `users.department` 包含该部门 ID 的用户被批量移除 |
+| 移出全体成员 | 清理 `user_department_members` 中该部门的全部成员记录 |
 | 解散部门群 | dialog_id 对应的部门群被删除 |
 | 清理部门管理员 | `user_department_owners` 表对应记录全部删除（防悬挂） |
 | 删除部门记录 | UserDepartment 行删除 |

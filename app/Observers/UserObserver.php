@@ -21,8 +21,29 @@ class UserObserver extends AbstractObserver
      */
     private static array $hookMonitoredFields = [
         'email', 'tel', 'nickname', 'profession',
-        'birthday', 'address', 'introduction', 'department'
+        'birthday', 'address', 'introduction'
     ];
+
+    /**
+     * 成员部门关系变更时显式派发 user_update hook（department 已迁至 user_department_members 表）
+     *
+     * @param User|int $user
+     * @return void
+     */
+    public static function dispatchDepartmentUpdated(User|int $user): void
+    {
+        if (is_int($user)) {
+            $user = User::whereUserid($user)->first();
+        }
+        if (!$user || $user->bot) {
+            return;
+        }
+        $currentUserid = User::userid();
+        $eventType = ($currentUserid > 0 && $currentUserid === $user->userid)
+            ? 'profile_update'
+            : 'admin_update';
+        Apps::dispatchUserHook($user, 'user_update', $eventType, ['department']);
+    }
 
     /**
      * Handle the User "created" event.

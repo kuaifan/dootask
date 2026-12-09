@@ -20,10 +20,10 @@ prerequisites:
   - 被任命用户存在且不是该部门的部门负责人（owner_userid）
 negative:
   - 不能把部门负责人（owner_userid）任命为部门管理员，会报「不能将部门负责人任命为部门管理员」
-  - 任命部门管理员**会自动**把用户加入该部门（写入 `users.department`），并加入部门群（role=2、important=true）
+  - 任命部门管理员**会自动**把用户加入该部门（写入 `user_department_members`），并加入部门群（role=2、important=true）
   - 操作幂等：重复任命已是 deputy 的用户不会报错
   - 仅系统管理员可调用，部门负责人本人无权任命
-last_verified: v1.7.90
+last_verified: v1.11.0
 ---
 
 # 任命部门管理员
@@ -41,7 +41,7 @@ last_verified: v1.7.90
 | 动作 | 影响 |
 |---|---|
 | 写 user_department_owners 表 | 标记 deputy 身份（unique key 幂等） |
-| 加入 users.department | 该用户成为部门成员（与负责人对齐） |
+| 加入 user_department_members | 该用户成为部门成员（与负责人对齐） |
 | 加入部门群 | 自动入群，important=true（防止被普通群操作打散） |
 | 群内 role 设为 2 | 在部门群中显示为部门管理员 |
 

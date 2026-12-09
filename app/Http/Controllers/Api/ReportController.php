@@ -9,6 +9,7 @@ use App\Models\ReportAnalysis;
 use App\Models\ReportLink;
 use App\Models\ReportReceive;
 use App\Models\User;
+use App\Models\UserDepartmentMember;
 use App\Models\WebSocketDialogMsg;
 use App\Module\Base;
 use App\Module\ReportTemplate;
@@ -128,8 +129,9 @@ class ReportController extends AbstractController
                 }
             }
             if ($keys['department_id']) {
-                $builder->whereHas('sendUser', function ($query) use ($keys) {
-                    $query->where("users.department", "LIKE", "%,{$keys['department_id']},%");
+                $deptId = intval($keys['department_id']);
+                $builder->whereHas('sendUser', function ($query) use ($deptId) {
+                    UserDepartmentMember::applyInDepartmentsFilter($query, [$deptId]);
                 });
             }
             if (in_array($keys['type'], [Report::WEEKLY, Report::DAILY])) {

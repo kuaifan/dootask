@@ -14,6 +14,7 @@ use App\Module\Doo;
 use App\Models\File;
 use App\Models\User;
 use App\Models\UserBot;
+use App\Models\UserDepartmentMember;
 use App\Module\Base;
 use App\Module\Timer;
 use App\Models\Setting;
@@ -267,6 +268,7 @@ class DialogController extends AbstractController
         //
         if ($getuser === 1) {
             $data = $dialog->dialogUserBuilder()->get();
+            UserDepartmentMember::preloadUsers($data);
             $array = array_filter($data->toArray(), function ($item) {
                 return $item['userid'] > 0;
             });

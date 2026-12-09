@@ -23,7 +23,7 @@ negative:
   - 每个父部门最多 20 个直属子部门
   - 全系统最多 200 个部门
   - 不能选自己的子部门作为上级（防成环）
-  - owner_userid 必填且必须是有效用户；一个用户最多负责 10 个部门
+  - owner_userid 必填且必须是有效用户
 last_verified: v1.11.0
 ---
 
@@ -52,12 +52,11 @@ last_verified: v1.11.0
 | 父部门层级 | 父部门的 parents 不能超过 2（实际最多 3 级） |
 | 子部门数量 | 每个父部门 ≤ 20 个直属子 |
 | 全局总数 | ≤ 200 个部门 |
-| 同一用户负责数 | ≤ 10 个部门 |
 
 ## 改部门负责人
 传入 `id` + 新 `owner_userid` 即可；底层会自动转让部门群群主（role=1），原负责人群内 role 降为 0。可通过可选参数 `keep_old_owner`（默认 `1`）控制原负责人去留：
 - `keep_old_owner=1`（默认，前端默认勾选「保留原负责人为部门普通成员（不退出部门群）」）：原负责人降为普通成员继续留在部门与部门群中
-- `keep_old_owner=0`（取消勾选）：原负责人从 `users.department` 移除并退出部门群
+- `keep_old_owner=0`（取消勾选）：原负责人从 `user_department_members` 移除并退出部门群
 
 ## 相关
 - 任命部门管理员（多人）：[[org-department.add-deputy.howto]]

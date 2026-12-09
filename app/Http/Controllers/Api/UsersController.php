@@ -27,6 +27,7 @@ use App\Models\AbstractModel;
 use App\Models\UserCheckinFace;
 use App\Models\UserCheckinMac;
 use App\Models\UserDepartment;
+use App\Models\UserDepartmentMember;
 use App\Models\WebSocketDialog;
 use App\Models\UserCheckinRecord;
 use App\Models\WebSocketDialogMsg;
@@ -454,11 +455,13 @@ class UsersController extends AbstractController
         $user = User::auth();
 
         // 获取部门列表
-        $list = UserDepartment::select(['id', 'owner_userid', 'parent_id', 'name'])
-            ->whereIn('id', $user->department)
-            ->take(10)
-            ->get()
-            ->toArray();
+        $departmentIds = $user->department;
+        $list = empty($departmentIds)
+            ? []
+            : UserDepartment::select(['id', 'owner_userid', 'parent_id', 'name'])
+                ->whereIn('id', $departmentIds)
+                ->get()
+                ->toArray();
 
         // 将 owner_userid 等于当前用户的部门排在前面
         usort($list, function($a, $b) use ($user) {
@@ -747,19 +750,19 @@ class UsersController extends AbstractController
         if (isset($keys['departments']) && $keys['departments'] !== '' && $keys['departments'] !== []) {
             $departments = is_array($keys['departments']) ? $keys['departments'] : explode(",", $keys['departments']);
             // 只保留数字项，避免空串/非法值被 intval 成 0 后误匹配“未加入任何部门”
-            $departments = array_map('intval', array_filter($departments, fn($item) => is_numeric($item)));
-            $builder->where(function($query) use ($departments) {
-                foreach ($departments AS $department) {
-                    if ($department === 0) {
-                        // 0 表示未加入任何部门
-                        $query->orWhere(function($q) {
-                            $q->whereNull("department")->orWhere("department", "");
-                        });
-                    } else {
-                        $query->orWhereRaw("FIND_IN_SET(?, department)", [$department]);
+            $departments = array_values(array_unique(array_map('intval', array_filter($departments, fn($item) => is_numeric($item)))));
+            if ($departments) {
+                $includeNoDepartment = in_array(0, $departments, true);
+                $deptIds = array_values(array_filter($departments, fn($id) => $id > 0));
+                $builder->where(function ($query) use ($includeNoDepartment, $deptIds) {
+                    if ($includeNoDepartment) {
+                        UserDepartmentMember::applyNoDepartmentFilter($query, 'users.userid', 'or');
                     }
-                }
-            });
+                    if ($deptIds) {
+                        UserDepartmentMember::applyInDepartmentsFilter($query, $deptIds, 'users.userid', 'or');
+                    }
+                });
+            }
         }
         if (in_array($sorts['az'], ['asc', 'desc'])) {
             $builder->orderBy('az', $sorts['az']);
@@ -777,6 +780,8 @@ class UsersController extends AbstractController
         } else {
             $list = $builder->orderBy('userid')->take(Base::getPaginate(100, 10, 'take'))->get();
         }
+        // 批量预加载所属部门，消除 transform 中的 N+1 查询
+        UserDepartmentMember::preloadUsers($list);
         //
         $list->transform(function (User $userInfo) use ($user, $state, $withDepartment) {
             $tags = [];
@@ -840,6 +845,7 @@ class UsersController extends AbstractController
         if (count($array) > 50) {
             return Base::retError('一次最多只能获取50条数据');
         }
+        User::preloadBasic($array);
         $retArray = [];
         foreach ($array AS $id) {
             $basic = User::userid2basic($id);
@@ -1022,21 +1028,20 @@ class UsersController extends AbstractController
                 $builder->where('bot', 0);
             }
             if (isset($keys['department'])) {
-                if ($keys['department'] == '0') {
-                    $builder->where(function($query) {
-                        $query->where("department", "")->orWhere("department", ",,");
-                    });
+                $deptId = intval(trim((string)$keys['department'], ','));
+                if ($deptId === 0) {
+                    UserDepartmentMember::applyNoDepartmentFilter($builder);
                 } else {
-                    // 关联user_departments表中owner_userid查询出负责人，重新排序，部门负责人始终在前面
-                    $builder->where(function($query) use ($keys) {
-                        $query->where("department", "like", "%,{$keys['department']},%");
-                        $query->orWhereIn('userid', function ($query) use ($keys) {
-                            $query->select('owner_userid')->from('user_departments')->where("id", "=", trim($keys['department'], ','));
+                    // 关联 user_department_members 与 user_departments.owner_userid，部门负责人始终在前面
+                    $builder->where(function ($query) use ($deptId) {
+                        UserDepartmentMember::applyInDepartmentsFilter($query, [$deptId]);
+                        $query->orWhereIn('userid', function ($sub) use ($deptId) {
+                            $sub->select('owner_userid')->from('user_departments')->where('id', '=', $deptId);
                         });
                     });
                     $prefix = \DB::getTablePrefix();
-                    $builder->selectRaw("if(EXISTS(select id from {$prefix}user_departments where owner_userid = userid and id={$keys['department']}),1,0) as is_principal");
-                    $builder->orderBy("is_principal","desc");
+                    $builder->selectRaw("if(EXISTS(select id from {$prefix}user_departments where owner_userid = userid and id={$deptId}),1,0) as is_principal");
+                    $builder->orderBy("is_principal", "desc");
                 }
             }
             if ($getCheckinData) {
@@ -1056,6 +1061,7 @@ class UsersController extends AbstractController
             $builder->where('bot', 0);
         }
         $list = $builder->orderByDesc('userid')->paginate(Base::getPaginate(50, 20));
+        UserDepartmentMember::preloadUsers($list);
         //
         if ($getCheckinData) {
             $list->transform(function (User $user) {
@@ -1126,6 +1132,7 @@ class UsersController extends AbstractController
         $upArray = [];
         $upLdap = [];
         $transferUser = null;
+        $targetDepartmentIds = null;
         switch ($type) {
             case 'setadmin':
                 $msg = '设置成功';
@@ -1178,18 +1185,7 @@ class UsersController extends AbstractController
                 return UserCheckinFace::saveFace($userInfo->userid, $userInfo->nickname, $faceimg, "管理员上传");
 
             case 'department':
-                if (!is_array($data['department'])) {
-                    $data['department'] = [];
-                }
-                if (count($data['department']) > 10) {
-                    return Base::retError('最多只可加入10个部门');
-                }
-                foreach ($data['department'] as $id) {
-                    if (!UserDepartment::whereId($id)->exists()) {
-                        return Base::retError('修改部门不存在');
-                    }
-                }
-                $targetIds = array_values(array_unique(array_filter(array_map('intval', $data['department']), fn($v) => $v > 0)));
+                $targetIds = User::assertValidDepartments($data['department'] ?? []);
                 $exitIds = array_values(array_diff($userInfo->department, $targetIds));
                 if ($exitIds) {
                     $managedIds = UserDepartment::getManagedDepartments($userInfo->userid)
@@ -1200,7 +1196,7 @@ class UsersController extends AbstractController
                         return Base::retError('请先在部门设置中移除该成员的管理身份后再移出部门');
                     }
                 }
-                $upArray['department'] = $targetIds;
+                $targetDepartmentIds = $targetIds;
                 break;
 
             case 'setdisable':
@@ -1251,9 +1247,6 @@ class UsersController extends AbstractController
         }
         if (isset($upArray['identity'])) {
             $upArray['identity'] = Base::arrayImplode($upArray['identity']);
-        }
-        if (isset($upArray['department'])) {
-            $upArray['department'] = Base::arrayImplode($upArray['department']);
         }
         // 邮箱
         if (Arr::exists($data, 'email')) {
@@ -1318,32 +1311,40 @@ class UsersController extends AbstractController
             }
             $upArray['introduction'] = $introduction ?: null;
         }
-        if ($upArray) {
-            AbstractModel::transaction(function() use ($upLdap, $user, $type, $upArray, $userInfo, $transferUser) {
-                $exitIds = array_diff($userInfo->department, Base::explodeInt($upArray['department']));
-                $joinIds = array_diff(Base::explodeInt($upArray['department']), $userInfo->department);
-                $userInfo->updateInstance($upArray);
-                $userInfo->save();
+        if ($upArray || $targetDepartmentIds !== null) {
+            AbstractModel::transaction(function() use ($upLdap, $user, $type, $upArray, $targetDepartmentIds, $userInfo, $transferUser) {
+                if ($upArray) {
+                    $userInfo->updateInstance($upArray);
+                    $userInfo->save();
+                }
                 LdapUser::userUpdate($userInfo->email, $upLdap);
-                if ($type === 'department') {
+                if ($targetDepartmentIds !== null) {
+                    $diff = UserDepartmentMember::setUserDepartments((int)$userInfo->userid, $targetDepartmentIds);
+                    $exitIds = $diff['exited'];
+                    $joinIds = $diff['joined'];
                     $userids = [$userInfo->userid];
                     // 退出群组
-                    $exitDepartments = UserDepartment::whereIn('id', $exitIds)->get();
-                    foreach ($exitDepartments as $exitDepartment) {
-                        if ($exitDepartment->dialog_id > 0 && $exitDialog = WebSocketDialog::find($exitDepartment->dialog_id)) {
-                            $exitDialog->exitGroup($userids, 'remove', false);
-                            $exitDialog->pushMsg("groupExit", null, $userids);
+                    if ($exitIds) {
+                        $exitDepartments = UserDepartment::whereIn('id', $exitIds)->get();
+                        foreach ($exitDepartments as $exitDepartment) {
+                            if ($exitDepartment->dialog_id > 0 && $exitDialog = WebSocketDialog::find($exitDepartment->dialog_id)) {
+                                $exitDialog->exitGroup($userids, 'remove', false);
+                                $exitDialog->pushMsg("groupExit", null, $userids);
+                            }
                         }
                     }
                     // 加入群组
-                    $joinDepartments = UserDepartment::whereIn('id', $joinIds)->get();
-                    foreach ($joinDepartments as $joinDepartment) {
-                        if ($joinDepartment->dialog_id > 0 && $joinDialog = WebSocketDialog::find($joinDepartment->dialog_id)) {
-                            $joinDialog->joinGroup($userids, 0, true);
-                            $joinDialog->pushMsg("groupJoin", null, $userids);
+                    if ($joinIds) {
+                        $joinDepartments = UserDepartment::whereIn('id', $joinIds)->get();
+                        foreach ($joinDepartments as $joinDepartment) {
+                            if ($joinDepartment->dialog_id > 0 && $joinDialog = WebSocketDialog::find($joinDepartment->dialog_id)) {
+                                $joinDialog->joinGroup($userids, 0, true);
+                                $joinDialog->pushMsg("groupJoin", null, $userids);
+                            }
                         }
                     }
-                } elseif ($type === 'setdisable' && $transferUser) {
+                }
+                if ($type === 'setdisable' && $transferUser) {
                     $userTransfer = UserTransfer::createInstance([
                         'original_userid' => $userInfo->userid,
                         'new_userid' => $transferUser->userid,
@@ -1379,7 +1380,7 @@ class UsersController extends AbstractController
      * @apiParam {String} nickname  昵称
      * @apiParam {Number} [email_verity] 是否标记邮箱为已认证（1是、0否，默认1）
      * @apiParam {String} [profession]  职位/职称（可选，2-20字）
-     * @apiParam {Array}  [department]   部门ID列表（可选，最多10个）
+     * @apiParam {Array}  [department]   部门ID列表（可选）
      */
     public function createuser()
     {
@@ -2190,9 +2191,6 @@ class UsersController extends AbstractController
         if (empty($owner_userid) || !User::whereUserid($owner_userid)->exists()) {
             return Base::retError('请选择正确的部门负责人');
         }
-        if (UserDepartment::whereOwnerUserid($owner_userid)->count() >= 10) {
-            return Base::retError('每个用户最多只能负责10个部门');
-        }
         //
         $keepOldOwner = intval(Request::input('keep_old_owner', 1)) === 1;
         $userDepartment->saveDepartment([
@@ -2335,18 +2333,8 @@ class UsersController extends AbstractController
             ]);
         }
 
-        // 获取子部门中的所有成员
-        $subDepartmentMembers = [];
-        foreach ($subDepartmentIds as $subId) {
-            $users = User::where("department", "like", "%,{$subId},%")
-                ->whereNull('disable_at')
-                ->get();
-            foreach ($users as $user) {
-                if (!isset($subDepartmentMembers[$user->userid])) {
-                    $subDepartmentMembers[$user->userid] = $user->userid;
-                }
-            }
-        }
+        // 获取子部门中的所有在职成员（通过 user_department_members 索引直查）
+        $subDepartmentMembers = UserDepartmentMember::getMemberUseridsByDepartments($subDepartmentIds, true);
 
         if (empty($subDepartmentMembers)) {
             return Base::retSuccess('同步完成，子部门中没有成员需要同步', [
@@ -2356,33 +2344,15 @@ class UsersController extends AbstractController
             ]);
         }
 
-        // 将子部门成员添加到当前部门
-        $syncedCount = 0;
-        $alreadyInDeptCount = 0;
-
-        AbstractModel::transaction(function () use ($id, $subDepartmentMembers, &$syncedCount, &$alreadyInDeptCount) {
-            foreach ($subDepartmentMembers as $userid) {
-                $user = User::find($userid);
-                if ($user && $user->disable_at === null) {
-                    $userDepartments = $user->department;
-                    if (!in_array($id, $userDepartments)) {
-                        $userDepartments[] = $id;
-                        $user->department = Base::arrayImplode($userDepartments);
-                        $user->save();
-                        $syncedCount++;
-                    } else {
-                        $alreadyInDeptCount++;
-                    }
-                }
-            }
+        // 将子部门成员批量添加到当前部门
+        $addedUserids = AbstractModel::transaction(function () use ($id, $subDepartmentMembers) {
+            return UserDepartmentMember::addMembers($id, $subDepartmentMembers);
         });
+        $syncedCount = count($addedUserids);
+        $alreadyInDeptCount = count($subDepartmentMembers) - $syncedCount;
 
         if ($userDepartment->dialog_id > 0) {
-            $departmentMemberIds = User::where("department", "like", "%,{$id},%")
-                ->whereNull('disable_at')
-                ->pluck('userid')
-                ->toArray();
-            $departmentMemberIds = array_map('intval', $departmentMemberIds);
+            $departmentMemberIds = UserDepartmentMember::getMemberUseridsByDepartments([$id], true);
 
             $existingGroupUserIds = WebSocketDialogUser::whereDialogId($userDepartment->dialog_id)
                 ->pluck('userid')

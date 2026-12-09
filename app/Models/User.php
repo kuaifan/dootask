@@ -99,11 +99,22 @@ class User extends AbstractModel
         'updated_at',
     ];
 
+    protected $appends = [
+        'department',
+    ];
+
+    /**
+     * 批量预加载时绑定的部门 ID 缓存（仅实例生命周期，不落库）
+     *
+     * @var int[]|null
+     */
+    protected ?array $loadedDepartmentIds = null;
+
     // 默认头像类型：auto自动生成，system系统默认
     public static $defaultAvatarMode = 'auto';
 
-    // 基本信息的字段
-    public static $basicField = ['userid', 'email', 'nickname', 'profession', 'department', 'userimg', 'bot', 'az', 'pinyin', 'line_at', 'disable_at'];
+    // 基本信息的字段（department 已迁至 user_department_members，由 $appends 动态输出）
+    public static $basicField = ['userid', 'email', 'nickname', 'profession', 'userimg', 'bot', 'az', 'pinyin', 'line_at', 'disable_at'];
 
     /**
      * 昵称
@@ -145,16 +156,40 @@ class User extends AbstractModel
     }
 
     /**
-     * 部门
-     * @param $value
-     * @return array
+     * 绑定批量预加载的部门 ID（不写入 $attributes，避免 save 尝试写不存在的列）
+     *
+     * @param int[]|null $ids
+     * @return void
+     */
+    public function setLoadedDepartmentIds(?array $ids): void
+    {
+        $this->loadedDepartmentIds = $ids === null
+            ? null
+            : array_values(array_map('intval', $ids));
+    }
+
+    /**
+     * 部门（来自 user_department_members 关系表，兼容未入库测试实例 forceFill 传值）
+     * @param mixed $value
+     * @return int[]
      */
     public function getDepartmentAttribute($value)
     {
-        if (empty($value)) {
+        if ($value !== null) {
+            if (empty($value)) {
+                return [];
+            }
+            $list = is_array($value) ? $value : Base::explodeInt($value);
+            return array_values(array_filter(array_map('intval', $list), fn($v) => $v > 0));
+        }
+        if ($this->loadedDepartmentIds !== null) {
+            return $this->loadedDepartmentIds;
+        }
+        $userid = intval($this->attributes['userid'] ?? 0);
+        if ($userid <= 0) {
             return [];
         }
-        return array_filter(is_array($value) ? $value : Base::explodeInt($value));
+        return UserDepartmentMember::getUserDepartmentIds($userid);
     }
 
     /**
@@ -163,12 +198,13 @@ class User extends AbstractModel
      */
     public function getDepartmentName()
     {
-        if (empty($this->department)) {
+        $departmentIds = $this->department;
+        if (empty($departmentIds)) {
             return "";
         }
-        $key = "UserDepartment::" . md5(Cache::get("UserDepartment::rand") . '-' . implode(',' , $this->department));
-        $list = Cache::remember($key, now()->addMonth(), function() {
-            $list = UserDepartment::select(['id', 'owner_userid', 'name'])->whereIn('id', $this->department)->take(10)->get();
+        $key = "UserDepartment::" . md5(Cache::get("UserDepartment::rand") . '-' . implode(',', $departmentIds));
+        $list = Cache::remember($key, now()->addMonth(), function() use ($departmentIds) {
+            $list = UserDepartment::select(['id', 'owner_userid', 'name'])->whereIn('id', $departmentIds)->get();
             return $list->toArray();
         });
         $array = [];
@@ -332,10 +368,14 @@ class User extends AbstractModel
                 'email' => $this->email,
                 'reason' => $reason,
                 'cache' => array_merge($this->getRawOriginal(), [
+                    'department' => $this->department,
                     'department_name' => $this->getDepartmentName()
                 ])
             ]);
             $userDelete->save();
+            // 清理部门成员与部门管理员记录
+            UserDepartmentMember::removeUser((int)$this->userid);
+            \DB::table('user_department_owners')->where('userid', $this->userid)->delete();
             // 删除未读
             WebSocketDialogMsgRead::whereUserid($this->userid)->delete();
             // 删除待办
@@ -465,12 +505,10 @@ class User extends AbstractModel
         if ($profession !== '') {
             $user->profession = $profession;
         }
-        if ($departmentIds) {
-            $user->department = Base::arrayImplode($departmentIds);
-        }
         $user->save();
-        // 设置了部门 → 加入对应部门群（复刻 operation 的 type=department 入群逻辑）
+        // 设置了部门 → 写入 user_department_members 并加入对应部门群
         if ($departmentIds) {
+            UserDepartmentMember::setUserDepartments((int)$user->userid, $departmentIds);
             $departments = UserDepartment::whereIn('id', $departmentIds)->get();
             foreach ($departments as $department) {
                 try {
@@ -575,7 +613,7 @@ class User extends AbstractModel
     }
 
     /**
-     * 规整并校验部门 ID 列表：转正整数去重、最多 10 个、且每个必须存在
+     * 规整并校验部门 ID 列表：转正整数去重且每个必须存在
      * @param mixed $ids
      * @return int[]
      * @throws ApiException
@@ -586,9 +624,6 @@ class User extends AbstractModel
             $ids = [];
         }
         $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn($v) => $v > 0)));
-        if (count($ids) > 10) {
-            throw new ApiException('最多只可加入10个部门');
-        }
         if ($ids) {
             $existing = UserDepartment::whereIn('id', $ids)->pluck('id')->map(fn($v) => (int)$v)->all();
             if (count($existing) < count($ids)) {
@@ -863,6 +898,72 @@ class User extends AbstractModel
             Cache::put(UserDevice::ck(md5($token)), $userinfo->userid, $ttl);
             return $token;
         });
+    }
+
+    /**
+     * 批量预热多个用户的基础信息至 RequestContext（将 users/basic 的 N 次查询合并为常量次）
+     * @param array<int|string> $userids
+     * @param array<string> $addField
+     * @return void
+     */
+    public static function preloadBasic(array $userids, array $addField = []): void
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $userids), fn($id) => $id > 0)));
+        if (empty($ids)) {
+            return;
+        }
+        $missing = [];
+        foreach ($ids as $uid) {
+            if (!RequestContext::has("userid2basic_" . $uid)) {
+                $missing[] = $uid;
+            }
+        }
+        if (empty($missing)) {
+            return;
+        }
+
+        $users = self::whereIn('userid', $missing)
+            ->select(array_merge(User::$basicField, $addField))
+            ->get()
+            ->keyBy('userid');
+
+        // 一次覆盖索引查询预加载全部用户的部门 ID
+        UserDepartmentMember::preloadUsers($users);
+
+        // 一次批量查出所有涉及的部门名称，避免逐用户查库拼 department_name
+        $allDeptIds = [];
+        foreach ($users as $u) {
+            foreach ($u->department as $deptId) {
+                $allDeptIds[$deptId] = true;
+            }
+        }
+        $deptMap = [];
+        if (!empty($allDeptIds)) {
+            $deptMap = UserDepartment::select(['id', 'owner_userid', 'name'])
+                ->whereIn('id', array_keys($allDeptIds))
+                ->get()
+                ->keyBy('id')
+                ->all();
+        }
+
+        foreach ($missing as $uid) {
+            /** @var self|null $userInfo */
+            $userInfo = $users->get($uid);
+            if ($userInfo) {
+                $userInfo->online = $userInfo->getOnlineStatus();
+                $names = [];
+                foreach ($userInfo->department as $deptId) {
+                    if (isset($deptMap[$deptId])) {
+                        $dept = $deptMap[$deptId];
+                        $names[] = $dept->name . ($dept->owner_userid === $userInfo->userid ? ' (M)' : '');
+                    }
+                }
+                $userInfo->department_name = implode(', ', $names);
+                RequestContext::save("userid2basic_" . $uid, $userInfo);
+            } else {
+                RequestContext::save("userid2basic_" . $uid, []);
+            }
+        }
     }
 
     /**

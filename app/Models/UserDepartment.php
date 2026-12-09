@@ -208,10 +208,8 @@ class UserDepartment extends AbstractModel
             $this->save();
             //
             if ($oldUser && !$keepOldOwner) {
-                $oldUser->department = array_diff($oldUser->department, [$this->id]);
-                $oldUser->department = "," . implode(",", $oldUser->department) . ",";
-                $oldUser->save();
-                // 明确选择移出原负责人时：从 users.department 移除并退出部门群（保持成员关系=群关系一致）
+                UserDepartmentMember::removeMember((int)$this->id, (int)$oldUser->userid);
+                // 明确选择移出原负责人时：从部门成员表移除并退出部门群（保持成员关系=群关系一致）
                 // checkDelete=false：业务流程跳过 owner_id/important 校验
                 if ($this->dialog_id > 0) {
                     $dialog = WebSocketDialog::find($this->dialog_id);
@@ -219,17 +217,14 @@ class UserDepartment extends AbstractModel
                 }
             }
             if ($newUser) {
-                $newUser->department = array_diff($newUser->department, [$this->id]);
-                $newUser->department = array_merge($newUser->department, [$this->id]);
-                $newUser->department = "," . implode(",", $newUser->department) . ",";
-                $newUser->save();
+                UserDepartmentMember::addMember((int)$this->id, (int)$newUser->userid);
             }
         });
     }
 
     /**
      * 任命部门管理员
-     * - 部门管理员自动加入 users.department（成为部门成员，与负责人对齐）
+     * - 部门管理员自动加入 user_department_members（成为部门成员，与负责人对齐）
      * - 部门管理员自动加入部门群 + 设 role=2
      * - 幂等（已是部门管理员不报错）
      *
@@ -250,20 +245,15 @@ class UserDepartment extends AbstractModel
             throw new ApiException('不能将部门负责人任命为部门管理员');
         }
 
-        AbstractModel::transaction(function () use ($userid, $user) {
+        AbstractModel::transaction(function () use ($userid) {
             // 写部门管理员表（unique key 自动幂等）
             \DB::table('user_department_owners')->insertOrIgnore([
                 'department_id' => $this->id,
                 'userid' => $userid,
             ]);
 
-            // 加入 users.department（成为部门成员，与负责人对齐）
-            $userDeptIds = $user->department; // accessor 返回数组
-            if (!in_array($this->id, $userDeptIds)) {
-                $userDeptIds = array_merge($userDeptIds, [$this->id]);
-                $user->department = "," . implode(",", $userDeptIds) . ",";
-                $user->save();
-            }
+            // 加入部门成员表（成为部门成员，与负责人对齐）
+            UserDepartmentMember::addMember((int)$this->id, (int)$userid);
 
             // 加部门管理员入部门群 + 设 role=2 + important=true
             if ($this->dialog_id > 0) {
@@ -287,8 +277,8 @@ class UserDepartment extends AbstractModel
     /**
      * 罢免部门管理员
      * - 删部门管理员表记录
-     * - $keepMember=true（默认）：保留在 users.department 与部门群中，群内 role 从 2 降为 0
-     * - $keepMember=false：从 users.department 移除该部门 ID 并退出部门群
+     * - $keepMember=true（默认）：保留在部门成员表与部门群中，群内 role 从 2 降为 0
+     * - $keepMember=false：从 user_department_members 移除该部门关系并退出部门群
      * - 幂等
      *
      * @param int  $userid
@@ -319,16 +309,8 @@ class UserDepartment extends AbstractModel
 
             if ($deleted > 0) {
                 if (!$keepMember) {
-                    // 从 users.department 移除该部门 ID
-                    $user = User::whereUserid($userid)->first();
-                    if ($user) {
-                        $userDeptIds = $user->department;
-                        if (in_array($this->id, $userDeptIds)) {
-                            $userDeptIds = array_diff($userDeptIds, [$this->id]);
-                            $user->department = "," . implode(",", $userDeptIds) . ",";
-                            $user->save();
-                        }
-                    }
+                    // 从部门成员表移除该部门关系
+                    UserDepartmentMember::removeMember((int)$this->id, (int)$userid);
                 }
 
                 if ($this->dialog_id > 0) {
@@ -364,15 +346,8 @@ class UserDepartment extends AbstractModel
         foreach ($list as $item) {
             $item->deleteDepartment();
         }
-        // 移出成员
-        User::where("department", "like", "%,{$this->id},%")->chunk(100, function($items) {
-            /** @var User $user */
-            foreach ($items as $user) {
-                $user->department = array_diff($user->department, [$this->id]);
-                $user->department = "," . implode(",", $user->department) . ",";
-                $user->save();
-            }
-        });
+        // 移出成员（按部门索引一次清理）
+        UserDepartmentMember::removeDepartment((int)$this->id);
         // 解散群组
         $dialog = WebSocketDialog::find($this->dialog_id);
         $dialog?->deleteDialog();
@@ -500,17 +475,7 @@ class UserDepartment extends AbstractModel
         if (empty($departmentIds)) {
             return [];
         }
-        return User::select(['userid'])
-            ->where(function ($query) use ($departmentIds) {
-                foreach ($departmentIds as $departmentId) {
-                    $query->orWhere('department', 'like', "%,{$departmentId},%");
-                }
-            })
-            ->pluck('userid')
-            ->map(fn($v) => intval($v))
-            ->unique()
-            ->values()
-            ->toArray();
+        return UserDepartmentMember::getMemberUseridsByDepartments($departmentIds);
     }
 
     /**

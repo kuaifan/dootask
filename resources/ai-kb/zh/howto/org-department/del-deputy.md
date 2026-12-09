@@ -18,7 +18,7 @@ prerequisites:
   - 需要系统管理员权限（userIsAdmin）
   - 目标部门已存在
 negative:
-  - 默认罢免（`keep_member=1`）仅删除 `user_department_owners` 记录并将部门群内 role 降为 0，原管理员保留在部门与部门群中；传 `keep_member=0` 时才会同时移出 `users.department` 并退出部门群
+  - 默认罢免（`keep_member=1`）仅删除 `user_department_owners` 记录并将部门群内 role 降为 0，原管理员保留在部门与部门群中；传 `keep_member=0` 时才会同时从 `user_department_members` 移除并退出部门群
   - 不能罢免部门负责人（owner_userid）；接口对 owner_userid 调用时仅做悬挂记录清理，不会把负责人踢出部门或群
   - 操作幂等：重复罢免非 deputy 用户不报错也不做任何事
   - 仅系统管理员可调用
@@ -40,7 +40,7 @@ last_verified: v1.11.0
 | 副作用 | 说明 |
 |---|---|
 | 删除 deputy 记录 | `user_department_owners` 表对应行删除 |
-| 群内身份与去留 | `keep_member=1`（默认）：保留在部门与部门群，群内 role 降为 0；`keep_member=0`：从 `users.department` 移除并退出部门群 |
+| 群内身份与去留 | `keep_member=1`（默认）：保留在部门与部门群，群内 role 降为 0；`keep_member=0`：从 `user_department_members` 移除并退出部门群 |
 | 推送 groupUpdate | 部门群内其他成员实时收到 deputy_ids 变更 |
 
 ## 误操作恢复

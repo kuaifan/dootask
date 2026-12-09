@@ -47,8 +47,9 @@ class UserDelete extends AbstractModel
             }
             // 头像
             $value['userimg'] = User::getAvatar($value['userid'], $value['userimg'], $value['email'], $value['nickname']);
-            // 部门
-            $value['department'] = array_filter(is_array($value['department']) ? $value['department'] : Base::explodeInt($value['department']));
+            // 部门（兼容历史逗号串、数组或缺失键）
+            $rawDept = $value['department'] ?? [];
+            $value['department'] = array_values(array_filter(array_map('intval', is_array($rawDept) ? $rawDept : Base::explodeInt($rawDept)), fn($v) => $v > 0));
         }
         return $value;
     }
@@ -66,7 +67,7 @@ class UserDelete extends AbstractModel
                 return null;
             }
             $cache = $row->cache;
-            $cache = array_intersect_key($cache, array_flip(array_merge(User::$basicField, ['department_name'])));
+            $cache = array_intersect_key($cache, array_flip(array_merge(User::$basicField, ['department', 'department_name'])));
             $cache['delete_at'] = $row->created_at->toDateTimeString();
             return $cache;
         });

@@ -22,7 +22,7 @@ negative:
   - 移动端不提供完整的部门管理界面（仅管理后台桌面端可用）
   - 「默认部门」表示未分配部门的成员，是系统内置，不能新建/删除/改名
   - 没有快捷键
-last_verified: v1.7.90
+last_verified: v1.11.0
 ---
 
 # 部门管理入口在哪
@@ -51,7 +51,7 @@ last_verified: v1.7.90
 
 ## 权限要求
 - 管理后台入口仅 `userIsAdmin = true` 的系统管理员可见
-- 普通成员的「我的部门」查看走个人资料页（接口 `info/departments`），最多看到自己所在的 10 个部门
+- 普通成员的「我的部门」查看走个人资料页（接口 `info/departments`），返回自己所属的全部部门
 
 ## 相关
 - 整体概念：[[org-department.concept]]

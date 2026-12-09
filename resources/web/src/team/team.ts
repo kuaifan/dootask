@@ -23,8 +23,6 @@ export type TeamDepartmentNode = DepartmentNode<TeamDepartment>
 const MAX_DEPTH = 2
 /** 部门管理员最多几个 */
 export const MAX_DEPUTIES = 20
-/** 成员最多加入几个部门 */
-export const MAX_USER_DEPARTMENTS = 10
 
 export async function loadDepartments(): Promise<TeamDepartmentNode[]> {
     const {data} = await get<TeamDepartment[]>('users/department/list')

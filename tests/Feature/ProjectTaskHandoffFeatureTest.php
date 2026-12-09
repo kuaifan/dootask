@@ -13,6 +13,7 @@ use App\Models\ProjectTaskUser;
 use App\Models\ProjectUser;
 use App\Models\User;
 use App\Models\UserDepartment;
+use App\Models\UserDepartmentMember;
 use App\Module\Base;
 use App\Module\Interface\DooSo;
 use App\Module\ProjectTaskHandoffService;
@@ -59,8 +60,7 @@ class ProjectTaskHandoffFeatureTest extends TestCase
         $this->department = UserDepartment::createInstance(['name' => 'Handoff test', 'parent_id' => 0, 'owner_userid' => $this->leader->userid]);
         $this->department->save();
         foreach ([$this->inside, $this->receiver] as $user) {
-            $user->department = ',' . $this->department->id . ',';
-            $user->save();
+            UserDepartmentMember::addMember((int)$this->department->id, (int)$user->userid, false);
         }
         $this->project = Project::createInstance(['name' => 'Handoff test', 'department_owner_view' => 'open']);
         $this->project->save();

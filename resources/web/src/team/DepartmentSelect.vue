@@ -1,13 +1,13 @@
 <script setup lang="ts">
 /**
- * 所属部门多选（创建用户、编辑用户、批量导入共用）：最多 10 个，选项按层级缩进，选中显示"上级 - 下级"
+ * 所属部门多选（创建用户、编辑用户、批量导入共用）：选项按层级缩进，选中显示"上级 - 下级"
  * 所选即所得；若选了子部门但未选上级部门，底部出现轻量提示支持一键补齐
  */
 import {computed} from 'vue'
 import {$L} from '@/i18n'
 import type {ChoiceValue} from '@/ui/choice'
 import {missingParents, withParents} from '@/user/department'
-import {MAX_USER_DEPARTMENTS, type TeamDepartmentNode} from './team'
+import type {TeamDepartmentNode} from './team'
 
 const {departments, lockedIds = []} = defineProps<{
     departments: TeamDepartmentNode[]
@@ -35,7 +35,6 @@ function fillParents() {
         <DooSelect
             :model-value="value"
             multiple
-            :max="MAX_USER_DEPARTMENTS"
             :placeholder="placeholder ?? $L('留空为默认部门')"
             :disabled="disabled"
             @update:model-value="update"

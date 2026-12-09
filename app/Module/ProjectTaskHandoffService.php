@@ -12,6 +12,7 @@ use App\Models\ProjectTaskVisibilityUser;
 use App\Models\ProjectUser;
 use App\Models\User;
 use App\Models\UserDepartment;
+use App\Models\UserDepartmentMember;
 
 class ProjectTaskHandoffService
 {
@@ -88,11 +89,7 @@ class ProjectTaskHandoffService
             if (!$scope) {
                 throw new ApiException('无指派权限');
             }
-            $managed = User::where(function ($query) use ($scope) {
-                foreach ($scope as $id) {
-                    $query->orWhere('department', 'like', "%,{$id},%");
-                }
-            })->pluck('userid')->map(fn ($id) => (int)$id)->all();
+            $managed = UserDepartmentMember::getMemberUseridsByDepartments($scope);
             // 项目访问权限必须来自符合指派设置的部门，不能借用其他部门的管理员身份。
             if (!array_intersect($managed, $members)) {
                 throw new ApiException('无指派权限');

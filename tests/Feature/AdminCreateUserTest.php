@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Models\UserDepartment;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\TestCase;
 
@@ -80,13 +81,6 @@ class AdminCreateUserTest extends TestCase
         $this->expectException(\App\Exceptions\ApiException::class);
         $this->expectExceptionMessage('职位/职称不可以少于2个字');
         User::createByAdmin('p@test.local', 'Abc123456', '张三', ['profession' => 'A']);
-    }
-
-    public function test_create_by_admin_rejects_too_many_departments()
-    {
-        $this->expectException(\App\Exceptions\ApiException::class);
-        $this->expectExceptionMessage('最多只可加入10个部门');
-        User::createByAdmin('d@test.local', 'Abc123456', '张三', ['department' => range(1, 11)]);
     }
 
     public function test_create_by_admin_rejects_nonexistent_department()
@@ -197,5 +191,25 @@ class AdminCreateUserTest extends TestCase
         $this->assertSame(0, $result['success']);
         $this->assertCount(1, $result['failed']);
         $this->assertSame('修改部门不存在', $result['failed'][0]['reason']);
+    }
+
+    public function test_assert_valid_departments_keeps_exact_selected_ids_and_allows_more_than_ten()
+    {
+        $root = UserDepartment::createInstance(['name' => '测试根部', 'parent_id' => 0, 'owner_userid' => 0, 'dialog_id' => 0]);
+        $root->save();
+        $leaf = UserDepartment::createInstance(['name' => '测试子部', 'parent_id' => $root->id, 'owner_userid' => 0, 'dialog_id' => 0]);
+        $leaf->save();
+
+        // 后端原样保留所传部门 ID（不隐式补全上级部门）
+        $this->assertSame([$leaf->id], User::assertValidDepartments([$leaf->id]));
+
+        // 放开 10 个部门上限：传入 12 个真实部门均可正常通过
+        $ids = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $d = UserDepartment::createInstance(['name' => "扩容部门{$i}", 'parent_id' => 0, 'owner_userid' => 0, 'dialog_id' => 0]);
+            $d->save();
+            $ids[] = $d->id;
+        }
+        $this->assertSame($ids, User::assertValidDepartments($ids));
     }
 }

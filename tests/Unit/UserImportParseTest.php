@@ -112,12 +112,17 @@ class UserImportParseTest extends TestCase
         $this->assertSame([$a, $b], User::assertValidDepartments([(string)$a, $a, $b, 0, -1]));
     }
 
-    public function test_assert_valid_departments_rejects_over_limit()
+    public function test_assert_valid_departments_allows_more_than_ten()
     {
-        // 超过 10 个（count 校验在查库之前）→ 抛异常
-        $this->expectException(\App\Exceptions\ApiException::class);
-        $this->expectExceptionMessage('最多只可加入10个部门');
-        User::assertValidDepartments(range(1, 11));
+        // 已放开单人最多加入 10 个部门限制，12 个真实部门均可正常通过
+        $ids = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $dept = UserDepartment::createInstance(['name' => "ImportDept{$i}_" . uniqid()]);
+            $dept->save();
+            $ids[] = $dept->id;
+        }
+        sort($ids);
+        $this->assertSame($ids, User::assertValidDepartments($ids));
     }
 
     public function test_parse_reads_profession_column()

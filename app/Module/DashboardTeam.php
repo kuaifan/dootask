@@ -7,6 +7,7 @@ use App\Models\ProjectUser;
 use App\Models\Setting;
 use App\Models\User;
 use App\Models\UserDepartment;
+use App\Models\UserDepartmentMember;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -469,23 +470,23 @@ class DashboardTeam
     }
 
     /**
-     * 当前范围内的在职非机器人成员。users.department 为现有权限口径的权威数据源。
+     * 当前范围内的在职非机器人成员。user_department_members 为权限口径的权威数据源。
      */
     protected static function loadMembers(array $departmentIds): Collection
     {
         if (empty($departmentIds)) {
             return collect();
         }
-        return User::select(User::$basicField)
+        $users = User::select(User::$basicField)
             ->whereNull('disable_at')
             ->where('bot', 0)
             ->where(function ($query) use ($departmentIds) {
-                foreach ($departmentIds as $departmentId) {
-                    $query->orWhere('department', 'like', "%,{$departmentId},%");
-                }
+                UserDepartmentMember::applyInDepartmentsFilter($query, $departmentIds);
             })
             ->orderBy('userid')
             ->get();
+        UserDepartmentMember::preloadUsers($users);
+        return $users;
     }
 
     /**

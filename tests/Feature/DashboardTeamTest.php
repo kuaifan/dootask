@@ -135,7 +135,6 @@ class DashboardTeamTest extends TestCase
             'email' => $name . '_' . uniqid() . '@test.local',
             'nickname' => $name,
             'password' => md5('123456'),
-            'department' => '',
             'bot' => 0,
             'created_at' => now(),
             'updated_at' => now(),
