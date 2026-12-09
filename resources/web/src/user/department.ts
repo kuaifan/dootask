@@ -45,3 +45,18 @@ export function withParents(ids: readonly number[], list: readonly Department[])
     }
     return selected.size === ids.length ? [...ids] : [...selected].sort((a, b) => a - b)
 }
+
+/** 找出所选部门中尚未选中的上级部门（按 list 顺序返回） */
+export function missingParents<T extends Department>(ids: readonly number[], list: readonly T[]): T[] {
+    const parents = new Map(list.map(item => [item.id, item.parent_id]))
+    const selected = new Set(ids)
+    const missing = new Set<number>()
+    for (const id of ids) {
+        let parent = parents.get(id) ?? 0
+        while (parent > 0 && !selected.has(parent) && !missing.has(parent)) {
+            missing.add(parent)
+            parent = parents.get(parent) ?? 0
+        }
+    }
+    return missing.size > 0 ? list.filter(item => missing.has(item.id)) : []
+}

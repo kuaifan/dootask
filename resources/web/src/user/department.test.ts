@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {departmentTree, withParents} from './department'
+import {departmentTree, missingParents, withParents} from './department'
 
 const list = [
     {id: 1, name: '总部', parent_id: 0},
@@ -33,5 +33,15 @@ describe('withParents', () => {
     it('已经齐全时保持原顺序', () => {
         expect(withParents([2, 1], list)).toEqual([2, 1])
         expect(withParents([], list)).toEqual([])
+    })
+})
+
+describe('missingParents', () => {
+    it('按列表顺序返回尚未选中的上级部门', () => {
+        expect(missingParents([4], list).map(item => item.id)).toEqual([1, 2])
+        expect(missingParents([2, 4], list).map(item => item.id)).toEqual([1])
+        expect(missingParents([1, 2, 4], list)).toEqual([])
+        expect(missingParents([3], list)).toEqual([])
+        expect(missingParents([], list)).toEqual([])
     })
 })

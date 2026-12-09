@@ -193,8 +193,8 @@ async function submit() {
                     <DooTag :type="rowImportable(row) ? 'success' : 'danger'" size="small">{{ rowImportable(row) ? $L('可导入') : $L('错误') }}</DooTag>
                 </template>
             </DooTable>
-            <div class="flex flex-wrap items-center gap-3">
-                <span class="w-16 shrink-0 text-text-2">{{ $L('所属部门') }}</span>
+            <div class="flex flex-wrap items-start gap-3">
+                <span class="w-16 shrink-0 leading-8 text-text-2">{{ $L('所属部门') }}</span>
                 <DepartmentSelect v-model="batchDepartments" class="min-w-60 flex-1" :departments="departments" :placeholder="$L('选择部门')" :disabled="selection.length === 0" />
                 <DooButton :type="selection.length > 0 ? 'primary' : 'default'" :disabled="selection.length === 0" @click="applyDepartments">
                     {{ $L('设置部门到选中(*)项', selection.length) }}

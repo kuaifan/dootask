@@ -53914,5 +53914,29 @@
         "fr": "La session chiffrée a expiré, veuillez réessayer",
         "id": "Sesi terenkripsi telah kedaluwarsa, silakan coba lagi",
         "ru": "Зашифрованная сессия истекла, повторите попытку"
+    },
+    {
+        "key": "未选择上级部门：(%T1)",
+        "zh": "",
+        "zh-CHT": "未選擇上級部門：(%T1)",
+        "en": "Parent departments not selected: (%T1)",
+        "ko": "상위 부서가 선택되지 않음: (%T1)",
+        "ja": "上位部門が選択されていません：(%T1)",
+        "de": "Übergeordnete Abteilungen nicht ausgewählt: (%T1)",
+        "fr": "Départements parents non sélectionnés : (%T1)",
+        "id": "Departemen induk belum dipilih: (%T1)",
+        "ru": "Вышестоящие отделы не выбраны: (%T1)"
+    },
+    {
+        "key": "一键补齐",
+        "zh": "",
+        "zh-CHT": "一鍵補齊",
+        "en": "Add all",
+        "ko": "한 번에 추가",
+        "ja": "まとめて追加",
+        "de": "Alle ergänzen",
+        "fr": "Tout ajouter",
+        "id": "Lengkapi semua",
+        "ru": "Добавить все"
     }
 ]
