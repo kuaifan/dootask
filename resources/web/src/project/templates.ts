@@ -19,6 +19,7 @@ export interface TaskTemplate {
     name: string
     title?: string | null
     content?: string | null
+    custom_fields?: Record<string, unknown> | null
     sort?: number
     is_default: number
     [key: string]: unknown

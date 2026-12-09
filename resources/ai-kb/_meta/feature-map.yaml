@@ -208,6 +208,7 @@ features:
       - task.field.deadline.concept
       - task.field.visibility.concept
       - task.field.tag.concept
+      - task.field.custom.concept
       - task.field.color.concept
       - task.field.owner-assist.concept
       - task.field.description.concept

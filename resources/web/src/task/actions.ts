@@ -178,6 +178,8 @@ export async function sendTask(taskId: number, targets: SendTaskTargets, leaveMe
 
 /** 移动后要选状态（目标项目有工作流时） */
 export const MOVE_NEED_FLOW = 102
+/** 跨项目移动/复制时目标项目存在必填自定义字段未填写 */
+export const MOVE_NEED_FIELDS = 103
 
 export interface MoveTaskData {
     task_id: number
@@ -189,6 +191,8 @@ export interface MoveTaskData {
     assist: number[]
     /** 没有工作流时改完成 / 未完成，不传为不变 */
     completed?: boolean
+    /** 跨项目移动/复制补充或覆盖的自定义字段值 */
+    custom_fields?: Record<string, unknown>
 }
 
 /** 移动或复制（copy）任务 */

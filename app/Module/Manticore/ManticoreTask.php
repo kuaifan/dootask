@@ -9,6 +9,7 @@ use App\Models\ProjectTaskVisibilityUser;
 use App\Models\ProjectUser;
 use App\Module\Apps;
 use App\Module\Base;
+use App\Module\ProjectField\ProjectFieldService;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -217,13 +218,20 @@ class ManticoreTask
     }
 
     /**
-     * 构建任务索引行数据（含详细内容与 allowed_users）
+     * 构建任务索引行数据（含详细内容、自定义字段文本与 allowed_users）
      *
      * @param ProjectTask $task 任务模型
+     * @param string|null $customFieldText 批量同步时预构建的自定义字段文本（null 时按单任务查询）
      * @return array 行数据
      */
-    private static function buildRow(ProjectTask $task): array
+    private static function buildRow(ProjectTask $task, ?string $customFieldText = null): array
     {
+        $content = self::getTaskContent($task);
+        $extra = $customFieldText ?? ProjectFieldService::buildSearchableText($task);
+        if ($extra !== '') {
+            $combined = $content !== '' ? ($content . "\n\n" . $extra) : $extra;
+            $content = mb_substr($combined, 0, self::MAX_CONTENT_LENGTH);
+        }
         return [
             'id' => $task->id,
             'task_id' => $task->id,
@@ -232,7 +240,7 @@ class ManticoreTask
             'visibility' => $task->visibility ?? 1,
             'task_name' => $task->name ?? '',
             'task_desc' => $task->desc ?? '',
-            'task_content' => self::getTaskContent($task),
+            'task_content' => $content,
             'allowed_users' => self::getAllowedUsers($task),
         ];
     }
@@ -313,6 +321,7 @@ class ManticoreTask
 
         $count = 0;
         $rows = [];
+        $activeTasks = [];
         foreach ($tasks as $task) {
             if ($task->archived_at || $task->deleted_at) {
                 if (self::delete($task->id)) {
@@ -320,8 +329,12 @@ class ManticoreTask
                 }
                 continue;
             }
+            $activeTasks[] = $task;
+        }
+        $customTextMap = ProjectFieldService::buildSearchableTextMap($activeTasks);
+        foreach ($activeTasks as $task) {
             try {
-                $rows[] = self::buildRow($task);
+                $rows[] = self::buildRow($task, $customTextMap[(int)$task->id] ?? '');
             } catch (\Exception $e) {
                 Log::error('Manticore task batchSync build error: ' . $e->getMessage(), [
                     'task_id' => $task->id,

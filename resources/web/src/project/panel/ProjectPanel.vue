@@ -38,9 +38,11 @@ import ProjectLogDrawer from '../records/ProjectLogDrawer.vue'
 import TaskRecordsDrawer from '../records/TaskRecordsDrawer.vue'
 import ProjectGantt from '../gantt/ProjectGantt.vue'
 import TaskTagDrawer from '../tags/TaskTagDrawer.vue'
+import ProjectFieldDrawer from '../fields/ProjectFieldDrawer.vue'
+import {useProjectFieldStore} from '../fields/store'
 import TaskTemplateDrawer from '../templates/TaskTemplateDrawer.vue'
 import WorkflowDrawer from '../workflow/WorkflowDrawer.vue'
-import {buildFilterGroups, emptyFlowFilter, filterTrigger, flowFilterCount, matchesFlowFilter, toggleFilter, type FilterItem, type FlowFilter, type FlowFilterKey, type ProjectFlow} from '../flow-filter'
+import {buildFilterGroups, clearFilterGroup, emptyFlowFilter, filterTrigger, flowFilterCount, matchesFlowFilter, toggleFilter, type FilterItem, type FlowFilter, type FlowFilterKey, type ProjectFlow} from '../flow-filter'
 import {DooGantt} from '../icons'
 import {canManageProject, headerMembers, projectMenu, projectRole, type ProjectMenuCommand} from '../panel-menu'
 import {useProjectParameterStore, type ProjectMenuType} from '../parameters'
@@ -58,6 +60,7 @@ const {project: source} = defineProps<{
 const router = useRouter()
 const projects = useProjectStore()
 const parameters = useProjectParameterStore()
+const fieldStore = useProjectFieldStore()
 const taskStore = useTaskStore()
 const dialogs = useDialogStore()
 const basic = useUserBasicStore()
@@ -73,6 +76,7 @@ const manageable = computed(() => canManageProject(role.value))
 const parameter = computed(() => parameters.get(projectId.value))
 
 const tasks = computed(() => taskStore.tasks.filter(task => task.project_id === projectId.value && !task.archived_at && !!task.created_at))
+const projectFields = computed(() => fieldStore.fieldsOf(projectId.value))
 const completedCount = computed(() => tasks.value.filter(task => task.parent_id === 0 && !!task.complete_at).length)
 
 const search = ref('')
@@ -84,7 +88,7 @@ const favorited = ref(false)
 const descExpanded = ref(false)
 
 type PanelCommand = Exclude<ProjectMenuCommand, 'favorite' | 'archived' | 'delete' | 'exit'>
-const PANEL_COMMANDS: PanelCommand[] = ['setting', 'permissions', 'task_template', 'task_tag', 'workflow', 'user', 'invite', 'transfer', 'log', 'archived_task', 'deleted_task']
+const PANEL_COMMANDS: PanelCommand[] = ['setting', 'permissions', 'task_template', 'task_tag', 'custom_field', 'workflow', 'user', 'invite', 'transfer', 'log', 'archived_task', 'deleted_task']
 
 /** 当前打开的抽屉 / 弹窗 */
 const panel = ref<PanelCommand | ''>('')
@@ -120,6 +124,7 @@ watch(projectId, async id => {
     const [favorite, flowList] = await Promise.all([
         checkFavorite('project', id),
         get<ProjectFlow[]>('project/flow/list', {project_id: id}).then(({data}) => data, () => []),
+        fieldStore.load(id).catch(() => []),
     ])
     if (id === projectId.value) {
         favorited.value = favorite
@@ -143,6 +148,7 @@ const MENU_LABELS: Record<ProjectMenuCommand, string> = {
     permissions: '权限设置',
     task_template: '任务模板',
     task_tag: '任务标签',
+    custom_field: '自定义字段',
     workflow: '工作流设置',
     user: '成员管理',
     invite: '邀请链接',
@@ -169,8 +175,9 @@ const filterGroups = computed(() => buildFilterGroups({
     selected: filter.value,
     completedTask: parameter.value.completedTask,
     myId: user.userId,
+    fields: projectFields.value,
 }))
-const trigger = computed(() => filterTrigger(filterGroups.value, filter.value, tasks.value))
+const trigger = computed(() => filterTrigger(filterGroups.value, filter.value, tasks.value, projectFields.value))
 const triggerClass = computed(() => {
     const {active, tone, dot} = trigger.value
     if (tone) {
@@ -187,7 +194,7 @@ const triggerClass = computed(() => {
 const triggerStyle = computed(() => ({'--tone': trigger.value.tone || undefined, '--dot': trigger.value.dot || undefined}))
 
 function matches(task: Task): boolean {
-    return matchesFlowFilter(task, filter.value) && matchesSearch(task, search.value)
+    return matchesFlowFilter(task, filter.value, projectFields.value) && matchesSearch(task, search.value, projectFields.value)
 }
 
 function taskHidden(task: Task): boolean {
@@ -205,7 +212,7 @@ function onFilterChange(key: FlowFilterKey, item: FilterItem, checked: boolean) 
 }
 
 function onFilterClear(key?: FlowFilterKey) {
-    filter.value = key ? {...filter.value, [key]: []} : emptyFlowFilter()
+    filter.value = clearFilterGroup(filter.value, key)
 }
 
 function toggleCompleted() {
@@ -417,6 +424,7 @@ function onMembers() {
         <ProjectPermissionDrawer v-bind="panelBind('permissions')" :project-id="projectId" />
         <TaskTemplateDrawer v-bind="panelBind('task_template')" :project-id="projectId" />
         <TaskTagDrawer v-bind="panelBind('task_tag')" :project-id="projectId" />
+        <ProjectFieldDrawer v-bind="panelBind('custom_field')" :project-id="projectId" />
         <WorkflowDrawer v-bind="panelBind('workflow')" :project-id="projectId" />
         <ProjectMemberModal v-bind="panelBind('user')" :project="project" />
         <ProjectInviteLinkModal v-bind="panelBind('invite')" :project-id="projectId" />

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Module\ProjectField\ProjectFieldService;
 use App\Module\ProjectTaskHandoffRecord;
 use App\Module\Timer;
 use DB;
@@ -277,6 +278,15 @@ class ProjectTask extends AbstractModel
     public function taskTag(): \Illuminate\Database\Eloquent\Relations\HasMany
     {
         return $this->hasMany(ProjectTaskTag::class, 'task_id', 'id')->orderBy('id');
+    }
+
+    /**
+     * 关联自定义字段值
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany
+     */
+    public function taskFieldValues(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ProjectTaskFieldValue::class, 'task_id', 'id');
     }
 
     /**
@@ -568,9 +578,13 @@ class ProjectTask extends AbstractModel
                 }
             }
         }
+        $custom_fields = $data['custom_fields'] ?? [];
         //
-        return AbstractModel::transaction(function () use ($assist, $times, $subtasks, $content, $owner, $task, $visibility_userids) {
+        return AbstractModel::transaction(function () use ($assist, $times, $subtasks, $content, $owner, $task, $visibility_userids, $custom_fields, $userid) {
             $task->save();
+            if ($task->parent_id == 0) {
+                ProjectFieldService::initializeForNewTask($task, $custom_fields, (int)$userid);
+            }
             $owner = array_values(array_unique($owner));
             foreach ($owner as $uid) {
                 ProjectTaskUser::createInstance([
@@ -1235,14 +1249,14 @@ class ProjectTask extends AbstractModel
      * 复制任务
      * @return self
      */
-    public function copyTask()
+    public function copyTask(bool $copyCustomFields = true)
     {
         $source = $this->fresh(['content', 'taskFile', 'taskUser']);
         if (!$source) {
             throw new ApiException('任务不存在');
         }
 
-        return AbstractModel::transaction(function () use ($source) {
+        return AbstractModel::transaction(function () use ($source, $copyCustomFields) {
             // 复制任务（使用最新数据，避免复制临时字段）
             $task = $source->replicate();
             $task->dialog_id = 0;
@@ -1273,6 +1287,10 @@ class ProjectTask extends AbstractModel
                 $tmp->task_pid = $task->id;
                 $tmp->created_at = Carbon::now();
                 $tmp->save();
+            }
+            // 复制自定义字段值（同项目复制/重复任务）
+            if ($copyCustomFields && (int)$source->parent_id === 0) {
+                ProjectFieldService::copyForTask($source, $task, (int)$task->project_id, [], (int)User::userid());
             }
             //
             ProjectTaskHandoffRecord::created($task, 'copy');
@@ -2133,9 +2151,9 @@ class ProjectTask extends AbstractModel
      * @param string|null $completed
      * @return bool
      */
-    public function moveTask(int $projectId, int $columnId, int $flowItemId = 0, array $owner = [], array $assist = [], ?string $completed = null)
+    public function moveTask(int $projectId, int $columnId, int $flowItemId = 0, array $owner = [], array $assist = [], ?string $completed = null, array $customFields = [])
     {
-        ProjectTaskHandoffRecord::track($this, 'move', function () use ($projectId, $columnId, $flowItemId, $owner, $assist, $completed) {
+        ProjectTaskHandoffRecord::track($this, 'move', function () use ($projectId, $columnId, $flowItemId, $owner, $assist, $completed, $customFields) {
             $newTaskUser =  array_merge($owner, $assist);
             //
             $oldProject = Project::find($this->project_id);
@@ -2170,6 +2188,10 @@ class ProjectTask extends AbstractModel
             foreach ($this->taskTag as $taskTag) {
                 $taskTag->project_id = $projectId;
                 $taskTag->save();
+            }
+            // 任务自定义字段（跨项目移动时保留共有全局字段、丢弃无匹配字段、回填目标默认值与必填项）
+            if ($oldProject->id != $projectId && (int)$this->parent_id === 0) {
+                ProjectFieldService::migrateOnMove($this, (int)$oldProject->id, $projectId, $customFields, (int)User::userid());
             }
             // 任务用户
             $this->updateTask([
@@ -2224,6 +2246,8 @@ class ProjectTask extends AbstractModel
             } else {
                 $data->assist = 0;
             }
+            $customFields = ProjectFieldService::formatTaskCustomFields($data);
+            $data->setAttribute('custom_fields', count($customFields) > 0 ? $customFields : (object)[]);
         }
         return $data;
     }

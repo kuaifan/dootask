@@ -149,4 +149,43 @@ describe('taskAdd', () => {
         const added = await call('taskAdd.submit', {projectId: 3, columnId: 5, name: '新任务', owners: [1]})
         expect(added).toEqual({msg: 'ok', id: 99})
     })
+
+    it('支持自定义字段拉取默认值、提交、详情编辑与跨项目移动预检', async () => {
+        const fieldDef = {
+            id: 21, project_id: 3, scope: 'project', name: '客户名称', type: 'text',
+            config: {}, default_value: '默认客户', is_required: true, show_in_card: true, show_in_table: true,
+            sort: 1, userid: 1, enabled: true, readonly: false,
+        }
+        useTaskStore().save([task(10, {custom_fields: {21: '星辰科技'}})])
+        route({
+            'project/field/list': {lists: [fieldDef]},
+            'project/field/value': {task_id: 10, custom_fields: {21: '新客户'}},
+            'project/field/move_preview': {
+                kept: [],
+                dropped: [{field_id: 21, name: '客户名称', type: 'text', scope: 'project', value: '新客户', display: '新客户'}],
+                added: [{field_id: 30, field: {...fieldDef, id: 30, project_id: 4, name: '验收说明', default_value: null}, default_value: null, default_display: '', has_default: false, is_required: true, needs_input: true}],
+            },
+            'project/task/add': {...task(100), is_visible: 1},
+            'project/task/move': task(10, {project_id: 4, column_id: 8}),
+            'system/priority': [],
+            'users/task/browse_save': {},
+        })
+
+        const fieldsRes = await call('taskAdd.fields', {projectId: 3}) as {list: {id: number, value: unknown}[]}
+        expect(fieldsRes.list).toEqual([expect.objectContaining({id: 21, value: '默认客户', required: true})])
+
+        await call('taskAdd.submit', {projectId: 3, columnId: 5, name: '带字段', customFields: {21: '星辰科技'}})
+        expect(post).toHaveBeenCalledWith('project/task/add', expect.objectContaining({custom_fields: {21: '星辰科技'}}), expect.anything())
+
+        await call('task.setCustomFields', {id: 10, values: {21: '新客户'}})
+        expect(post).toHaveBeenCalledWith('project/field/value', {task_id: 10, values: {21: '新客户'}})
+        expect(useTaskStore().find(10)?.custom_fields).toEqual({21: '新客户'})
+
+        const preview = await call('task.movePreview', {id: 10, projectId: 4}) as {dropped: {fieldId: number}[], added: {fieldId: number, needsInput: boolean}[]}
+        expect(preview.dropped).toEqual([expect.objectContaining({fieldId: 21})])
+        expect(preview.added).toEqual([expect.objectContaining({fieldId: 30, needsInput: true})])
+
+        await call('task.move', {id: 10, copy: false, projectId: 4, columnId: 8, flowItemId: 0, owners: [], assists: [], customFields: {30: '已签收'}})
+        expect(post).toHaveBeenCalledWith('project/task/move', expect.objectContaining({custom_fields: {30: '已签收'}}))
+    })
 })

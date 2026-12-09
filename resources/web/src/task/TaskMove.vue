@@ -7,15 +7,19 @@
  *
  * <TaskMove v-model:open="show" :task="task" type="copy" />
  */
-import {computed, ref, watch} from 'vue'
+import {computed, reactive, ref, watch} from 'vue'
 import {ApiError, get} from '@/api/client'
 import {alertApiError} from '@/api/feedback'
 import {$L} from '@/i18n'
+import {fetchMoveFieldPreview} from '@/project/fields/api'
+import FieldValueInput from '@/project/fields/FieldValueInput.vue'
+import {satisfiesFieldRequired} from '@/project/fields/format'
+import type {MoveFieldPreview, ProjectField} from '@/project/fields/types'
 import {useProjectStore, type Project} from '@/project/store'
 import {toast} from '@/ui/toast'
 import type {SelectKey} from '@/user/select/items'
 import UserSelect from '@/user/select/UserSelect.vue'
-import {moveTask, MOVE_NEED_FLOW} from './actions'
+import {moveTask, MOVE_NEED_FIELDS, MOVE_NEED_FLOW} from './actions'
 import ProjectColumnSelect from './ProjectColumnSelect.vue'
 import TaskFlowTag from './TaskFlowTag.vue'
 import TaskMenu from './TaskMenu.vue'
@@ -46,8 +50,35 @@ const flow = ref<FlowChoice | null>(null)
 const owners = ref<SelectKey[]>([])
 const assists = ref<SelectKey[]>([])
 const loading = ref(false)
+const previewLoading = ref(false)
+const fieldPreview = ref<MoveFieldPreview>({kept: [], dropped: [], added: []})
+const fieldOverrides = reactive<Record<number, unknown>>({})
 
 const copy = computed(() => type === 'copy')
+const isCrossProject = computed(() => !task.parent_id && (target.value[0] ?? 0) > 0 && target.value[0] !== task.project_id)
+/** 需要在弹窗中填写或确认默认值的目标字段列表 */
+const editableTargetFields = computed<Array<{field: ProjectField, required: boolean, isDefault: boolean}>>(() => {
+    const list: Array<{field: ProjectField, required: boolean, isDefault: boolean}> = []
+    for (const item of fieldPreview.value.kept) {
+        if (item.needs_refill) {
+            list.push({field: item.field, required: true, isDefault: false})
+        }
+    }
+    for (const item of fieldPreview.value.added) {
+        if (item.needs_input || item.has_default) {
+            list.push({field: item.field, required: item.is_required, isDefault: item.has_default && !item.needs_input})
+        }
+    }
+    return list
+})
+const filteredKeptFields = computed(() => fieldPreview.value.kept.filter(item => item.filtered_user_ids.length > 0))
+const hasDefaultTargetField = computed(() => editableTargetFields.value.some(item => item.isDefault))
+const hasFieldSection = computed(() => isCrossProject.value && (
+    previewLoading.value
+    || fieldPreview.value.dropped.length > 0
+    || filteredKeptFields.value.length > 0
+    || editableTargetFields.value.length > 0
+))
 const usersOf = (owner: boolean) => (task.task_user ?? []).filter(user => !!user.owner === owner).map(user => user.userid)
 const oldOwners = computed(() => usersOf(true))
 const oldAssists = computed(() => usersOf(false))
@@ -99,6 +130,42 @@ async function resetTarget() {
     const members = new Set((project?.project_user ?? []).map(user => user.userid))
     owners.value = oldOwners.value.filter(id => members.has(id))
     assists.value = oldAssists.value.filter(id => members.has(id))
+
+    await loadFieldPreview(projectId)
+}
+
+async function loadFieldPreview(projectId: number) {
+    fieldPreview.value = {kept: [], dropped: [], added: []}
+    for (const key of Object.keys(fieldOverrides)) {
+        delete fieldOverrides[Number(key)]
+    }
+    if (task.parent_id > 0 || !projectId || projectId === task.project_id) {
+        return
+    }
+    previewLoading.value = true
+    try {
+        const preview = await fetchMoveFieldPreview(task.id, projectId)
+        if (!open.value || target.value[0] !== projectId) {
+            return
+        }
+        fieldPreview.value = preview
+        for (const item of preview.kept) {
+            if (item.needs_refill) {
+                fieldOverrides[item.field_id] = item.value ?? (item.field.type === 'user' || item.field.type === 'multi_select' ? [] : null)
+            }
+        }
+        for (const item of preview.added) {
+            if (item.needs_input || item.has_default) {
+                fieldOverrides[item.field_id] = item.default_value ?? (item.field.type === 'user' || item.field.type === 'multi_select' ? [] : null)
+            }
+        }
+    } catch {
+        // 预检失败不阻塞，后端提交时仍会兜底校验
+    } finally {
+        if (target.value[0] === projectId) {
+            previewLoading.value = false
+        }
+    }
 }
 
 function onStatus(change: TaskChange) {
@@ -121,6 +188,22 @@ async function submit() {
         toast.error($L('未变更移动项'))
         return
     }
+    if (isCrossProject.value) {
+        for (const item of editableTargetFields.value) {
+            if (item.required && !satisfiesFieldRequired(item.field, fieldOverrides[item.field.id])) {
+                toast.error($L('请填写目标项目的必填字段「(*)」', item.field.name))
+                return
+            }
+        }
+    }
+    const customFields: Record<string, unknown> = {}
+    if (isCrossProject.value) {
+        for (const item of editableTargetFields.value) {
+            if (item.field.id in fieldOverrides) {
+                customFields[String(item.field.id)] = fieldOverrides[item.field.id]
+            }
+        }
+    }
     loading.value = true
     try {
         const msg = await moveTask({
@@ -131,12 +214,15 @@ async function submit() {
             owner: owners.value.filter(id => typeof id === 'number'),
             assist: assists.value.filter(id => typeof id === 'number'),
             completed: flow.value?.completed,
+            custom_fields: Object.keys(customFields).length > 0 ? customFields : undefined,
         }, copy.value)
         toast.success(msg)
         open.value = false
     } catch (error) {
         if (error instanceof ApiError && error.ret === MOVE_NEED_FLOW) {
             toast.error($L('请选择移动后状态'))
+        } else if (error instanceof ApiError && error.ret === MOVE_NEED_FIELDS) {
+            toast.error($L('请填写目标项目的必填自定义字段'))
         } else {
             alertApiError(error)
         }
@@ -147,7 +233,7 @@ async function submit() {
 </script>
 
 <template>
-    <DooModal v-model:open="open" :width="540" :title="copy ? $L('复制任务') : $L('移动任务')">
+    <DooModal v-model:open="open" :width="hasFieldSection ? 620 : 540" :title="copy ? $L('复制任务') : $L('移动任务')">
         <ProjectColumnSelect v-model="target" />
         <div class="mt-4 flex gap-2.5 narrow:flex-col">
             <section class="min-w-0 flex-1 p-[5px]">
@@ -203,6 +289,55 @@ async function submit() {
                 </div>
             </section>
         </div>
+
+        <!-- 跨项目移动 / 复制自定义字段变更提示与补填 -->
+        <div v-if="hasFieldSection" class="mt-4 space-y-3 border-t border-separator pt-3">
+            <div v-if="previewLoading" class="flex items-center gap-2 text-[13px] text-text-3">
+                <DooSpin />
+                <span>{{ $L('正在检查目标项目自定义字段...') }}</span>
+            </div>
+
+            <DooAlert v-if="fieldPreview.dropped.length > 0" type="warning" show-icon>
+                <div class="font-medium">
+                    {{ copy ? $L('以下自定义字段在目标项目未启用，复制后将不会保留：') : $L('以下自定义字段在目标项目未启用，移动后将会丢弃：') }}
+                </div>
+                <ul class="mt-1 list-disc space-y-0.5 pl-4 text-[12px]">
+                    <li v-for="item in fieldPreview.dropped" :key="item.field_id">
+                        <span class="font-medium">{{ item.name }}</span>：{{ item.display }}
+                    </li>
+                </ul>
+            </DooAlert>
+
+            <DooAlert v-if="filteredKeptFields.length > 0" type="info" show-icon>
+                <div class="text-[12px]">
+                    {{ $L('以下全局成员字段中的部分成员不在目标项目中，将自动移除：') }}
+                    {{ filteredKeptFields.map(item => item.name).join('、') }}
+                </div>
+            </DooAlert>
+
+            <div v-if="editableTargetFields.length > 0" class="rounded-lg border border-separator px-4 py-3.5">
+                <div class="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <span class="text-[13px] font-medium text-text">{{ $L('目标项目自定义字段') }}</span>
+                    <span v-if="hasDefaultTargetField" class="text-[12px] text-text-3">{{ $L('已按目标项目默认值预填，可按需调整') }}</span>
+                </div>
+                <DooForm :label-width="110" class="[&>*]:mb-3 [&>*:last-child]:mb-0">
+                    <DooFormItem
+                        v-for="item in editableTargetFields"
+                        :key="item.field.id"
+                        :label="item.field.name"
+                        :required="item.required"
+                    >
+                        <FieldValueInput
+                            v-model="fieldOverrides[item.field.id]"
+                            :field="item.field"
+                            :project-id="target[0]"
+                            size="small"
+                        />
+                    </DooFormItem>
+                </DooForm>
+            </div>
+        </div>
+
         <template #footer>
             <DooButton @click="open = false">{{ $L('取消') }}</DooButton>
             <DooButton type="primary" :loading="loading" @click="submit">{{ copy ? $L('复制') : $L('确定') }}</DooButton>

@@ -11,6 +11,8 @@ import {saveSent} from '@/dialog/sending'
 import type {DialogMessage} from '@/dialog/types'
 import {$L} from '@/i18n'
 import {apiUrl} from '@/platform/url'
+import {fetchMoveFieldPreview} from '@/project/fields/api'
+import {useProjectFieldStore} from '@/project/fields/store'
 import {logChanges, logResetFlow, logSubtask, type LogChange, type ProjectLog} from '@/project/logs'
 import {useOwnerViewStore} from '@/project/owner-view'
 import {serverTimeToMs} from '@/system/server-time'
@@ -25,6 +27,7 @@ import {useUserStore} from '@/user/store'
 import {loadNativeUsers, openFileWeb, uploadTarget} from './data'
 import {invalidParams} from './dialog-session'
 import {msgContent, msgRefUserids} from './msg-body'
+import {toNativeCustomField} from './task-session'
 
 const PAGE_SIZE = 10
 /** 讨论显示的条数 */
@@ -49,6 +52,7 @@ interface MoveParams {
     complete?: unknown
     owners?: unknown
     assists?: unknown
+    customFields?: unknown
 }
 
 type NativeLogChange
@@ -209,19 +213,76 @@ export function taskItemsHandlers() {
             const flow = await loadFlow(cachedTask(id).id, Number(projectId) || 0)
             return flow.items.map(({id: itemId, name, color, status}) => ({id: itemId, name: name || '', color: color || '', status: status || ''}))
         },
+        // 跨项目移动 / 复制自定义字段预检（保留、丢弃、目标新增默认/必填项）
+        'task.movePreview': async ({id, projectId}: {id: unknown, projectId: unknown}) => {
+            const task = cachedTask(id)
+            const targetId = Number(projectId) || 0
+            if (task.parent_id > 0 || !(targetId > 0) || targetId === task.project_id) {
+                return {kept: [], dropped: [], added: [], users: []}
+            }
+            const preview = await fetchMoveFieldPreview(task.id, targetId)
+            const userIds: number[] = []
+            const collectUsers = (type: string, value: unknown) => {
+                if (type === 'user' && Array.isArray(value)) {
+                    for (const uid of value) {
+                        if (Number(uid) > 0) {
+                            userIds.push(Number(uid))
+                        }
+                    }
+                }
+            }
+            const kept = preview.kept.map(item => {
+                collectUsers(item.type, item.value)
+                return {
+                    fieldId: item.field_id,
+                    name: item.name,
+                    display: item.display,
+                    filteredUserIds: item.filtered_user_ids,
+                    needsRefill: item.needs_refill,
+                    field: toNativeCustomField(item.field, item.value),
+                }
+            })
+            const dropped = preview.dropped.map(item => ({
+                fieldId: item.field_id,
+                name: item.name,
+                display: item.display,
+            }))
+            const added = preview.added.map(item => {
+                collectUsers(item.field.type, item.default_value)
+                return {
+                    fieldId: item.field_id,
+                    hasDefault: item.has_default,
+                    required: item.is_required,
+                    needsInput: item.needs_input,
+                    field: toNativeCustomField(item.field, item.default_value),
+                }
+            })
+            return {kept, dropped, added, users: await loadNativeUsers(userIds)}
+        },
         // 目标项目有工作流时 flowItemId 必填，没有时 complete 改完成 / 未完成，不传为不变
-        'task.move': async ({id, copy, projectId, columnId, flowItemId, complete, owners, assists}: MoveParams) => {
+        'task.move': async ({id, copy, projectId, columnId, flowItemId, complete, owners, assists, customFields}: MoveParams) => {
             const task = cachedTask(id)
             const flowItem = Number(flowItemId) || 0
+            const custom = customFields && typeof customFields === 'object' && !Array.isArray(customFields)
+                ? customFields as Record<string, unknown>
+                : undefined
+            const targetProjectId = Number(projectId)
             const msg = await moveTask({
                 task_id: task.id,
-                project_id: Number(projectId),
+                project_id: targetProjectId,
                 column_id: Number(columnId),
                 flow_item_id: flowItem,
                 owner: numbers(owners),
                 assist: numbers(assists),
                 ...!flowItem && typeof complete === 'boolean' ? {completed: complete} : {},
+                ...custom && Object.keys(custom).length > 0 ? {custom_fields: custom} : {},
             }, !!copy)
+            if (!copy && targetProjectId > 0) {
+                await Promise.all([
+                    useProjectFieldStore().load(targetProjectId).catch(() => undefined),
+                    useTaskStore().loadOne(task.id).catch(() => undefined),
+                ])
+            }
             return {msg}
         },
         // 任务对话最新的几条（不含系统消息，按时间先后）；还没有对话时为空，不创建对话

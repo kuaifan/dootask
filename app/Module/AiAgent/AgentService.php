@@ -6,6 +6,7 @@ use App\Exceptions\ApiException;
 use App\Models\AiAction;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
+use App\Models\ProjectTask;
 use App\Models\Setting;
 use App\Models\User;
 use App\Models\WebSocketDialog;
@@ -22,6 +23,7 @@ use App\Module\AiProactive\Dispatcher;
 use App\Module\AiTask\TaskWork;
 use App\Module\Base;
 use App\Module\LongText;
+use App\Module\ProjectField\ProjectFieldService;
 use App\Tasks\PushTask;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -260,6 +262,48 @@ class AgentService
         return intval($assistant->userid);
     }
 
+    /**
+     * 为 task / project 作用域的嵌入式 AI 会话补充自定义字段定义或当前任务字段摘要
+     *
+     * @param AiConversation $conversation
+     * @param array|null $pageContext
+     * @return array|null
+     */
+    private static function enrichCustomFieldsContext(AiConversation $conversation, ?array $pageContext): ?array
+    {
+        try {
+            if ($conversation->scope === 'task') {
+                $taskId = intval($pageContext['task_id'] ?? (ctype_digit((string)$conversation->scope_ref) ? $conversation->scope_ref : 0));
+                if ($taskId > 0) {
+                    $task = ProjectTask::find($taskId);
+                    if ($task && (int)$task->parent_id === 0) {
+                        $summary = ProjectFieldService::buildReadableSummaryForTask($task);
+                        if (count($summary) > 0) {
+                            $pageContext = is_array($pageContext) ? $pageContext : [];
+                            $pageContext['task_custom_fields'] = $summary;
+                        }
+                    }
+                }
+            } elseif ($conversation->scope === 'project') {
+                $projectId = intval($pageContext['project_id'] ?? (ctype_digit((string)$conversation->scope_ref) ? $conversation->scope_ref : 0));
+                if ($projectId > 0) {
+                    $fields = ProjectFieldService::listFields($projectId, false);
+                    if (count($fields) > 0) {
+                        $pageContext = is_array($pageContext) ? $pageContext : [];
+                        $pageContext['project_custom_fields'] = array_map(static fn(array $f) => [
+                            'field_id' => $f['id'],
+                            'name' => $f['name'],
+                            'type' => $f['type'],
+                            'required' => (bool)$f['is_required'],
+                        ], $fields);
+                    }
+                }
+            }
+        } catch (\Throwable) {
+        }
+        return $pageContext;
+    }
+
     private static function assertIdle(AiConversation $conversation): void
     {
         $active = AiMessage::whereConversationId($conversation->id)->whereRole('assistant')
@@ -298,6 +342,9 @@ class AgentService
         if ($fd > 0 && intval(\App\Models\WebSocket::whereFd($fd)->value('userid')) !== intval($user->userid)) {
             $fd = 0;
         }
+        $pageContext = $userMessage->page_context ? Base::json2array($userMessage->page_context) : null;
+        $pageContext = self::enrichCustomFieldsContext($conversation, $pageContext);
+
         $locale = trim((string)($params['locale'] ?? '')) ?: (string)$user->lang;
         $payload = [
             'thread_id' => 'conv:' . $conversation->id,
@@ -314,7 +361,7 @@ class AgentService
             'input' => $input,
             'history' => self::history($conversation, $userMessage->id),
             'reset' => $reset,
-            'page_context' => $userMessage->page_context ? Base::json2array($userMessage->page_context) : null,
+            'page_context' => $pageContext,
             'fd' => $fd,
             'locale' => str_contains(strtolower($locale), 'zh') ? 'zh' : 'en',
             'rag_enabled' => AI::ragEnabledFor((int)$user->userid) ? 1 : 0,

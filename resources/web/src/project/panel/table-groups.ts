@@ -6,6 +6,8 @@
  */
 import {dayjs, type Dayjs} from '@/utils/dayjs'
 import type {Task} from '@/task/types'
+import {compareCustomFieldValues} from '../fields/format'
+import type {ProjectField} from '../fields/types'
 
 export type TableGroupKey = 'my' | 'help' | 'undone' | 'completed'
     | 'dueThisWeek' | 'dueNextWeek' | 'plannedThisWeek' | 'plannedNextWeek' | 'overdue' | 'unscheduled'
@@ -90,7 +92,7 @@ function matchesTime(task: Task, group: TableGroup, ranges: [WeekRange, WeekRang
     }
 }
 
-export type TableSortField = 'level' | 'end_at'
+export type TableSortField = 'level' | 'end_at' | `cf:${number}`
 
 export interface TableSort {
     field: TableSortField
@@ -99,8 +101,18 @@ export interface TableSort {
 
 const NO_END = dayjs('2099-12-31 23:59:59').valueOf()
 
-/** 表格排序（同旧版：desc 时优先级数字小的在前、到期早的在前，asc 反过来） */
-export function compareTasks(sort: TableSort): (a: Task, b: Task) => number {
+/** 表格排序（内置字段同旧版；自定义字段按类型排序且空值沉底） */
+export function compareTasks(sort: TableSort, customFields: readonly ProjectField[] = []): (a: Task, b: Task) => number {
+    if (sort.field.startsWith('cf:')) {
+        const fieldId = Number(sort.field.slice(3))
+        const field = customFields.find(item => item.id === fieldId)
+        if (field) {
+            return (a, b) => {
+                const diff = compareCustomFieldValues(field, a, b, sort.type)
+                return diff !== 0 ? diff : (a.p_level ?? 0) - (b.p_level ?? 0)
+            }
+        }
+    }
     return (a, b) => {
         if (sort.type === 'asc') {
             [a, b] = [b, a]
@@ -124,11 +136,13 @@ export interface TableGroupInput {
     matches: (task: Task) => boolean
     now: Dayjs
     sort: TableSort
+    /** 当前项目展示的自定义字段定义（按自定义字段排序时用） */
+    customFields?: ProjectField[]
 }
 
 /** 一个分组的任务（已排序） */
 export function tableGroupTasks(group: TableGroup, input: TableGroupInput): Task[] {
-    const {tasks, userId, completedTask, completeTemps, matches, sort} = input
+    const {tasks, userId, completedTask, completeTemps, matches, sort, customFields = []} = input
     const shown = (task: Task) => completedTask || !task.complete_at || completeTemps.includes(task.id)
     let list: Task[]
     switch (group.key) {
@@ -142,9 +156,12 @@ export function tableGroupTasks(group: TableGroup, input: TableGroupInput): Task
         case 'undone':
             list = tasks.filter(task => task.parent_id === 0 && !task.complete_at && matches(task))
             break
-        case 'completed':
-            return tasks.filter(task => task.parent_id === 0 && !!task.complete_at && matches(task))
-                .sort((a, b) => time(b.complete_at) - time(a.complete_at))
+        case 'completed': {
+            const done = tasks.filter(task => task.parent_id === 0 && !!task.complete_at && matches(task))
+            return sort.field.startsWith('cf:')
+                ? done.sort(compareTasks(sort, customFields))
+                : done.sort((a, b) => time(b.complete_at) - time(a.complete_at))
+        }
         default: {
             const ranges = weekRanges(input.now)
             const now = input.now.valueOf()
@@ -152,5 +169,5 @@ export function tableGroupTasks(group: TableGroup, input: TableGroupInput): Task
                 && matchesTime(task, group, ranges, now))
         }
     }
-    return list.sort(compareTasks(sort))
+    return list.sort(compareTasks(sort, customFields))
 }

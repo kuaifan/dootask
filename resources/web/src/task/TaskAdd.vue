@@ -15,6 +15,9 @@ import {alertApiError} from '@/api/feedback'
 import {$L} from '@/i18n'
 import {useMicroAppStore} from '@/microapp/store'
 import {useColumnStore} from '@/project/columns'
+import FieldValueInput from '@/project/fields/FieldValueInput.vue'
+import {resolveClientDefaultValue, satisfiesFieldRequired} from '@/project/fields/format'
+import {useProjectFieldStore} from '@/project/fields/store'
 import {useProjectStore} from '@/project/store'
 import {useProjectTemplateStore, type TaskTemplate} from '@/project/templates'
 import {shellOpenNative} from '@/shared-webview/shell'
@@ -55,6 +58,7 @@ interface SubtaskDraft {
 const route = useRoute()
 const projectStore = useProjectStore()
 const columnStore = useColumnStore()
+const fieldStore = useProjectFieldStore()
 const templateStore = useProjectTemplateStore()
 const priorityStore = useTaskPriorityStore()
 const system = useSystemStore()
@@ -97,6 +101,24 @@ let lastVisibility: Visibility = 1
 const workTime = computed(() => system.settings.task_default_time ?? DEFAULT_WORK_TIME)
 const shortcuts = computed(() => timeShortcuts())
 const project = computed(() => projectStore.find(data.project_id))
+const projectFields = computed(() => fieldStore.fieldsOf(data.project_id).filter(item => item.enabled))
+const requiredCustomFields = computed(() => projectFields.value.filter(item => item.is_required))
+const optionalCustomFields = computed(() => projectFields.value.filter(item => !item.is_required))
+const customValues = reactive<Record<number, unknown>>({})
+let activeTemplateFields: Record<string, unknown> | null = null
+
+function resetCustomFieldValues() {
+    for (const key of Object.keys(customValues)) {
+        delete customValues[Number(key)]
+    }
+    const members = new Set((project.value?.project_user ?? []).map(item => item.userid))
+    for (const field of projectFields.value) {
+        const tplVal = activeTemplateFields ? activeTemplateFields[String(field.id)] : undefined
+        customValues[field.id] = tplVal !== undefined && tplVal !== null && tplVal !== ''
+            ? resolveClientDefaultValue({...field, default_value: tplVal}, members)
+            : resolveClientDefaultValue(field, members)
+    }
+}
 const templateShare = computed(() => project.value?.task_template_share !== 'close')
 const chips = computed(() => templateChips(templateStore.taskTemplates, data.project_id, templateShare.value))
 const days = computed(() => timesDays(data.times))
@@ -121,8 +143,10 @@ watch(() => data.owner, owner => {
 })
 
 watch(() => data.project_id, projectId => {
+    activeTemplateFields = null
     if (open.value && projectId > 0) {
         templateStore.loadTaskTemplates(projectId).then(applyDefaultTemplate).catch(error => console.warn('[task]', error))
+        fieldStore.load(projectId).then(resetCustomFieldValues).catch(error => console.warn('[task]', error))
     }
 })
 
@@ -160,6 +184,7 @@ async function show(preset: TaskAddPreset) {
     timeOpen.value = false
     subName.value = ''
     templateId.value = 0
+    activeTemplateFields = null
     templateStore.taskTemplates = []
     const priority = priorityStore.defaultItem
     if (priority) {
@@ -228,6 +253,8 @@ function applyTemplate(item: TaskTemplate) {
     data.content = item.content ?? ''
     templateBase.name = data.name
     templateBase.content = data.content
+    activeTemplateFields = item.custom_fields && typeof item.custom_fields === 'object' ? item.custom_fields : null
+    resetCustomFieldValues()
     focusName()
 }
 
@@ -349,6 +376,12 @@ async function submit() {
         toast.error($L('任务描述不能为空'))
         return
     }
+    for (const field of requiredCustomFields.value) {
+        if (!satisfiesFieldRequired(field, customValues[field.id])) {
+            toast.error($L('请填写必填字段「(*)」', field.name))
+            return
+        }
+    }
     loading.value = true
     try {
         const owners = data.owner.filter((id): id is number => typeof id === 'number')
@@ -356,8 +389,15 @@ async function submit() {
             return
         }
         const template = templateStore.taskTemplates.find(item => item.id === templateId.value)
+        const customPayload: Record<string, unknown> = {}
+        for (const field of projectFields.value) {
+            if (field.id in customValues) {
+                customPayload[String(field.id)] = customValues[field.id]
+            }
+        }
         const {msg} = await addTask({
             ...data,
+            custom_fields: customPayload,
             subtasks: data.subtasks.map(item => ({...item, times: item.times.length === 2 ? item.times : []})),
             template_id: template && (templateShare.value || template.project_id === data.project_id) ? template.id : 0,
         })
@@ -428,8 +468,18 @@ function subtaskTitle(item: SubtaskDraft) {
             :placeholder-full="$L('详细描述...')"
         />
 
+        <!-- 必填自定义字段直接在基础表单展示（无边框、紧凑间距） -->
+        <DooForm v-if="requiredCustomFields.length > 0" class="mt-4 [&>*]:mb-3 [&>*:last-child]:mb-0" :label-width="108">
+            <DooFormItem v-for="field in requiredCustomFields" :key="field.id" :label="field.name" required>
+                <FieldValueInput v-model="customValues[field.id]" :field :project-id="data.project_id" />
+            </DooFormItem>
+        </DooForm>
+
         <!-- 行高固定 34（触屏按钮更高也不撑开），下面高级选项框上移半行，边框正好穿过这一行的中线 -->
-        <div class="relative z-[1] box-content flex h-[34px] items-center pt-[42px] narrow:-mr-2 narrow:justify-between narrow:pr-2">
+        <div
+            class="relative z-[1] box-content flex h-[34px] items-center narrow:-mr-2 narrow:justify-between narrow:pr-2"
+            :class="requiredCustomFields.length > 0 ? 'pt-5' : 'pt-[42px]'"
+        >
             <!-- 按钮底色半透明，垫一层表面色免得透出框线 -->
             <span class="flex shrink-0 rounded-(--control-radius-md) bg-surface transition-[margin] duration-200" :class="advanced && 'ml-6 narrow:ml-2'">
                 <DooButton @click="advanced = !advanced">{{ $L('高级选项') }}</DooButton>
@@ -526,6 +576,9 @@ function subtaskTitle(item: SubtaskDraft) {
                     border
                     @closed="onAppointorClosed"
                 />
+            </DooFormItem>
+            <DooFormItem v-for="field in optionalCustomFields" :key="field.id" :label="field.name">
+                <FieldValueInput v-model="customValues[field.id]" :field :project-id="data.project_id" />
             </DooFormItem>
             <div class="mb-6 rounded-md bg-fill px-4 py-3">
                 <template v-if="data.subtasks.length > 0">

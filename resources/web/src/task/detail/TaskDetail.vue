@@ -17,6 +17,9 @@ import type {Component} from 'vue'
 import {alertApiError} from '@/api/feedback'
 import {windowState} from '@/app/window-state'
 import {$L} from '@/i18n'
+import {isFieldValueEmpty, taskFieldValue} from '@/project/fields/format'
+import {resolveFieldIcon} from '@/project/fields/icons'
+import {useProjectFieldStore} from '@/project/fields/store'
 import {useSystemStore} from '@/system/settings'
 import {dialog} from '@/ui/dialog'
 import type DooInput from '@/ui/DooInput.vue'
@@ -45,6 +48,7 @@ import {BLUR_SAVE_PAUSED, fullRangeText, hasLoop, loopDays, LOOPS} from './edit'
 import RelatedTasks from './RelatedTasks.vue'
 import SubtaskRow from './SubtaskRow.vue'
 import TaskDelayModal from './TaskDelayModal.vue'
+import TaskCustomFields from './TaskCustomFields.vue'
 import {hasDiscussionColumn} from './discussion'
 import TaskDialogColumn, {type TaskNav} from './TaskDialogColumn.vue'
 import TaskFiles from './TaskFiles.vue'
@@ -77,6 +81,7 @@ const user = useUserStore()
 const taskStore = useTaskStore()
 const detailStore = useTaskDetailStore()
 const priorityStore = useTaskPriorityStore()
+const fieldStore = useProjectFieldStore()
 const touch = useTouch()
 const countdown = useCountdown()
 const now = useSecondClock()
@@ -85,6 +90,7 @@ provideExistCheck(existCheck)
 const editTimes = useTimesEdit(existCheck)
 
 const existTips = useTemplateRef<InstanceType<typeof TaskExistTips>>('existTips')
+const customFieldsRef = useTemplateRef<InstanceType<typeof TaskCustomFields>>('customFieldsRef')
 const delayModal = useTemplateRef<InstanceType<typeof TaskDelayModal>>('delayModal')
 const receiveBar = useTemplateRef<InstanceType<typeof TaskReceive>>('receiveBar')
 const tagField = useTemplateRef<InstanceType<typeof TaskTagField>>('tagField')
@@ -119,8 +125,10 @@ const assignment = employee.assignment
 
 // —— 加出来的字段（还没有值也显示），换任务时收起 ——
 const force = ref(new Set<AddCommand>())
+const revealedFieldIds = ref(new Set<number>())
 watch(() => task.id, () => {
     force.value = new Set()
+    revealedFieldIds.value = new Set()
     relatedCount.value = 0
     subName.value = ''
     subOpen.value = false
@@ -496,15 +504,53 @@ const addItems = computed(() => {
     return ADD_ITEMS.filter(item => !filled[item.command])
 })
 
+/** 未填的选填自定义字段：合并进底部「+ 添加」菜单（与 App 端一致） */
+const addCustomFields = computed(() => {
+    if (readonly.value || task.parent_id) {
+        return []
+    }
+    return fieldStore.fieldsOf(task.project_id).filter(field => (
+        field.enabled
+        && !field.is_required
+        && !revealedFieldIds.value.has(field.id)
+        && isFieldValueEmpty(field, taskFieldValue(task, field.id))
+    ))
+})
+
+const addLabels = computed(() => [
+    ...addItems.value.map(item => $L(item.label)),
+    ...addCustomFields.value.map(field => field.name),
+])
+
 let addTarget: Element | null = null
 
 function openAdd(event: MouseEvent) {
     addTarget = event.currentTarget as Element
+    const builtIn = addItems.value.map(item => ({label: $L(item.label), icon: item.icon, command: item.command as string}))
+    const custom = addCustomFields.value.map((field, index) => ({
+        label: field.name,
+        icon: resolveFieldIcon(field),
+        command: `cf:${field.id}`,
+        divided: index === 0 && builtIn.length > 0,
+    }))
     openMenu({
         target: event.currentTarget as Element,
-        items: addItems.value.map(item => ({label: $L(item.label), icon: item.icon, command: item.command})),
-        onSelect: ({command}) => void runAdd(command as AddCommand),
+        items: [...builtIn, ...custom],
+        onSelect: ({command}) => {
+            const key = String(command)
+            if (key.startsWith('cf:')) {
+                void runAddCustomField(Number(key.slice(3)))
+                return
+            }
+            void runAdd(key as AddCommand)
+        },
     })
+}
+
+async function runAddCustomField(fieldId: number) {
+    revealedFieldIds.value = new Set([...revealedFieldIds.value, fieldId])
+    await nextTick()
+    customFieldsRef.value?.openField(fieldId)
 }
 
 async function runAdd(command: AddCommand) {
@@ -813,6 +859,8 @@ const stackClass = computed(() => ['flex min-h-8 min-w-0 flex-col', windowState.
                         </div>
                     </template>
 
+                    <TaskCustomFields v-if="!task.parent_id" ref="customFieldsRef" :task :readonly :revealed-ids="revealedFieldIds" />
+
                     <template v-if="files.length > 0">
                         <div :class="labelClass"><DooIcon :icon="Paperclip" />{{ $L('附件') }}</div>
                         <div :class="contentClass" class="flex-col items-stretch">
@@ -858,11 +906,11 @@ const stackClass = computed(() => ['flex min-h-8 min-w-0 flex-col', windowState.
                     </template>
                 </div>
 
-                <div v-if="addItems.length > 0" class="mt-3 mb-2.5 max-w-full">
+                <div v-if="addLabels.length > 0" class="mt-3 mb-2.5 max-w-full">
                     <span class="flex h-8 w-fit max-w-full cursor-pointer items-center gap-2 text-text-4 hover:text-text-3" @click="openAdd">
                         <DooIcon :icon="Plus" class="shrink-0 text-[18px]" />
                         <span class="shrink-0 whitespace-nowrap">{{ $L('添加') }}</span>
-                        <em class="truncate not-italic">{{ addItems.map(item => $L(item.label)).join(' / ') }}</em>
+                        <em class="truncate not-italic">{{ addLabels.join(' / ') }}</em>
                     </span>
                 </div>
             </div>

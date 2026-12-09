@@ -36,7 +36,7 @@ export interface BatchPreviewData {
     project_id?: number
     project_name?: string
     column?: string
-    items?: {name?: string, content?: string, owner?: number[], start_at?: string, end_at?: string}[]
+    items?: {name?: string, content?: string, owner?: number[], start_at?: string, end_at?: string, custom_fields?: Record<string, unknown>}[]
 }
 
 export interface TaskListData {

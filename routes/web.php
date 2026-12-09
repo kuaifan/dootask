@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\SystemController;
 use App\Http\Controllers\Api\LicenseController;
 use App\Http\Controllers\Api\AssistantController;
 use App\Http\Controllers\Api\ProjectController;
+use App\Http\Controllers\Api\ProjectFieldController;
 use App\Http\Controllers\Api\ComplaintController;
 use App\Http\Controllers\Api\SearchController;
 use App\Http\Controllers\Api\AppsController;
@@ -53,6 +54,7 @@ Route::prefix('api')->middleware(['webapi'])->group(function () {
     Route::any('contacts/{method}',                     ContactsController::class);
     Route::any('contacts/{method}/{action}',            ContactsController::class);
     // 项目
+    Route::any('project/field/{action}',                ProjectFieldController::class)->defaults('method', 'field');
     Route::any('project/{method}',                      ProjectController::class);
     Route::any('project/{method}/{action}',             ProjectController::class);
     Route::any('projecttaskhandoff/{method}',              ProjectTaskHandoffController::class);

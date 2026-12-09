@@ -14,6 +14,9 @@ import TaskFlowTag from '@/task/TaskFlowTag.vue'
 import TaskMenu from '@/task/TaskMenu.vue'
 import TaskTags from '@/task/TaskTags.vue'
 import UserAvatar from '@/user/UserAvatar.vue'
+import FieldValueDisplay from '../fields/FieldValueDisplay.vue'
+import {isFieldValueEmpty, taskFieldValue} from '../fields/format'
+import {useProjectFieldStore} from '../fields/store'
 import {htmlText} from './board'
 
 const {task, readonly, hidden, visible, height} = defineProps<{
@@ -27,10 +30,20 @@ const {task, readonly, hidden, visible, height} = defineProps<{
 }>()
 
 const countdown = useCountdown()
+const fieldStore = useProjectFieldStore()
 
 const bg = computed(() => taskBgColor(task.color))
 const owners = computed(() => (task.task_user ?? []).filter(({owner}) => owner === 1))
 const desc = computed(() => task.desc ? htmlText(task.desc) : '')
+const cardFields = computed(() => {
+    if (task.parent_id > 0) {
+        return []
+    }
+    return fieldStore.cardFields(task.project_id)
+        .map(field => ({field, value: taskFieldValue(task, field.id)}))
+        .filter(({field, value}) => !isFieldValueEmpty(field, value))
+        .slice(0, 4)
+})
 
 function openTask() {
     runCommand('task.open', task.id)
@@ -74,6 +87,16 @@ function openMenu(event: MouseEvent) {
             <template v-if="!task.complete_at">
                 <p v-if="desc" class="mt-2.5 truncate leading-5 text-text-3">{{ desc }}</p>
                 <TaskTags v-if="task.task_tag?.length" class="mt-2.5" :tags="task.task_tag" />
+                <div v-if="cardFields.length > 0" class="mt-2 flex flex-wrap gap-1.5">
+                    <span
+                        v-for="item in cardFields"
+                        :key="item.field.id"
+                        class="inline-flex max-w-full items-center gap-1 rounded bg-fill px-1.5 py-0.5 text-[11px] leading-4 text-text-2"
+                    >
+                        <span class="shrink-0 text-text-3">{{ item.field.name }}:</span>
+                        <FieldValueDisplay :field="item.field" :value="item.value" compact class="min-w-0 truncate" />
+                    </span>
+                </div>
                 <div class="mt-2.5 flex items-center">
                     <ul class="mr-6 flex min-w-0 flex-1 items-center overflow-auto pl-1.5">
                         <li v-for="user in owners" :key="user.userid" class="-ml-1.5 shrink-0">

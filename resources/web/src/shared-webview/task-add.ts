@@ -11,6 +11,8 @@ import {$L} from '@/i18n'
 import {useMicroAppStore} from '@/microapp/store'
 import {router} from '@/app/router'
 import type {ProjectColumn} from '@/project/columns'
+import {resolveClientDefaultValue} from '@/project/fields/format'
+import {useProjectFieldStore} from '@/project/fields/store'
 import {useProjectStore, type Project} from '@/project/store'
 import {useProjectTemplateStore, type TaskTemplate} from '@/project/templates'
 import {msToServerTime} from '@/system/server-time'
@@ -22,11 +24,12 @@ import {useUserBasicStore} from '@/user/basic'
 import {renderMarkdown} from '@/ui/markdown/render'
 import {appLanguage, useUserStore} from '@/user/store'
 import {composeImages, composeModels, parseModel, startCompose, stopCompose, type ComposeStarted} from './ai-compose'
-import {toNativeMember} from './data'
+import {loadNativeUsers, toNativeMember} from './data'
 import {invalidParams} from './dialog-session'
 import {markdownBlocks} from './msg-body'
 import {shellEmit} from './shell'
 import {ownerConflicts, priorityList} from './task-props'
+import {toNativeCustomField} from './task-session'
 
 /** 「更多」里每页几个模板 */
 const TEMPLATE_PAGE_SIZE = 20
@@ -59,6 +62,7 @@ interface SubmitParams {
     visibilityUsers?: unknown
     subtasks?: unknown
     templateId?: unknown
+    customFields?: unknown
 }
 
 type SearchTemplate = TaskTemplate & {project_name?: string}
@@ -110,6 +114,7 @@ function toNativeTemplate(item: SearchTemplate) {
         content: item.content || '',
         projectId: item.project_id,
         projectName: item.project_name || useProjectStore().find(item.project_id)?.name || '',
+        customFields: item.custom_fields && typeof item.custom_fields === 'object' ? item.custom_fields : null,
     }
 }
 
@@ -140,6 +145,9 @@ async function submit(params: SubmitParams) {
     const templateId = Number(params.templateId) || 0
     const template = useProjectTemplateStore().taskTemplates.find(item => item.id === templateId)
     const subtasks = Array.isArray(params.subtasks) ? params.subtasks as SubtaskParams[] : []
+    const custom = params.customFields && typeof params.customFields === 'object' && !Array.isArray(params.customFields)
+        ? params.customFields as Record<string, unknown>
+        : undefined
     const {data, msg} = await addTask({
         project_id: projectId,
         column_id: columnId,
@@ -160,6 +168,7 @@ async function submit(params: SubmitParams) {
         })),
         // 项目关闭共享模板时，别的项目的模板不算
         template_id: templateId && (templateShare(projectId) || template?.project_id === projectId) ? templateId : 0,
+        ...custom && Object.keys(custom).length > 0 ? {custom_fields: custom} : {},
     })
     rememberAddPlace(projectId, columnId).catch(() => undefined)
     return {msg, id: data.id}
@@ -253,6 +262,28 @@ export function taskAddHandlers() {
             const {list, more} = templateChips(templates, id, templateShare(id))
             const defaultId = templates.find(item => item.is_default && item.project_id === id)?.id ?? 0
             return {list: list.map(toNativeTemplate), more, defaultId}
+        },
+        'taskAdd.fields': async ({projectId}: {projectId: unknown}) => {
+            const id = Number(projectId)
+            if (!(id > 0)) {
+                return {list: [], users: []}
+            }
+            const fields = (await useProjectFieldStore().load(id)).filter(field => field.enabled)
+            const project = useProjectStore().find(id)
+            const members = new Set((project?.project_user ?? []).map(item => item.userid))
+            const userIds: number[] = []
+            const list = fields.map(field => {
+                const value = resolveClientDefaultValue(field, members)
+                if (field.type === 'user' && Array.isArray(value)) {
+                    for (const uid of value) {
+                        if (Number(uid) > 0) {
+                            userIds.push(Number(uid))
+                        }
+                    }
+                }
+                return toNativeCustomField(field, value)
+            })
+            return {list, users: await loadNativeUsers(userIds)}
         },
         'taskAdd.searchTemplates': async ({projectId, keyword, page}: {projectId: unknown, keyword?: unknown, page?: unknown}) => {
             const pageNo = Number(page) || 1

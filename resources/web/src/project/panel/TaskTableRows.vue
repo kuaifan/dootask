@@ -27,11 +27,13 @@ import UserAvatar from '@/user/UserAvatar.vue'
 import UserName from '@/user/UserName.vue'
 import {dayjs} from '@/utils/dayjs'
 import {useColumnStore} from '../columns'
+import TableCustomFieldCell from '../fields/TableCustomFieldCell.vue'
+import type {ProjectField} from '../fields/types'
 import {PROJECT_PANEL, TABLE_LAZY} from './context'
 
 defineOptions({name: 'TaskTableRows'})
 
-const {list, group, parentId = 0, fastAdd = false, showCompleteAt = false} = defineProps<{
+const {list, group, parentId = 0, fastAdd = false, showCompleteAt = false, customColumns = []} = defineProps<{
     list: Array<Task | DisplayTask>
     /** 所在分组（同一任务可能出现在多个分组，按需渲染按分组区分） */
     group: string
@@ -41,7 +43,13 @@ const {list, group, parentId = 0, fastAdd = false, showCompleteAt = false} = def
     fastAdd?: boolean
     /** 时间列显示完成时间（已完成分组） */
     showCompleteAt?: boolean
+    /** 表格中展示的自定义字段列 */
+    customColumns?: ProjectField[]
 }>()
+
+const hasCustom = computed(() => customColumns.length > 0)
+const nameColClass = computed(() => (hasCustom.value ? 'min-w-[360px] flex-1' : 'max-w-1/2 shrink-0 basis-1/2'))
+const stdColClass = computed(() => (hasCustom.value ? 'w-[120px] shrink-0' : 'max-w-[12.5%] shrink-0 basis-[12.5%]'))
 
 const panel = inject(PROJECT_PANEL)!
 const lazy = inject(TABLE_LAZY)!
@@ -187,7 +195,7 @@ watch(latestTaskId, id => {
                 <template v-if="rowVisible(item)">
                     <em v-if="item.p_name && !nested" class="absolute top-0 -bottom-px left-0 w-[3px] border-r-0!" :style="{backgroundColor: item.p_color ?? undefined}" />
                     <!-- 名称 -->
-                    <div class="flex max-w-1/2 shrink-0 basis-1/2 items-start py-3 pr-3 leading-6" :class="nested ? 'pl-14' : 'pl-[34px]'">
+                    <div class="flex items-start py-3 pr-3 leading-6" :class="[nameColClass, nested ? 'pl-14' : 'pl-[34px]']">
                         <DooIcon
                             v-if="hasSubIcon(item)"
                             :icon="ChevronRight"
@@ -223,7 +231,7 @@ watch(latestTaskId, id => {
                         </div>
                     </div>
                     <!-- 列表 -->
-                    <div class="flex max-w-[12.5%] shrink-0 basis-[12.5%] items-center overflow-hidden px-3 py-2.5">
+                    <div class="flex items-center overflow-hidden px-3 py-2.5" :class="stdColClass">
                         <DooDropdown
                             v-if="!nested"
                             class="flex min-w-0 items-center"
@@ -237,7 +245,7 @@ watch(latestTaskId, id => {
                         </DooDropdown>
                     </div>
                     <!-- 优先级 -->
-                    <div class="flex max-w-[12.5%] shrink-0 basis-[12.5%] items-center overflow-hidden px-3 py-2.5">
+                    <div class="flex items-center overflow-hidden px-3 py-2.5" :class="stdColClass">
                         <DooDropdown
                             v-if="!nested"
                             class="flex min-w-0 items-center"
@@ -250,7 +258,7 @@ watch(latestTaskId, id => {
                         </DooDropdown>
                     </div>
                     <!-- 负责人 -->
-                    <div class="flex max-w-[12.5%] shrink-0 basis-[12.5%] items-center p-2">
+                    <div class="flex items-center p-2" :class="stdColClass">
                         <ul class="flex h-8 min-w-0 cursor-pointer items-center overflow-hidden whitespace-nowrap" @click="openTask(item)">
                             <li v-for="user in owners(item).slice(0, 3)" :key="user.userid" class="flex max-w-full min-w-0 items-center not-first:-ml-1.5">
                                 <!-- flex 包一层：头像根是 inline-flex，直接放块级里会多出行高，描边变成椭圆 -->
@@ -265,7 +273,7 @@ watch(latestTaskId, id => {
                         </ul>
                     </div>
                     <!-- 到期 / 完成时间 -->
-                    <div class="flex max-w-[12.5%] shrink-0 basis-[12.5%] items-center px-3 py-2.5">
+                    <div class="flex items-center px-3 py-2.5" :class="stdColClass">
                         <div
                             v-if="!item.complete_at && item.end_at"
                             v-tooltip="item.end_at"
@@ -277,6 +285,20 @@ watch(latestTaskId, id => {
                         </div>
                         <div v-else-if="showCompleteAt && item.complete_at" class="truncate" :title="item.complete_at">{{ completeAtText(item.complete_at) }}</div>
                     </div>
+                    <!-- 自定义字段列 -->
+                    <div
+                        v-for="field in customColumns"
+                        :key="field.id"
+                        class="flex w-[140px] shrink-0 items-center overflow-hidden px-1.5 py-2 text-[13px]"
+                    >
+                        <TableCustomFieldCell
+                            v-if="!nested && item.parent_id === 0"
+                            :task="item"
+                            :field
+                            :readonly
+                            @open="openTask(item)"
+                        />
+                    </div>
                 </template>
             </div>
             <TaskTableRows
@@ -285,10 +307,11 @@ watch(latestTaskId, id => {
                 :group="group"
                 :parent-id="item.id"
                 :fast-add="!readonly && item.parent_id === 0 && fastAdd"
+                :custom-columns="customColumns"
             />
         </div>
         <div v-if="!readonly && (fastAdd || nested)" :class="nested && '[&>div]:bg-project-subtask-bg [&>div>div:first-child]:pl-14!'">
-            <TaskAddSimple :parent-id="parentId" :project-id="panel.project.value.id" row-mode />
+            <TaskAddSimple :parent-id="parentId" :project-id="panel.project.value.id" :custom-column-count="customColumns.length" row-mode />
         </div>
     </div>
 </template>

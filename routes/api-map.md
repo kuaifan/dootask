@@ -2,7 +2,7 @@
 
 > 此文件由 `php artisan doc:api-map` 生成，勿手改。
 
-接口总数：399
+接口总数：407
 
 ## 路由规则
 
@@ -95,6 +95,19 @@ API 使用动态路由（见 `routes/web.php`），URL 段映射为控制器方�
 | URL | 方法名 | HTTP | 说明 |
 | --- | --- | --- | --- |
 | api/contacts/departments | departments() | get | 通讯录部门树 |
+
+## project/field（ProjectFieldController）
+
+| URL | 方法名 | HTTP | 说明 |
+| --- | --- | --- | --- |
+| api/project/field/list | field__list() | get | 获取自定义字段列表 |
+| api/project/field/save | field__save() | post | 新建或编辑自定义字段 |
+| api/project/field/sort | field__sort() | post | 调整自定义字段排序 |
+| api/project/field/usage | field__usage() | get | 查询自定义字段使用统计 |
+| api/project/field/delete | field__delete() | post | 删除自定义字段 |
+| api/project/field/toggle | field__toggle() | post | 项目内启用或弃用全局字段 |
+| api/project/field/value | field__value() | post | 更新任务自定义字段值 |
+| api/project/field/move_preview | field__move_preview() | get | 跨项目移动或复制自定义字段预检 |
 
 ## project（ProjectController）
 

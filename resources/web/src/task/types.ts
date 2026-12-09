@@ -52,6 +52,8 @@ export interface Task {
     task_tag?: TaskTag[]
     /** 负责人（owner=1）和协助人 */
     task_user?: TaskUser[]
+    /** 自定义字段值（field_id -> value） */
+    custom_fields?: Record<string, unknown>
     [key: string]: unknown
 }
 

@@ -9,6 +9,9 @@ import {effectScope, onScopeDispose, shallowRef, watch, type EffectScope, type S
 import {ApiError} from '@/api/client'
 import {$L} from '@/i18n'
 import {useColumnStore} from '@/project/columns'
+import {taskFieldValue} from '@/project/fields/format'
+import {useProjectFieldStore} from '@/project/fields/store'
+import type {ProjectField} from '@/project/fields/types'
 import {useProjectStore} from '@/project/store'
 import {serverTimeToMs} from '@/system/server-time'
 import {useSystemStore} from '@/system/settings'
@@ -125,11 +128,31 @@ function toNativeRelated(item: RelatedTask) {
     }
 }
 
+export function toNativeCustomField(field: ProjectField, value: unknown) {
+    return {
+        id: field.id,
+        scope: field.scope,
+        name: field.name || '',
+        type: field.type,
+        description: field.description || '',
+        config: field.config ?? {},
+        defaultValue: field.default_value ?? null,
+        required: !!field.is_required,
+        value: value ?? null,
+    }
+}
+
 function toNativeTask(task: Task, related: RelatedTask[]) {
     const tasks = useTaskStore()
     const files = useTaskDetailStore().taskFiles(task.id).sort((a, b) => b.id - a.id).map(toNativeFile)
     const subtasks = tasks.tasks.filter(item => item.parent_id === task.id).sort((a, b) => a.id - b.id).map(toNativeSubtask)
     const appointor = task['visibility_appointor']
+    const customFields = task.parent_id > 0
+        ? []
+        : useProjectFieldStore()
+                .fieldsOf(task.project_id)
+                .filter(field => field.enabled)
+                .map(field => toNativeCustomField(field, taskFieldValue(task, field.id)))
     return {
         id: task.id,
         name: task.name || '',
@@ -159,6 +182,7 @@ function toNativeTask(task: Task, related: RelatedTask[]) {
         files,
         subtasks,
         related: related.map(toNativeRelated),
+        customFields,
     }
 }
 
@@ -187,12 +211,16 @@ function collect(taskId: number, related: RelatedTask[], employee: TaskEmployee 
     }
     const task: NativeTask = {...toNativeTask(cached, related), employee: toNativeEmployee(employee)}
     const content = useTaskDetailStore().content(taskId)
+    const customUserIds = task.customFields.flatMap(field =>
+        field.type === 'user' && Array.isArray(field.value) ? field.value.map(Number) : [],
+    )
     const userids = [...new Set([
         ...task.owners,
         ...task.assists,
         ...task.visibilityUsers,
         ...task.files.map(file => file.userid),
         ...task.subtasks.flatMap(subtask => subtask.owners),
+        ...customUserIds,
     ])].filter(userid => userid > 0)
     return {task, content: content ? content.content || '' : null, userids}
 }
@@ -301,12 +329,16 @@ function loadRelated(state: TaskSession) {
     }).catch(() => undefined)
 }
 
-/** 描述、附件、子任务、关联任务（取回后经监听推送） */
+/** 描述、附件、子任务、关联任务、项目自定义字段（取回后经监听推送） */
 function loadDetails(state: TaskSession) {
     const detail = useTaskDetailStore()
     detail.loadContent(state.taskId).catch(() => undefined)
     detail.loadFiles(state.taskId).catch(() => undefined)
     useTaskStore().loadForParent(state.taskId).catch(() => undefined)
+    const projectId = useTaskStore().find(state.taskId)?.project_id ?? 0
+    if (projectId > 0) {
+        useProjectFieldStore().load(projectId).catch(() => undefined)
+    }
     loadRelated(state)
 }
 
@@ -352,6 +384,12 @@ async function watchTask({session, id: value}: {session: string, id: unknown}) {
         onScopeDispose(tasks.protect(taskId))
         state.employee = useTaskEmployee(() => taskId)
         watch(() => collect(taskId, state.related.value, state.employee), data => emitUpdate(session, diff(state, data)))
+        // 任务跨项目移动后，拉取目标项目的自定义字段定义（触发 collect 重新推送）
+        watch(() => tasks.find(taskId)?.project_id, (next, prev) => {
+            if (next && next !== prev) {
+                useProjectFieldStore().load(next).catch(() => undefined)
+            }
+        })
         // 关联任务没有随任务推送，服务器只通知「有变化」
         watch(() => useTaskDetailStore().relationVersion.get(taskId), () => loadRelated(state))
     })

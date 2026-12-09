@@ -25,7 +25,7 @@ import type {TaskAddPreset} from './types'
 
 const NAME_MAX = 255
 
-const {parentId = 0, projectId = 0, columnId = 0, addTop = false, autoActive = false, rowMode = false} = defineProps<{
+const {parentId = 0, projectId = 0, columnId = 0, addTop = false, autoActive = false, rowMode = false, customColumnCount = 0} = defineProps<{
     /** 大于 0 时添加的是这个任务的子任务 */
     parentId?: number
     projectId?: number
@@ -36,6 +36,8 @@ const {parentId = 0, projectId = 0, columnId = 0, addTop = false, autoActive = f
     autoActive?: boolean
     /** 表格里的行模式 */
     rowMode?: boolean
+    /** 表格视图额外显示的自定义字段列数（用于对齐竖线） */
+    customColumnCount?: number
 }>()
 
 const emit = defineEmits<{
@@ -155,9 +157,16 @@ async function submit() {
 </script>
 
 <template>
-    <!-- 行模式：与表格任务行同宽，添加列占一半，后面四个空列平分 -->
-    <div v-if="rowMode" class="relative flex border-b border-project-table-line bg-surface *:flex *:max-w-[12.5%] *:flex-[0_0_12.5%] *:border-r *:border-project-table-line *:px-3 *:py-2 *:last:border-r-0">
-        <div class="min-h-12 max-w-1/2! basis-1/2! flex-col justify-center pl-[34px]!" :class="active && 'py-[7px]!'">
+    <!-- 行模式：与表格任务行同宽，有自定义列时按固定像素列宽对齐 -->
+    <div
+        v-if="rowMode"
+        class="relative flex border-b border-project-table-line bg-surface *:flex *:border-r *:border-project-table-line *:px-3 *:py-2 *:last:border-r-0"
+        :class="customColumnCount === 0 && '*:max-w-[12.5%] *:flex-[0_0_12.5%]'"
+    >
+        <div
+            class="min-h-12 flex-col justify-center pl-[34px]!"
+            :class="[customColumnCount > 0 ? 'min-w-[360px] flex-1' : 'max-w-1/2! basis-1/2!', active && 'py-[7px]!']"
+        >
             <div
                 v-if="active"
                 class="flex items-start rounded-md border border-border bg-surface transition-colors duration-200 focus-within:border-input-border-focus hover:border-input-border-hover"
@@ -192,10 +201,11 @@ async function submit() {
                 <DooIcon :icon="Plus" class="mr-2 text-[16px]" />{{ $L('添加(*)', typeName) }}
             </div>
         </div>
-        <div />
-        <div />
-        <div />
-        <div />
+        <div :class="customColumnCount > 0 && 'w-[120px] shrink-0'" />
+        <div :class="customColumnCount > 0 && 'w-[120px] shrink-0'" />
+        <div :class="customColumnCount > 0 && 'w-[120px] shrink-0'" />
+        <div :class="customColumnCount > 0 && 'w-[120px] shrink-0'" />
+        <div v-for="idx in customColumnCount" :key="idx" class="w-[140px] shrink-0" />
     </div>
 
     <!-- 卡片模式 -->

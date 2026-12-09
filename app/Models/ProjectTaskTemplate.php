@@ -10,6 +10,7 @@ namespace App\Models;
  * @property string $name 模板名称
  * @property string|null $title 任务标题
  * @property string|null $content 任务内容
+ * @property array|null $custom_fields 自定义字段预设值
  * @property int $sort 排序
  * @property int $is_default 是否默认模板
  * @property int $userid 创建人
@@ -54,6 +55,7 @@ class ProjectTaskTemplate extends AbstractModel
         'name',
         'title',
         'content',
+        'custom_fields',
         'sort',
         'is_default',
         'userid',
@@ -67,6 +69,7 @@ class ProjectTaskTemplate extends AbstractModel
      * @var array
      */
     protected $casts = [
+        'custom_fields' => 'array',
         'last_used_at' => 'datetime',
     ];
 

@@ -10,6 +10,7 @@ export interface TemplateDraft {
     name: string
     title: string
     content: string
+    custom_fields?: Record<string, unknown> | null
 }
 
 export async function loadProjectTemplates(projectId: number): Promise<TaskTemplate[]> {

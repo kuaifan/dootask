@@ -6,7 +6,7 @@
 import {ref} from 'vue'
 import {$L} from '@/i18n'
 import UserAvatar from '@/user/UserAvatar.vue'
-import {flowFilterCount, searchGroup, type FilterGroup, type FilterItem, type FlowFilter, type FlowFilterKey} from '../flow-filter'
+import {flowFilterCount, searchGroup, selectedForGroup, type FilterGroup, type FilterItem, type FlowFilter, type FlowFilterKey} from '../flow-filter'
 
 const {groups, selected} = defineProps<{
     groups: FilterGroup[]
@@ -26,7 +26,7 @@ const open = defineModel<boolean>('open', {default: false})
 const keyword = ref('')
 
 function isSelected(key: FlowFilterKey, value: number | string): boolean {
-    return (selected[key] as Array<number | string>).includes(value)
+    return selectedForGroup(selected, key).includes(value)
 }
 </script>
 
@@ -45,8 +45,8 @@ function isSelected(key: FlowFilterKey, value: number | string): boolean {
                 <div class="flex-1 overflow-y-auto pb-1.5">
                     <div v-for="group in groups" :key="group.key" class="[&+&]:mt-1.5 [&+&]:border-t [&+&]:border-separator">
                         <div class="flex items-center justify-between px-4 pt-2.5 pb-1 text-[12px] text-text-3">
-                            <span>{{ group.title }}<template v-if="selected[group.key].length > 0"> · {{ selected[group.key].length }}</template></span>
-                            <span v-if="selected[group.key].length > 0" class="cursor-pointer hover:text-primary" @click="emit('clear', group.key)">{{ $L('清除') }}</span>
+                            <span>{{ group.title }}<template v-if="selectedForGroup(selected, group.key).length > 0"> · {{ selectedForGroup(selected, group.key).length }}</template></span>
+                            <span v-if="selectedForGroup(selected, group.key).length > 0" class="cursor-pointer hover:text-primary" @click="emit('clear', group.key)">{{ $L('清除') }}</span>
                         </div>
                         <div v-if="group.searchable" class="px-4 py-1">
                             <DooInput v-model="keyword" size="small" clearable :placeholder="$L('搜索成员')" />

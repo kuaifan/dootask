@@ -20,6 +20,7 @@ import ColumnTemplateEditor from './ColumnTemplateEditor.vue'
 import FilePermissionSetting from './FilePermissionSetting.vue'
 import FileTab from './FileTab.vue'
 import GeneralTab from './GeneralTab.vue'
+import GlobalFieldManager from './GlobalFieldManager.vue'
 import MessageTab from './MessageTab.vue'
 import PriorityEditor from './PriorityEditor.vue'
 import ProjectTab from './ProjectTab.vue'
@@ -116,6 +117,8 @@ onMounted(() => {
                 <TaskTab v-model="form" />
                 <SectionTitle>{{ $L('任务优先级') }}</SectionTitle>
                 <PriorityEditor ref="extra" />
+                <SectionTitle>{{ $L('任务自定义字段') }}</SectionTitle>
+                <GlobalFieldManager />
             </template>
             <MessageTab v-else-if="tab === 'message'" v-model="form" />
             <template v-else>

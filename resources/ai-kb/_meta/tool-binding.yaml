@@ -5,7 +5,7 @@
 #   2. ingest 期把 related_tools 写入 chunk metadata，retriever 可联动工具
 #   3. 让 AI 在调 search_help_docs 时同时知道"还能调哪个工具直接操作"
 #
-# 工具清单来自 dootask-plugins/mcp/server/src/dootaskMcpServer.ts（29 个 MCP 工具）
+# 工具清单来自 dootask-plugins/mcp/server/src/dootaskMcpServer.ts（37 个 MCP 工具）
 # 加 helper/tools.py 中的内置工具（GetSessionImageTool 等）
 #
 # 注：页面操作（打开任务/页面跳转/操作元素）已从 MCP 迁出，改由主程序常驻
@@ -13,7 +13,7 @@
 # （OCR）已下线，改由多模态模型直接理解图片。
 
 version: 1
-last_updated: 2026-07-19
+last_updated: 2026-12-08
 
 tools:
 
@@ -30,23 +30,28 @@ tools:
 
   # ===== 任务 =====
   list_tasks:
-    description: 列表获取用户相关任务，支持状态/项目/时间范围筛选
+    description: 列表获取用户相关任务，支持状态/项目/时间范围/自定义字段筛选
     related_features: [task, dashboard]
     typical_chunk_types: [howto]
 
   get_task:
-    description: 获取任务完整详情
+    description: 获取任务完整详情（含可读自定义字段摘要）
     related_features: [task]
     typical_chunk_types: [concept, howto]
 
   create_task:
-    description: 在指定项目创建新任务
+    description: 在指定项目创建新任务（支持写入自定义字段）
     related_features: [task]
     typical_chunk_types: [howto]
 
   update_task:
-    description: 更新任务属性
+    description: 更新任务属性与自定义字段
     related_features: [task, dashboard]
+    typical_chunk_types: [howto]
+
+  move_task:
+    description: 移动任务至其他看板列或跨项目移动（支持补填目标项目必填自定义字段）
+    related_features: [task]
     typical_chunk_types: [howto]
 
   complete_task:
@@ -67,6 +72,42 @@ tools:
   get_task_files:
     description: 获取任务附件列表
     related_features: [task, file]
+    typical_chunk_types: [howto]
+
+  # ===== 任务自定义字段 =====
+  list_project_fields:
+    description: 列出全局或指定项目生效的任务自定义字段定义
+    related_features: [task, project]
+    typical_chunk_types: [concept, howto]
+
+  create_project_field:
+    description: 新建全局或项目级任务自定义字段定义
+    related_features: [task, project]
+    typical_chunk_types: [howto]
+
+  update_project_field:
+    description: 局部修改任务自定义字段定义（支持安全追加选项保留原选项 ID）
+    related_features: [task, project]
+    typical_chunk_types: [howto]
+
+  toggle_project_field:
+    description: 在指定项目内启用或停用全局自定义字段
+    related_features: [task, project]
+    typical_chunk_types: [howto]
+
+  get_project_field_usage:
+    description: 查询自定义字段在任务中的填写数量
+    related_features: [task, project]
+    typical_chunk_types: [howto]
+
+  delete_project_field:
+    description: 永久删除自定义字段定义并清除关联任务字段值
+    related_features: [task, project]
+    typical_chunk_types: [howto]
+
+  preview_task_move_fields:
+    description: 跨项目移动或复制任务前预检自定义字段保留、丢弃与目标必填项
+    related_features: [task, project]
     typical_chunk_types: [howto]
 
   # ===== 项目 =====

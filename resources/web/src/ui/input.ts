@@ -33,7 +33,7 @@ export function useFieldError(): Ref<boolean> {
  *   圆角跟前后缀一致（外侧圆、贴输入框一侧直），悬停描边完整
  */
 export const INPUT_ADDON = [
-    'flex shrink-0 items-center whitespace-nowrap bg-fill-hover px-(--input-padding) text-(length:--input-font) text-text-2',
+    'flex h-(--input-height) shrink-0 items-center whitespace-nowrap bg-fill-hover px-(--input-padding) text-(length:--input-font) text-text-2',
     'has-[>button]:bg-transparent has-[>button]:p-0 [&>button]:h-full [&>button]:rounded-[inherit]',
     'has-[[role=combobox]]:p-0 [&>div]:rounded-[inherit] [&_[role=combobox]]:rounded-[inherit] [&_[role=combobox]]:bg-transparent!',
 ].join(' ')

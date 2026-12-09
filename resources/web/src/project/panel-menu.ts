@@ -6,7 +6,7 @@
  */
 import type {Project} from './store'
 
-type ManageCommand = 'setting' | 'permissions' | 'task_template' | 'task_tag' | 'workflow' | 'user' | 'invite'
+type ManageCommand = 'setting' | 'permissions' | 'task_template' | 'task_tag' | 'custom_field' | 'workflow' | 'user' | 'invite'
 type RecordCommand = 'favorite' | 'log' | 'archived_task' | 'deleted_task'
 type DangerCommand = 'archived' | 'transfer' | 'delete' | 'exit'
 
@@ -51,6 +51,7 @@ export function projectMenu(role: ProjectRole): ProjectMenuItem[] {
         {command: 'permissions'},
         {command: 'task_template'},
         {command: 'task_tag'},
+        {command: 'custom_field'},
         {command: 'workflow'},
         {command: 'user', divided: true},
         {command: 'invite'},

@@ -16,6 +16,7 @@ use Swoole\Coroutine;
 use App\Module\AI;
 use App\Models\Deleted;
 use App\Models\Project;
+use App\Module\ProjectField\ProjectFieldService;
 use App\Module\TimeRange;
 use App\Models\ProjectLog;
 use App\Module\BillExport;
@@ -1342,6 +1343,10 @@ class ProjectController extends AbstractController
                 $query->where("project_tasks.name", "like", "%{$name}%");
             });
         }
+        $customFieldFilters = Request::input('custom_fields');
+        if ($customFieldFilters !== null && $customFieldFilters !== '' && $customFieldFilters !== []) {
+            ProjectFieldService::applyListFilters($builder, $project_id, $customFieldFilters);
+        }
         //
         if (is_string($time) && $time) {
             switch ($time) {
@@ -1473,6 +1478,7 @@ class ProjectController extends AbstractController
                 unset($item['project_column']);
             }
         }
+        $data['data'] = ProjectFieldService::attachCustomFieldsToTaskArrays($data['data']);
         //
         if ($list->currentPage() === 1) {
             $data['deleted_id'] = Deleted::ids('projectTask', $user->userid, $timerange->deleted);
@@ -1821,7 +1827,7 @@ class ProjectController extends AbstractController
             //
             $startTime = Carbon::parse($time[0])->startOfDay();
             $endTime = Carbon::parse($time[1])->endOfDay();
-            $builder = ProjectTask::with(['taskTag'])->select(['project_tasks.*', 'project_task_users.userid as ownerid'])
+            $builder = ProjectTask::with(['taskTag', 'taskFieldValues'])->select(['project_tasks.*', 'project_task_users.userid as ownerid'])
                 ->join('project_task_users', 'project_tasks.id', '=', 'project_task_users.task_id')
                 ->where('project_task_users.owner', 1)
                 ->whereIn('project_task_users.userid', $userid);
@@ -1843,9 +1849,23 @@ class ProjectController extends AbstractController
                         });
                 });
             }
-            $builder->orderByDesc('project_tasks.id')->chunk(100, function ($tasks) use ($doo, &$datas) {
+            $exportProjectIds = [];
+            $exportTaskValues = [];
+            $builder->orderByDesc('project_tasks.id')->chunk(100, function ($tasks) use ($doo, &$datas, &$exportProjectIds, &$exportTaskValues) {
                 /** @var ProjectTask $task */
                 foreach ($tasks as $task) {
+                    if ((int)$task->project_id > 0) {
+                        $exportProjectIds[(int)$task->project_id] = true;
+                    }
+                    if ((int)$task->parent_id === 0 && !isset($exportTaskValues[(int)$task->id])) {
+                        $vals = [];
+                        foreach ($task->taskFieldValues as $fv) {
+                            if ($fv->value_json !== null) {
+                                $vals[(int)$fv->field_id] = $fv->value_json;
+                            }
+                        }
+                        $exportTaskValues[(int)$task->id] = $vals;
+                    }
                     $flowChanges = ProjectTaskFlowChange::whereTaskId($task->id)->get();
                     $testTime = 0; // 测试时间
                     $taskStartTime = $task->start_at ? Carbon::parse($task->start_at)->timestamp : Carbon::parse($task->created_at)->timestamp;
@@ -1907,8 +1927,9 @@ class ProjectController extends AbstractController
                         $datas[$task->ownerid] = [
                             'index' => 1,
                             'nickname' => Base::filterEmoji(User::userid2nickname($task->ownerid)),
-                            'styles' => ["A1:Q1" => ["font" => ["bold" => true]]],
+                            'styles' => [],
                             'data' => [],
+                            'meta' => [],
                         ];
                     }
                     $datas[$task->ownerid]['index']++;
@@ -1917,6 +1938,11 @@ class ProjectController extends AbstractController
                     } elseif ($statusText === '已完成' && $task->end_at && Carbon::parse($task->complete_at)->gt($task->end_at)) {
                         $datas[$task->ownerid]['styles']["Q{$datas[$task->ownerid]['index']}"] = ["font" => ["color" => ["rgb" => "436FF6"]]];  // 已完成超期
                     }
+                    $datas[$task->ownerid]['meta'][] = [
+                        'task_id' => (int)$task->id,
+                        'project_id' => (int)$task->project_id,
+                        'parent_id' => (int)$task->parent_id,
+                    ];
                     $datas[$task->ownerid]['data'][] = [
                         $task->id,
                         $task->parent_id ?: '-',
@@ -1951,14 +1977,36 @@ class ProjectController extends AbstractController
                 ], $botUser->userid, true, false, true);
                 return;
             }
+            // 追加自定义字段列
+            $exportContext = ProjectFieldService::buildExportContext(array_keys($exportProjectIds), $exportTaskValues);
+            if (count($exportContext['headings']) > 0) {
+                $headings = array_merge($headings, $exportContext['headings']);
+            }
+            $headerRange = 'A1:' . ProjectFieldService::excelColumnLetter(count($headings)) . '1';
+            $translateFn = fn(string $text): string => $doo->translate($text);
             //
             $sheets = [];
             foreach ($userid as $ownerid) {
                 $data = $datas[$ownerid] ?? [
                     'nickname' => Base::filterEmoji(User::userid2nickname($ownerid)),
-                    'styles' => ["A1:Q1" => ["font" => ["bold" => true]]],
+                    'styles' => [],
                     'data' => [],
+                    'meta' => [],
                 ];
+                $data['styles'] = array_merge([$headerRange => ["font" => ["bold" => true]]], $data['styles']);
+                if (count($exportContext['columns']) > 0 && !empty($data['data'])) {
+                    foreach ($data['data'] as $idx => $row) {
+                        $meta = $data['meta'][$idx] ?? ['task_id' => 0, 'project_id' => 0, 'parent_id' => 0];
+                        $extraCells = ProjectFieldService::formatExportCells(
+                            $meta['project_id'],
+                            $meta['parent_id'],
+                            $exportTaskValues[$meta['task_id']] ?? [],
+                            $exportContext,
+                            $translateFn
+                        );
+                        $data['data'][$idx] = array_merge($row, $extraCells);
+                    }
+                }
                 $title = (count($sheets) + 1) . "." . ($data['nickname'] ?: $ownerid);
                 $sheets[] = BillExport::create()->setTitle($title)->setHeadings($headings)->setData($data['data'])->setStyles($data['styles']);
             }
@@ -2075,14 +2123,34 @@ class ProjectController extends AbstractController
                 'style' => 'font-weight: bold;padding-bottom: 4px;',
             ];
             //
-            ProjectTask::with(['taskTag'])
+            $overdueProjectIds = [];
+            $overdueTaskValues = [];
+            $overdueMeta = [];
+            ProjectTask::with(['taskTag', 'taskFieldValues'])
                 ->whereNull('complete_at')
                 ->whereNotNull('end_at')
                 ->where('end_at', '<=', Carbon::now())
                 ->orderBy('end_at')
-                ->chunk(100, function ($tasks) use ($doo, &$data) {
+                ->chunk(100, function ($tasks) use ($doo, &$data, &$overdueProjectIds, &$overdueTaskValues, &$overdueMeta) {
                     /** @var ProjectTask $task */
                     foreach ($tasks as $task) {
+                        if ((int)$task->project_id > 0) {
+                            $overdueProjectIds[(int)$task->project_id] = true;
+                        }
+                        if ((int)$task->parent_id === 0 && !isset($overdueTaskValues[(int)$task->id])) {
+                            $vals = [];
+                            foreach ($task->taskFieldValues as $fv) {
+                                if ($fv->value_json !== null) {
+                                    $vals[(int)$fv->field_id] = $fv->value_json;
+                                }
+                            }
+                            $overdueTaskValues[(int)$task->id] = $vals;
+                        }
+                        $overdueMeta[] = [
+                            'task_id' => (int)$task->id,
+                            'project_id' => (int)$task->project_id,
+                            'parent_id' => (int)$task->parent_id,
+                        ];
                         $taskStartTime = Carbon::parse($task->start_at ?: $task->created_at)->timestamp;
                         $totalTime = time() - $taskStartTime; //开发测试总用时
                         $planTime = '-';//任务计划用时
@@ -2130,10 +2198,26 @@ class ProjectController extends AbstractController
                 ], $botUser->userid, true, false, true);
                 return;
             }
+            $overdueContext = ProjectFieldService::buildExportContext(array_keys($overdueProjectIds), $overdueTaskValues);
+            if (count($overdueContext['headings']) > 0) {
+                $headings = array_merge($headings, $overdueContext['headings']);
+                $translateFn = fn(string $text): string => $doo->translate($text);
+                foreach ($data as $idx => $row) {
+                    $meta = $overdueMeta[$idx] ?? ['task_id' => 0, 'project_id' => 0, 'parent_id' => 0];
+                    $data[$idx] = array_merge($row, ProjectFieldService::formatExportCells(
+                        $meta['project_id'],
+                        $meta['parent_id'],
+                        $overdueTaskValues[$meta['task_id']] ?? [],
+                        $overdueContext,
+                        $translateFn
+                    ));
+                }
+            }
+            $overdueHeaderRange = 'A1:' . ProjectFieldService::excelColumnLetter(count($headings)) . '1';
             //
             $title = $doo->translate('超期任务');
             $sheets = [
-                BillExport::create()->setTitle($title)->setHeadings($headings)->setData($data)->setStyles(["A1:J1" => ["font" => ["bold" => true]]])
+                BillExport::create()->setTitle($title)->setHeadings($headings)->setData($data)->setStyles([$overdueHeaderRange => ["font" => ["bold" => true]]])
             ];
             //
             $fileName = $title . '_' . Timer::time() . '.xls';
@@ -2266,6 +2350,8 @@ class ProjectController extends AbstractController
         $data['column_name'] = $task->projectColumn?->name;
         $data['department_readonly'] = UserDepartment::isDepartmentReadonlyProject($departmentView, intval($task->project_id));
         $data['visibility_appointor'] = $task->visibility == 1 ? [0] : ProjectTaskVisibilityUser::whereTaskId($task_id)->pluck('userid');
+        $customFields = ProjectFieldService::formatTaskCustomFields($task);
+        $data['custom_fields'] = count($customFields) > 0 ? $customFields : (object)[];
         return Base::retSuccess('success', $data);
     }
 
@@ -3022,6 +3108,10 @@ class ProjectController extends AbstractController
         // 更新任务
         $updateMarking = [];
         $task->updateTask($param, $updateMarking);
+        // 同步支持通过 task/update 直接更新自定义字段（供 AI 工具 / 开放接口使用）
+        if (Arr::exists($param, 'custom_fields') && is_array($param['custom_fields']) && (int)$task->parent_id === 0) {
+            ProjectFieldService::saveTaskValues(User::auth(), (int)$task->id, $param['custom_fields']);
+        }
         //
         $data = ProjectTask::oneTask($task->id)->toArray();
         $data['update_marking'] = $updateMarking ?: json_decode('{}');
@@ -3411,6 +3501,8 @@ class ProjectController extends AbstractController
         $owner = Request::input('owner', []);
         $assist = Request::input('assist', []);
         $completed = Request::exists('completed') ? (bool)Request::input('completed') : null;
+        $custom_fields = Request::input('custom_fields', []);
+        $custom_fields = is_array($custom_fields) ? $custom_fields : [];
         //
         $task = ProjectTask::userTask($task_id);
         //
@@ -3437,13 +3529,16 @@ class ProjectController extends AbstractController
             }
         }
         //
-        $task->moveTask($project_id, $column_id, $flow_item_id, $owner, $assist, $completed);
+        $task->moveTask($project_id, $column_id, $flow_item_id, $owner, $assist, $completed, $custom_fields);
         //
         $data = [];
-        $mainTask = ProjectTask::userTask($task_id)?->toArray();
-        if ($mainTask) {
+        $mainTaskModel = ProjectTask::userTask($task_id);
+        $mainTask = $mainTaskModel?->toArray();
+        if ($mainTask && $mainTaskModel) {
             $mainTask['column_name'] = ProjectColumn::whereId($mainTask['column_id'])->value('name');
             $mainTask['project_name'] = Project::whereId($mainTask['project_id'])->value('name');
+            $cf = ProjectFieldService::formatTaskCustomFields($mainTaskModel);
+            $mainTask['custom_fields'] = count($cf) > 0 ? $cf : (object)[];
             $data[] = $mainTask;
             //
             $subTasks = ProjectTask::whereParentId($task_id)->get();
@@ -3483,7 +3578,7 @@ class ProjectController extends AbstractController
      */
     public function task__copy()
     {
-        User::auth();
+        $user = User::auth();
         //
         $task_id = intval(Request::input('task_id'));
         $project_id = intval(Request::input('project_id'));
@@ -3492,6 +3587,8 @@ class ProjectController extends AbstractController
         $owner = Request::input('owner', []);
         $assist = Request::input('assist', []);
         $completed = Request::exists('completed') ? (bool)Request::input('completed') : null;
+        $custom_fields = Request::input('custom_fields', []);
+        $custom_fields = is_array($custom_fields) ? $custom_fields : [];
         //
         $task = ProjectTask::userTask($task_id);
         //
@@ -3535,9 +3632,9 @@ class ProjectController extends AbstractController
         $owner = array_values(array_intersect($owner, $projectUserIds));
         $assist = array_values(array_diff(array_intersect($assist, $projectUserIds), $owner));
         //
-        $newTask = AbstractModel::transaction(function () use ($task, $project, $column, $flowItem, $owner, $assist, $completed) {
+        $newTask = AbstractModel::transaction(function () use ($task, $project, $column, $flowItem, $owner, $assist, $completed, $custom_fields, $user) {
             /** @var ProjectTask $task */
-            $copy = $task->copyTask();
+            $copy = $task->copyTask(false);
             $copy->project_id = $project->id;
             $copy->column_id = $column->id;
             $copy->sort = intval(ProjectTask::whereColumnId($column->id)->orderByDesc('sort')->value('sort')) + 1;
@@ -3574,6 +3671,9 @@ class ProjectController extends AbstractController
             }
             $updateMarking = [];
             $copy->updateTask($updateData, $updateMarking);
+            if ((int)$copy->parent_id === 0) {
+                ProjectFieldService::copyForTask($task, $copy, (int)$project->id, $custom_fields, (int)$user->userid);
+            }
             $copy->addLog('复制{任务}', [
                 'copy_from' => $task->id,
             ]);
@@ -3945,6 +4045,7 @@ class ProjectController extends AbstractController
                     'name' => $tpl->name,
                     'title' => $tpl->title,
                     'content' => $tpl->content,
+                    'custom_fields' => $tpl->custom_fields ?: null,
                     'sort' => $tpl->sort,
                     'is_default' => $tpl->is_default,
                     'userid' => $tpl->userid,
@@ -4012,6 +4113,7 @@ class ProjectController extends AbstractController
                     'name' => $tpl->name,
                     'title' => $tpl->title,
                     'content' => $tpl->content,
+                    'custom_fields' => $tpl->custom_fields ?: null,
                     'use_count' => $tpl->use_count,
                     'userid' => $tpl->userid,
                     'user_name' => $tpl->user->nickname ?? '',
@@ -4059,10 +4161,11 @@ class ProjectController extends AbstractController
         $name = trim(Request::input('name', ''));
         $title = trim(Request::input('title', ''));
         $content = trim(Request::input('content', ''));
+        $customFields = ProjectFieldService::normalizeTemplateCustomFields($projectId, Request::input('custom_fields'));
         if (empty($name)) {
             return Base::retError('请输入模板名称');
         }
-        if (empty($title) && empty($content)) {
+        if (empty($title) && empty($content) && empty($customFields)) {
             return Base::retError('请输入任务标题或内容');
         }
         $data = [
@@ -4070,6 +4173,7 @@ class ProjectController extends AbstractController
             'name' => $name,
             'title' => $title,
             'content' => $content,
+            'custom_fields' => $customFields,
             'userid' => $user->userid
         ];
         if ($id > 0) {

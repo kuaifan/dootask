@@ -9,6 +9,9 @@ import {CircleAlert, CircleCheck} from 'lucide-vue-next'
 import {ApiError} from '@/api/client'
 import type {DootaskLinkType} from '@/app/dootask-link'
 import {$L} from '@/i18n'
+import {formatFieldText, formatNumberValue} from '@/project/fields/format'
+import {useProjectFieldStore} from '@/project/fields/store'
+import type {ProjectField} from '@/project/fields/types'
 import {runCommand} from '@/shell/commands'
 import {addTask} from '@/task/actions'
 import {useTaskStore} from '@/task/store'
@@ -35,17 +38,83 @@ interface Row {
     owner?: number[]
     start_at?: string
     end_at?: string
+    custom_fields?: Record<string, unknown>
     checked: boolean
     error: string
 }
 
 const store = useTaskStore()
+const fieldStore = useProjectFieldStore()
 const rows = ref<Row[]>([])
 const submitting = ref(false)
 
 watch(() => data.items, items => {
     rows.value = (items ?? []).map(item => ({...item, name: item.name ?? '', checked: true, error: ''}))
+    const hasCustomFields = rows.value.some(row => row.custom_fields && Object.keys(row.custom_fields).length > 0)
+    if (hasCustomFields && data.project_id && data.project_id > 0) {
+        void fieldStore.load(data.project_id).catch(() => {})
+    }
 }, {immediate: true})
+
+const projectFields = computed<ProjectField[]>(() => data.project_id ? fieldStore.fieldsOf(data.project_id) : [])
+
+function matchProjectField(key: string): ProjectField | undefined {
+    const trimmed = key.trim()
+    if (!trimmed) {
+        return undefined
+    }
+    const lower = trimmed.toLowerCase()
+    return projectFields.value.find(field => String(field.id) === trimmed || field.name.trim().toLowerCase() === lower)
+}
+
+function formatCustomFieldValue(field: ProjectField | undefined, value: unknown): string {
+    if (typeof value === 'boolean') {
+        return value ? $L('是') : $L('否')
+    }
+    if (field) {
+        if (field.type === 'number') {
+            return formatNumberValue(field, value)
+        }
+        if (field.type === 'select' || field.type === 'multi_select') {
+            const items = Array.isArray(value) ? value : [value]
+            const options = field.config?.options ?? []
+            return items
+                .map(item => {
+                    const str = String(item)
+                    return options.find(opt => opt.id === str)?.label ?? str
+                })
+                .filter(Boolean)
+                .join('、')
+        }
+        const formatted = formatFieldText(field, value)
+        if (formatted) {
+            return formatted
+        }
+    }
+    if (Array.isArray(value)) {
+        return value.map(item => String(item)).filter(Boolean).join('、')
+    }
+    return String(value)
+}
+
+function customFieldEntries(cf?: Record<string, unknown>): {label: string, value: string}[] {
+    if (!cf || typeof cf !== 'object') {
+        return []
+    }
+    const entries: {label: string, value: string}[] = []
+    for (const [rawKey, rawVal] of Object.entries(cf)) {
+        if (rawVal === null || rawVal === undefined || rawVal === '' || (Array.isArray(rawVal) && rawVal.length === 0)) {
+            continue
+        }
+        const field = matchProjectField(rawKey)
+        const value = formatCustomFieldValue(field, rawVal)
+        if (!value) {
+            continue
+        }
+        entries.push({label: field?.name || rawKey, value})
+    }
+    return entries
+}
 
 const status = computed(() => state?.status ?? '')
 const editable = computed(() => canAct && !status.value)
@@ -140,14 +209,30 @@ async function create() {
         </template>
         <template v-else>
             <ul>
-                <li v-for="(row, index) in rows" :key="index" class="flex min-h-8 items-center gap-2" :class="!row.checked && editable && 'opacity-60'">
-                    <template v-if="editable">
-                        <DooCheckbox v-model="row.checked" :disabled="submitting" />
-                        <DooInput v-model="row.name" size="small" class="min-w-0 flex-1" :disabled="submitting || !row.checked" :maxlength="255" />
-                    </template>
-                    <span v-else class="min-w-0 flex-1 truncate">{{ row.name }}</span>
-                    <span v-if="row.end_at" class="shrink-0 text-xs text-text-3 tabular-nums">{{ formatTime(row.end_at) }}</span>
-                    <DooIcon v-if="row.error" :icon="CircleAlert" solid class="shrink-0 text-danger" :title="row.error" />
+                <li v-for="(row, index) in rows" :key="index" class="py-0.5" :class="!row.checked && editable && 'opacity-60'">
+                    <div class="flex min-h-8 items-center gap-2">
+                        <template v-if="editable">
+                            <DooCheckbox v-model="row.checked" :disabled="submitting" />
+                            <DooInput v-model="row.name" size="small" class="min-w-0 flex-1" :disabled="submitting || !row.checked" :maxlength="255" />
+                        </template>
+                        <span v-else class="min-w-0 flex-1 truncate">{{ row.name }}</span>
+                        <span v-if="row.end_at" class="shrink-0 text-xs text-text-3 tabular-nums">{{ formatTime(row.end_at) }}</span>
+                        <DooIcon v-if="row.error" :icon="CircleAlert" solid class="shrink-0 text-danger" :title="row.error" />
+                    </div>
+                    <div
+                        v-if="customFieldEntries(row.custom_fields).length > 0"
+                        class="mt-0.5 flex flex-wrap gap-1"
+                        :class="editable && 'pl-6'"
+                    >
+                        <span
+                            v-for="entry in customFieldEntries(row.custom_fields)"
+                            :key="entry.label"
+                            class="inline-flex max-w-full items-center gap-1 rounded bg-fill px-1.5 py-0.5 text-xs text-text-2"
+                        >
+                            <span class="shrink-0 text-text-3">{{ entry.label }}:</span>
+                            <span class="truncate">{{ entry.value }}</span>
+                        </span>
+                    </div>
                 </li>
             </ul>
             <div class="mt-2 flex items-center justify-end gap-2">

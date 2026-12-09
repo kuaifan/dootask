@@ -5,6 +5,7 @@
 import {computed, inject, type ComputedRef} from 'vue'
 import {useTaskStore} from '@/task/store'
 import {useUserStore} from '@/user/store'
+import {useProjectFieldStore} from '../fields/store'
 import {PROJECT_PANEL} from './context'
 import type {TableGroupInput, TableSort} from './table-groups'
 
@@ -13,6 +14,7 @@ const DEFAULT_SORT: TableSort = {field: 'end_at', type: 'desc'}
 export function useTableGroupInput(sort: () => TableSort = () => DEFAULT_SORT): ComputedRef<TableGroupInput> {
     const panel = inject(PROJECT_PANEL)!
     const taskStore = useTaskStore()
+    const fieldStore = useProjectFieldStore()
     const user = useUserStore()
     return computed(() => ({
         tasks: panel.tasks.value,
@@ -22,5 +24,6 @@ export function useTableGroupInput(sort: () => TableSort = () => DEFAULT_SORT): 
         matches: panel.matches,
         now: taskStore.now,
         sort: sort(),
+        customFields: fieldStore.tableFields(panel.project.value.id),
     }))
 }

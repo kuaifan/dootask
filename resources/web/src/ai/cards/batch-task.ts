@@ -19,5 +19,8 @@ export function batchTask(data: BatchPreviewData, item: BatchItem, name: string)
     if (item.end_at) {
         task.times = [item.start_at || serverNow().format('YYYY-MM-DD HH:mm'), item.end_at]
     }
+    if (item.custom_fields && typeof item.custom_fields === 'object' && Object.keys(item.custom_fields).length > 0) {
+        task.custom_fields = item.custom_fields
+    }
     return task
 }

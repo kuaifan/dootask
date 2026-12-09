@@ -21,6 +21,7 @@ use App\Module\AiEmployee\EmployeeService;
 use App\Module\AiEmployee\Usage;
 use App\Module\Apps;
 use App\Module\Base;
+use App\Module\ProjectField\ProjectFieldService;
 use Cache;
 use Carbon\Carbon;
 use League\CommonMark\CommonMarkConverter;
@@ -321,6 +322,7 @@ class TaskWork
                 'name' => (string)$task->name,
                 'project_id' => $task->project_id,
                 'project' => (string)Project::whereId($task->project_id)->value('name'),
+                'custom_fields' => ProjectFieldService::buildReadableSummaryForTask($task),
                 'round' => $row->round,
                 'mode' => $mode,
                 'text' => $text,

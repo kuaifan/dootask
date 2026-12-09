@@ -17,6 +17,9 @@ import type {FormRules} from '@/ui/form'
 import {toast} from '@/ui/toast'
 import {useTouch} from '@/ui/viewport'
 import type {TaskTemplate} from '../templates'
+import FieldValueInput from '../fields/FieldValueInput.vue'
+import {isFieldValueEmpty} from '../fields/format'
+import {useProjectFieldStore} from '../fields/store'
 import {templateExamples, type TemplateExample} from './examples'
 import {saveTemplate, type TemplateDraft} from './manage'
 
@@ -29,15 +32,19 @@ const emit = defineEmits<{
 }>()
 
 const touch = useTouch()
+const fieldStore = useProjectFieldStore()
 const form = useTemplateRef<InstanceType<typeof DooForm>>('form')
 const nameInput = useTemplateRef<InstanceType<typeof DooInput>>('nameInput')
 
 const visible = ref(false)
 const loading = ref(false)
 const data = reactive<TemplateDraft>({project_id: 0, name: '', title: '', content: ''})
+const customValues = reactive<Record<number, unknown>>({})
 const examplesShow = ref(false)
 const multiple = ref(false)
 const picked = ref<TemplateExample[]>([])
+
+const projectFields = computed(() => fieldStore.fieldsOf(projectId).filter(item => item.enabled))
 
 const examples = templateExamples(languageName)
 
@@ -49,6 +56,21 @@ const saveText = computed(() => multiple.value && picked.value.length > 0 ? `${$
 
 function open(template?: TaskTemplate) {
     Object.assign(data, {id: template?.id, project_id: projectId, name: template?.name ?? '', title: template?.title ?? '', content: template?.content ?? ''})
+    for (const key of Object.keys(customValues)) {
+        delete customValues[Number(key)]
+    }
+    const rawCustom = template?.custom_fields
+    if (rawCustom && typeof rawCustom === 'object') {
+        for (const [k, v] of Object.entries(rawCustom)) {
+            const id = Number(k)
+            if (id > 0) {
+                customValues[id] = Array.isArray(v) ? [...v] : v
+            }
+        }
+    }
+    if (projectId > 0) {
+        void fieldStore.load(projectId)
+    }
     examplesShow.value = false
     multiple.value = false
     picked.value = []
@@ -57,6 +79,17 @@ function open(template?: TaskTemplate) {
     if (!touch.value) {
         void nextTick(() => nameInput.value?.focus())
     }
+}
+
+function collectCustomFields(): Record<string, unknown> | null {
+    const out: Record<string, unknown> = {}
+    for (const field of projectFields.value) {
+        const val = customValues[field.id]
+        if (!isFieldValueEmpty(field, val)) {
+            out[String(field.id)] = val
+        }
+    }
+    return Object.keys(out).length > 0 ? out : null
 }
 
 function useExample(item: TemplateExample) {
@@ -79,7 +112,7 @@ async function save() {
     }
     const drafts: TemplateDraft[] = multiple.value
         ? picked.value.map(item => ({project_id: projectId, name: item.name, title: item.title, content: item.content}))
-        : [{...data}]
+        : [{...data, custom_fields: collectCustomFields()}]
     loading.value = true
     try {
         const results = await Promise.all(drafts.map(saveTemplate))
@@ -108,6 +141,22 @@ defineExpose({open})
             <DooFormItem prop="content" :label="$L('任务内容')">
                 <DooInput v-model="data.content" type="textarea" :autosize="{minRows: 4, maxRows: 12}" :disabled="multiple" :placeholder="$L('请输入任务内容')" />
             </DooFormItem>
+            <template v-if="projectFields.length > 0 && !multiple">
+                <div class="mb-3 border-t border-divider/60 pt-3 text-[12px] font-medium text-text-3">{{ $L('自定义字段预设') }}</div>
+                <DooFormItem
+                    v-for="field in projectFields"
+                    :key="field.id"
+                    :label="field.name"
+                    class="mb-3!"
+                >
+                    <FieldValueInput
+                        v-model="customValues[field.id]"
+                        :field
+                        :project-id="projectId"
+                        size="small"
+                    />
+                </DooFormItem>
+            </template>
             <DooFormItem v-if="!data.id">
                 <div v-if="!examplesShow" class="-my-3 cursor-pointer text-primary" @click="examplesShow = true">{{ $L('使用示例模板') }}</div>
                 <ul v-else class="flex flex-wrap gap-2">

@@ -28,7 +28,7 @@ import {dropdownKey, MENU_AUTO_WIDTH, MENU_CLASS, menuMaxHeight, type DropdownEn
 import {useLayer} from './layer/stack'
 import {useDismissOnIframeFocus} from './iframe-dismiss'
 import {createLongPress} from './long-press'
-import {anchorReference, COLLISION_PADDING, hostZIndex, POINT_OFFSET, POPPER_OFFSET, pointReference, splitPlacement, type Placement, type PointTarget} from './popper'
+import {anchorReference, COLLISION_PADDING, freezableReference, hostZIndex, POINT_OFFSET, POPPER_OFFSET, pointReference, splitPlacement, type Placement, type PointTarget} from './popper'
 import {useNarrow} from './viewport'
 
 const HOVER_OPEN_DELAY = 100
@@ -73,19 +73,45 @@ const narrow = useNarrow()
 const reference = useTemplateRef<InstanceType<typeof MenuAnchor>>('reference')
 const pointAt = ref<PointTarget>()
 const pointAnchor = shallowRef<Element>()
+/** 关闭淡出期间冻结锚点矩形与菜单项，避免回调改动页面布局后触发浮层重定位闪跳 */
+const frozenRect = shallowRef<DOMRect | null>(null)
+const frozenItems = shallowRef<DropdownEntry[] | null>(null)
 const zIndex = ref(0)
 let pointerType = ''
 let hoverTimer: ReturnType<typeof setTimeout> | undefined
 const press = createLongPress(point => openAt(point))
 
 const position = computed(() => splitPlacement(placement))
-const contentReference = computed(() => {
+const pointBaseReference = computed(() => {
     const target = pointAt.value
     if (target instanceof Element && pointAnchor.value) {
         return anchorReference(target, pointAnchor.value, position.value.side)
     }
     return target ? pointReference(target) : undefined
 })
+const pointContentReference = computed(() => (
+    pointBaseReference.value ? freezableReference(pointBaseReference.value, () => frozenRect.value) : undefined
+))
+const contentReference = computed(() => {
+    if (pointContentReference.value) {
+        return pointContentReference.value
+    }
+    const frozen = frozenRect.value
+    return frozen ? {getBoundingClientRect: () => frozen} : undefined
+})
+
+function freezeForClose() {
+    if (!frozenRect.value) {
+        const el = pointBaseReference.value ?? (reference.value?.$el as Element | undefined)
+        const rect = el?.getBoundingClientRect()
+        if (rect && (rect.width || rect.height || rect.top || rect.left)) {
+            frozenRect.value = new DOMRect(rect.x, rect.y, rect.width, rect.height)
+        }
+    }
+    if (!frozenItems.value) {
+        frozenItems.value = props.items
+    }
+}
 // 在一个点（鼠标位置）弹出时贴得更近
 const sideOffset = computed(() => {
     const target = pointAt.value
@@ -103,6 +129,15 @@ watch(open, value => {
         zIndex.value = Math.max(layerZIndex.value, hostZIndex(reference.value?.$el as HTMLElement | undefined) + 1)
     }
 }, {immediate: true})
+
+watch(open, value => {
+    if (value) {
+        frozenRect.value = null
+        frozenItems.value = null
+    } else {
+        freezeForClose()
+    }
+}, {flush: 'sync'})
 
 function show() {
     clearTimeout(hoverTimer)
@@ -229,6 +264,8 @@ provide(dropdownKey, {
     select(item, event) {
         if (hideOnSelect) {
             clearTimeout(hoverTimer)
+            // 先于父级 @command 回调冻结定位，避免回调改动 DOM 把锚点顶移导致关闭动画瞬间跳位
+            freezeForClose()
         } else {
             event.preventDefault()
         }
@@ -289,7 +326,7 @@ defineExpose({
                 @pointerleave.capture="onContentPointerIdle"
             >
                 <slot name="header" />
-                <DooDropdownList :items="items" />
+                <DooDropdownList :items="frozenItems ?? items" />
             </MenuContent>
         </MenuPortal>
     </MenuRoot>

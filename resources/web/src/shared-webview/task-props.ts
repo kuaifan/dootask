@@ -5,6 +5,7 @@
  */
 import {get} from '@/api/client'
 import {languageName} from '@/i18n/language'
+import {useProjectFieldStore} from '@/project/fields/store'
 import {msToServerTime, serverTimeToMs} from '@/system/server-time'
 import {updateTask, type TaskUpdate} from '@/task/actions'
 import {groupConflicts, type ConflictTask} from '@/task/conflicts'
@@ -87,6 +88,19 @@ async function projectMembers(projectId: number) {
     return list.map(toNativeMember)
 }
 
+/** 全部成员（成员型自定义字段 scope='all' 用；最多拉前 5 页避免卡顿） */
+async function allMembers() {
+    const list: MemberSource[] = []
+    for (let page = 1; page <= 5; page++) {
+        const {data} = await get<MemberPage>('users/search', {page, pagesize: MEMBER_PAGE_SIZE})
+        list.push(...data.data ?? [])
+        if (!(data.current_page < data.last_page)) {
+            break
+        }
+    }
+    return list.map(toNativeMember)
+}
+
 export function taskPropsHandlers() {
     return {
         'task.tags': async ({id}: {id: unknown}) => (await loadProjectTags(cachedTask(id).project_id))
@@ -119,6 +133,15 @@ export function taskPropsHandlers() {
         },
         // projectId 不传为任务所在项目（移动、复制时传目标项目，新建任务只传 projectId）
         'task.members': ({id, projectId}: {id?: unknown, projectId?: unknown}) => projectMembers(Number(projectId) || cachedTask(id).project_id),
+        'task.allMembers': () => allMembers(),
+        'task.setCustomFields': async ({id, values}: {id: unknown, values: unknown}) => {
+            const task = cachedTask(id)
+            if (!values || typeof values !== 'object' || Array.isArray(values)) {
+                invalidParams()
+            }
+            const {msg} = await useProjectFieldStore().updateTaskFields(task.id, values as Record<string, unknown>)
+            return {msg}
+        },
         'task.setOwners': ({id, owners}: {id: unknown, owners: unknown}) => {
             const list = numbers(owners)
             return save({task_id: cachedTask(id).id, owner: list.length > 0 ? list : ''}, true)

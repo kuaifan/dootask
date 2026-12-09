@@ -29,6 +29,7 @@ const {step = 1, size = 'default', ...props} = defineProps<{
 const model = defineModel<number | null>({default: null})
 
 defineSlots<{
+    prepend?(): unknown
     append?(): unknown
 }>()
 
@@ -82,15 +83,19 @@ const TOUCH_STEP = 'flex aspect-square h-full shrink-0 cursor-pointer items-cent
         :disabled="disabled"
         :focus-on-change="!touch"
         disable-wheel-change
-        class="group/number inline-flex items-stretch align-middle"
+        class="group/number inline-flex h-(--input-height) items-stretch align-middle"
         :class="INPUT_SIZES[size]"
         @update:model-value="onUpdate"
     >
+        <span v-if="$slots.prepend" :class="[INPUT_ADDON, 'rounded-l-(--input-radius)']">
+            <slot name="prepend" />
+        </span>
         <div
             class="flex shrink-0 cursor-text items-center"
             :class="[
                 inputBoxClass({disabled, focused, error}),
                 touch ? 'w-[130px] px-0' : 'w-[100px] pr-0',
+                $slots.prepend && 'rounded-l-none',
                 $slots.append && 'rounded-r-none',
             ]"
             @mousedown="onBoxMousedown"

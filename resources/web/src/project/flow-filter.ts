@@ -7,14 +7,19 @@
 import {$L} from '@/i18n'
 import {flowTone} from '@/task/flow-tone'
 import type {Task} from '@/task/types'
+import {isFilterableField, matchesCustomFieldsFilter, taskFieldValue} from './fields/format'
+import type {ProjectField} from './fields/types'
 
 export interface FlowFilter {
     flows: number[]
     tags: string[]
     users: number[]
+    /** 自定义字段筛选：field_id -> 选中的选项 / 成员 / 'true'|'false' */
+    customFields?: Record<number, Array<string | number>>
 }
 
-export type FlowFilterKey = keyof FlowFilter
+export type CustomFieldFilterKey = `cf_${number}`
+export type FlowFilterKey = 'flows' | 'tags' | 'users' | CustomFieldFilterKey
 
 /** project/flow/list 返回的工作流 */
 export interface ProjectFlow {
@@ -49,14 +54,30 @@ const SEARCH_THRESHOLD = 10
 export const UNPLANNED = -1
 
 export function emptyFlowFilter(): FlowFilter {
-    return {flows: [], tags: [], users: []}
+    return {flows: [], tags: [], users: [], customFields: {}}
+}
+
+export function isCustomFieldKey(key: FlowFilterKey): key is CustomFieldFilterKey {
+    return key.startsWith('cf_')
+}
+
+export function customFieldIdOf(key: CustomFieldFilterKey): number {
+    return Number(key.slice(3))
+}
+
+export function selectedForGroup(filter: FlowFilter, key: FlowFilterKey): Array<string | number> {
+    if (isCustomFieldKey(key)) {
+        return filter.customFields?.[customFieldIdOf(key)] ?? []
+    }
+    return filter[key]
 }
 
 export function flowFilterCount(filter: FlowFilter): number {
-    return filter.flows.length + filter.tags.length + filter.users.length
+    const customCount = Object.values(filter.customFields ?? {}).reduce((sum, list) => sum + list.length, 0)
+    return filter.flows.length + filter.tags.length + filter.users.length + customCount
 }
 
-export function matchesFlowFilter(task: Task, filter: FlowFilter): boolean {
+export function matchesFlowFilter(task: Task, filter: FlowFilter, fields: ProjectField[] = []): boolean {
     const {flows, tags, users} = filter
     if (flows.length > 0 && !flows.includes(task.flow_item_id ?? 0) && !(flows.includes(UNPLANNED) && !task.start_at)) {
         return false
@@ -66,6 +87,11 @@ export function matchesFlowFilter(task: Task, filter: FlowFilter): boolean {
     }
     if (users.length > 0 && !(task.task_user ?? []).some(({userid, owner}) => owner && users.includes(userid))) {
         return false
+    }
+    if (filter.customFields && Object.keys(filter.customFields).length > 0) {
+        if (!matchesCustomFieldsFilter(task, fields, filter.customFields)) {
+            return false
+        }
     }
     return true
 }
@@ -81,6 +107,8 @@ export interface FilterSource {
     /** 显示已完成任务（不显示时负责人的任务数不算已完成的） */
     completedTask: boolean
     myId: number
+    /** 项目有效的自定义字段 */
+    fields?: ProjectField[]
 }
 
 export function buildFilterGroups(source: FilterSource): FilterGroup[] {
@@ -140,6 +168,70 @@ export function buildFilterGroups(source: FilterSource): FilterGroup[] {
         users.sort((a, b) => Number(b.userid === myId) - Number(a.userid === myId))
         groups.push({key: 'users', title: $L('负责人'), searchable: users.length > SEARCH_THRESHOLD, sections: [{title: '', items: users}]})
     }
+
+    // 自定义字段筛选分组（单选 / 多选 / 成员 / 复选框）
+    const mainTasks = tasks.filter(task => task.parent_id === 0)
+    for (const field of source.fields ?? []) {
+        if (!field.enabled || !isFilterableField(field)) {
+            continue
+        }
+        const key: CustomFieldFilterKey = `cf_${field.id}`
+        const picked = selected.customFields?.[field.id] ?? []
+        let items: FilterItem[] = []
+        if (field.type === 'select' || field.type === 'multi_select') {
+            items = (field.config?.options ?? []).map(opt => ({
+                value: opt.id,
+                label: opt.label,
+                dot: opt.color || '',
+                count: mainTasks.filter(task => {
+                    const val = taskFieldValue(task, field.id)
+                    return field.type === 'select' ? val === opt.id : Array.isArray(val) && val.includes(opt.id)
+                }).length,
+            }))
+        } else if (field.type === 'checkbox') {
+            items = [
+                {
+                    value: 'true',
+                    label: $L('是'),
+                    count: mainTasks.filter(task => taskFieldValue(task, field.id) === true).length,
+                },
+                {
+                    value: 'false',
+                    label: $L('否'),
+                    count: mainTasks.filter(task => taskFieldValue(task, field.id) !== true).length,
+                },
+            ]
+        } else if (field.type === 'user') {
+            const seen = new Set<number>()
+            for (const task of mainTasks) {
+                const val = taskFieldValue(task, field.id)
+                if (Array.isArray(val)) {
+                    for (const uid of val) {
+                        if (Number(uid) > 0) {
+                            seen.add(Number(uid))
+                        }
+                    }
+                }
+            }
+            for (const uid of picked) {
+                if (Number(uid) > 0) {
+                    seen.add(Number(uid))
+                }
+            }
+            items = [...seen].map(userid => ({
+                value: userid,
+                label: nickname(userid) ?? `#${userid}`,
+                userid,
+                count: mainTasks.filter(task => {
+                    const val = taskFieldValue(task, field.id)
+                    return Array.isArray(val) && val.map(Number).includes(userid)
+                }).length,
+            }))
+        }
+        if (items.length > 0) {
+            groups.push({key, title: field.name, searchable: false, sections: [{title: '', items}]})
+        }
+    }
     return groups
 }
 
@@ -164,29 +256,60 @@ export interface FilterTrigger {
 }
 
 /** 筛选按钮：未筛选「全部 (N)」，只选了一项显示这一项，多项显示「状态·2 / 标签·1 (N)」 */
-export function filterTrigger(groups: FilterGroup[], selected: FlowFilter, tasks: Task[]): FilterTrigger {
+export function filterTrigger(groups: FilterGroup[], selected: FlowFilter, tasks: Task[], fields: ProjectField[] = []): FilterTrigger {
     const total = flowFilterCount(selected)
     if (total === 0) {
         return {title: `${$L('全部')} (${tasks.length})`, active: false}
     }
     if (total === 1) {
-        const group = groups.find(({key}) => selected[key].length > 0)
-        const item = group?.sections.flatMap(({items}) => items).find(({value}) => value === selected[group.key][0])
+        const group = groups.find(({key}) => selectedForGroup(selected, key).length > 0)
+        const firstVal = group ? selectedForGroup(selected, group.key)[0] : undefined
+        const item = group?.sections.flatMap(({items}) => items).find(({value}) => value === firstVal)
         if (item) {
             const title = `${item.label} (${item.count})`
             return item.status ? {title, active: false, status: item.status, tone: item.tone} : {title, active: true, dot: item.dot}
         }
     }
-    const parts = groups.filter(({key}) => selected[key].length > 0).map(({key, title}) => `${title}·${selected[key].length}`)
-    const count = tasks.filter(task => matchesFlowFilter(task, selected)).length
+    const parts = groups
+        .filter(({key}) => selectedForGroup(selected, key).length > 0)
+        .map(({key, title}) => `${title}·${selectedForGroup(selected, key).length}`)
+    const count = tasks.filter(task => matchesFlowFilter(task, selected, fields)).length
     return {title: `${parts.join(' / ')} (${count})`, active: true}
 }
 
 /** 勾选 / 取消一项 */
 export function toggleFilter(filter: FlowFilter, key: FlowFilterKey, value: number | string, checked: boolean): FlowFilter {
+    if (isCustomFieldKey(key)) {
+        const fieldId = customFieldIdOf(key)
+        const current = filter.customFields?.[fieldId] ?? []
+        const next = current.filter(item => item !== value)
+        if (checked) {
+            next.push(value)
+        }
+        const customFields = {...(filter.customFields ?? {})}
+        if (next.length > 0) {
+            customFields[fieldId] = next
+        } else {
+            delete customFields[fieldId]
+        }
+        return {...filter, customFields}
+    }
     const values = (filter[key] as Array<number | string>).filter(item => item !== value)
     if (checked) {
         values.push(value)
     }
     return {...filter, [key]: values}
+}
+
+/** 清除某个分组（不传 key 时清空全部） */
+export function clearFilterGroup(filter: FlowFilter, key?: FlowFilterKey): FlowFilter {
+    if (!key) {
+        return emptyFlowFilter()
+    }
+    if (isCustomFieldKey(key)) {
+        const customFields = {...(filter.customFields ?? {})}
+        delete customFields[customFieldIdOf(key)]
+        return {...filter, customFields}
+    }
+    return {...filter, [key]: []}
 }

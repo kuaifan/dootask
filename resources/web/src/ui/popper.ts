@@ -34,11 +34,23 @@ export function pointReference(target: PointTarget): ReferenceElement {
 export function anchorReference(reference: Element, anchor: Element, side: Side): ReferenceElement {
     const vertical = side === 'top' || side === 'bottom'
     return {
+        contextElement: reference,
         getBoundingClientRect: () => {
             const r = reference.getBoundingClientRect()
             const a = anchor.getBoundingClientRect()
             return vertical ? new DOMRect(r.x, a.y, r.width, a.height) : new DOMRect(a.x, r.y, a.width, r.height)
         },
+    }
+}
+
+/**
+ * 包装定位锚点：当 getFrozen() 返回非空 DOMRect 时锁定坐标（用于菜单关闭淡出期间避免锚点移动导致位置闪跳）
+ */
+export function freezableReference(base: ReferenceElement, getFrozen: () => DOMRect | null): ReferenceElement {
+    const contextElement = base instanceof Element ? base : base.contextElement
+    return {
+        ...(contextElement ? {contextElement} : {}),
+        getBoundingClientRect: () => getFrozen() ?? base.getBoundingClientRect(),
     }
 }
 

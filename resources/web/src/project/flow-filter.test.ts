@@ -1,7 +1,8 @@
 /* eslint-disable local/no-hardcoded-color -- 测的就是自定义色值 */
 import {describe, expect, it} from 'vitest'
 import type {Task} from '@/task/types'
-import {buildFilterGroups, emptyFlowFilter, filterTrigger, flowFilterCount, matchesFlowFilter, searchGroup, toggleFilter, UNPLANNED, type FilterSource, type ProjectFlow} from './flow-filter'
+import {buildFilterGroups, clearFilterGroup, emptyFlowFilter, filterTrigger, flowFilterCount, matchesFlowFilter, searchGroup, toggleFilter, UNPLANNED, type FilterSource, type ProjectFlow} from './flow-filter'
+import type {ProjectField} from './fields/types'
 
 function task(patch: Partial<Task> & {id: number}): Task {
     return {parent_id: 0, project_id: 1, column_id: 1, name: `任务${patch.id}`, ...patch}
@@ -83,5 +84,38 @@ describe('toggleFilter', () => {
         const filter = toggleFilter(emptyFlowFilter(), 'flows', 11, true)
         expect(filter.flows).toEqual([11])
         expect(flowFilterCount(toggleFilter(filter, 'flows', 11, false))).toBe(0)
+    })
+
+    it('支持自定义字段分组筛选与清除', () => {
+        const field: ProjectField = {
+            id: 50,
+            project_id: 1,
+            scope: 'project',
+            name: '需求类型',
+            type: 'select',
+            config: {options: [{id: 'bug', label: '缺陷', color: '#ff0000'}, {id: 'feat', label: '需求'}]},
+            default_value: null,
+            is_required: false,
+            show_in_card: false,
+            show_in_table: true,
+            sort: 1,
+            userid: 1,
+            enabled: true,
+            readonly: false,
+        }
+        const cfTasks = [
+            task({id: 10, custom_fields: {50: 'bug'}}),
+            task({id: 11, custom_fields: {50: 'feat'}}),
+        ]
+        const groups = buildFilterGroups(source({tasks: cfTasks, fields: [field]}))
+        const cfGroup = groups.find(g => g.key === 'cf_50')
+        expect(cfGroup?.title).toBe('需求类型')
+        expect(cfGroup?.sections[0]?.items.map(i => [i.value, i.count])).toEqual([['bug', 1], ['feat', 1]])
+
+        const picked = toggleFilter(emptyFlowFilter(), 'cf_50', 'bug', true)
+        expect(flowFilterCount(picked)).toBe(1)
+        expect(cfTasks.filter(item => matchesFlowFilter(item, picked, [field])).map(item => item.id)).toEqual([10])
+        expect(filterTrigger(groups, picked, cfTasks, [field])).toMatchObject({title: '缺陷 (1)', active: true, dot: '#ff0000'})
+        expect(flowFilterCount(clearFilterGroup(picked, 'cf_50'))).toBe(0)
     })
 })
