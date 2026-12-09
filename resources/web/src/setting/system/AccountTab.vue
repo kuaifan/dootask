@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 系统设置 · 帐号与安全：注册方式与邀请码、注册身份（临时帐号别名）、登录验证码、密码策略
+ * 系统设置 · 帐号与安全：注册方式与邀请码、注册身份（临时帐号别名）、登录验证码、密码策略、传输加密
  */
 import {$L} from '@/i18n'
 import FormTip from './FormTip.vue'
@@ -68,6 +68,16 @@ const TEMP_LIMITS = [
                 </DooRadioGroup>
                 <FormTip v-if="form.password_policy === 'simple'">{{ $L('简单：大于或等于6个字符。') }}</FormTip>
                 <FormTip v-else>{{ $L('复杂：大于或等于6个字符，包含数字、字母大小写或者特殊字符。') }}</FormTip>
+            </div>
+        </DooFormItem>
+        <DooFormItem :label="$L('传输加密')">
+            <div class="w-full">
+                <DooRadioGroup v-model="form.e2e_message">
+                    <DooRadio value="open">{{ $L('开启') }}</DooRadio>
+                    <DooRadio value="close">{{ $L('关闭') }}</DooRadio>
+                </DooRadioGroup>
+                <FormTip v-if="form.e2e_message === 'open'">{{ $L('开启：客户端与服务端之间的全部接口与实时推送将加密传输（不依赖 HTTPS）。') }}</FormTip>
+                <FormTip v-else>{{ $L('关闭：数据按明文传输，建议部署 HTTPS 保护链路安全。') }}</FormTip>
             </div>
         </DooFormItem>
     </DooForm>

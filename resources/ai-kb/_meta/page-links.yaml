@@ -89,8 +89,8 @@ links:
 
   setting_system:
     title: 系统设置
-    aliases: [系统设置, 后台设置, 全局设置, 消息相关, 端到端加密]
-    description: 系统设置主页（含消息相关、端到端加密等，仅管理员）
+    aliases: [系统设置, 后台设置, 全局设置, 帐号与安全, 消息相关, 传输加密, 端到端加密]
+    description: 系统设置主页（含帐号与安全、传输加密、消息相关等，仅管理员）
 
   setting_device:
     title: 登录设备

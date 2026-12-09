@@ -8,10 +8,10 @@ use App\Models\User;
 use App\Models\WebSocket;
 use App\Module\Base;
 use App\Module\Doo;
+use App\Module\E2E;
 use App\Module\Table\OnlineData;
 use App\Tasks\PushTask;
 use Cache;
-use Carbon\Carbon;
 use Hhxsv5\LaravelS\Swoole\Task\Task;
 use Hhxsv5\LaravelS\Swoole\WebSocketHandlerInterface;
 use Swoole\Http\Request;
@@ -41,7 +41,7 @@ class WebSocketService implements WebSocketHandlerInterface
     {
         $fd = $request->fd;
         $get = Base::newTrim($request->get);
-        Cache::forget("User::encrypt:" . $fd);
+        E2E::unbindWs($fd);
         switch ($get['action']) {
             /**
              * 网页访问
@@ -105,6 +105,8 @@ class WebSocketService implements WebSocketHandlerInterface
 
             // 握手信息
             case 'handshake':
+                // 续期加密绑定
+                E2E::refreshWs($frame->fd);
                 // 更新 PC 端活跃时间
                 $row = WebSocket::whereFd($frame->fd)->first();
                 if ($row && Base::isPc($row->platform)) {
@@ -131,10 +133,12 @@ class WebSocketService implements WebSocketHandlerInterface
 
             // 加密参数
             case 'encrypt':
-                if ($data['type'] === 'pgp') {
-                    $data['key'] = Doo::pgpPublicFormat($data['key']);
+                $sid = trim((string)($data['sid'] ?? ''));
+                if ($sid === '') {
+                    E2E::unbindWs($frame->fd);
+                } elseif (!E2E::bindWs($frame->fd, $sid)) {
+                    $server->push($frame->fd, Base::array2json(['type' => 'e2e_reset']));
                 }
-                Cache::put("User::encrypt:" . $frame->fd, Base::array2json($data), Carbon::now()->addDay());
                 return;
 
             // AI 助手页面操作结果回包（由 assistant/operation/dispatch 派发，前端执行后回传）
@@ -174,6 +178,7 @@ class WebSocketService implements WebSocketHandlerInterface
      */
     public function onClose(Server $server, $fd, $reactorId)
     {
+        E2E::unbindWs($fd);
         $this->userOff($fd);
     }
 

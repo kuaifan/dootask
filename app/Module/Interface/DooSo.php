@@ -5,7 +5,6 @@ namespace App\Module\Interface;
 use App\Exceptions\ApiException;
 use App\Module\Base;
 use App\Models\User;
-use Cache;
 use Carbon\Carbon;
 use DB;
 use FFI;
@@ -37,9 +36,6 @@ class DooSo
                 char* macs();
                 char* dooSN();
                 char* version();
-                char* pgpGenerateKeyPair(char* name, char* email, char* passphrase);
-                char* pgpEncrypt(char* plainText, char* publicKey);
-                char* pgpDecrypt(char* cipherText, char* privateKey, char* passphrase);
             EOF, "/usr/lib/doo/doo.so");
         $this->so->initialize("/var/www", self::validToken($token), $language);
         return $this->so;
@@ -316,117 +312,5 @@ class DooSo
     public function dooVersion(): string
     {
         return self::string($this->so->version());
-    }
-
-    /**
-     * 生成PGP密钥对
-     * @param $name
-     * @param $email
-     * @param string $passphrase
-     * @return array
-     */
-    public function pgpGenerateKeyPair($name, $email, string $passphrase = ""): array
-    {
-        return Base::json2array(self::string($this->so->pgpGenerateKeyPair($name, $email, $passphrase)));
-    }
-
-    /**
-     * PGP加密
-     * @param $plaintext
-     * @param $publicKey
-     * @return string
-     */
-    public function pgpEncrypt($plaintext, $publicKey): string
-    {
-        if (strlen($publicKey) < 50) {
-            $keyCache = Base::json2array(Cache::get("KeyPair::" . $publicKey));
-            $publicKey = $keyCache['public_key'];
-        }
-        return self::string($this->so->pgpEncrypt($plaintext, $publicKey));
-    }
-
-    /**
-     * PGP解密
-     * @param $encryptedText
-     * @param $privateKey
-     * @param null $passphrase
-     * @return string
-     */
-    public function pgpDecrypt($encryptedText, $privateKey, $passphrase = null): string
-    {
-        if (strlen($privateKey) < 50) {
-            $keyCache = Base::json2array(Cache::get("KeyPair::" . $privateKey));
-            $privateKey = $keyCache['private_key'];
-            $passphrase = $keyCache['passphrase'];
-        }
-        return self::string($this->so->pgpDecrypt($encryptedText, $privateKey, $passphrase));
-    }
-
-    /**
-     * PGP加密API
-     * @param $plaintext
-     * @param $publicKey
-     * @return string
-     */
-    public function pgpEncryptApi($plaintext, $publicKey): string
-    {
-        $content = Base::array2json($plaintext);
-        $content = $this->pgpEncrypt($content, $publicKey);
-        return preg_replace("/\s*-----(BEGIN|END) PGP MESSAGE-----\s*/i", "", $content);
-    }
-
-    /**
-     * PGP解密API
-     * @param $encryptedText
-     * @param null $privateKey
-     * @param null $passphrase
-     * @return array
-     */
-    public function pgpDecryptApi($encryptedText, $privateKey, $passphrase = null): array
-    {
-        $content = "-----BEGIN PGP MESSAGE-----\n\n" . $encryptedText . "\n-----END PGP MESSAGE-----";
-        $content = $this->pgpDecrypt($content, $privateKey, $passphrase);
-        return Base::json2array($content);
-    }
-
-    /**
-     * 解析PGP参数
-     * @param $string
-     * @return string[]
-     */
-    public function pgpParseStr($string): array
-    {
-        $array = [
-            'encrypt_type' => '',
-            'encrypt_id' => '',
-            'client_type' => '',
-            'client_key' => '',
-        ];
-        $string = str_replace(";", "&", $string);
-        parse_str($string, $params);
-        foreach ($params as $key => $value) {
-            $key = strtolower(trim($key));
-            if ($key) {
-                $array[$key] = trim($value);
-            }
-        }
-        if ($array['client_type'] === 'pgp' && $array['client_key']) {
-            $array['client_key'] = $this->pgpPublicFormat($array['client_key']);
-        }
-        return $array;
-    }
-
-    /**
-     * 还原公钥格式
-     * @param $key
-     * @return string
-     */
-    public function pgpPublicFormat($key): string
-    {
-        $key = str_replace(["-", "_", "$"], ["+", "/", "\n"], $key);
-        if (!str_contains($key, '-----BEGIN PGP PUBLIC KEY BLOCK-----')) {
-            $key = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n" . $key . "\n-----END PGP PUBLIC KEY BLOCK-----";
-        }
-        return $key;
     }
 }

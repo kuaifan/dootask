@@ -72,6 +72,9 @@
     "dependencies": {
         "@floating-ui/dom": "^1.8.0",
         "@internationalized/date": "^3.12.4",
+        "@noble/ciphers": "^2.5.0",
+        "@noble/curves": "^2.5.0",
+        "@noble/hashes": "^2.5.0",
         "@tanstack/vue-table": "^9.3.1",
         "@tiptap/core": "^3.34.0",
         "@tiptap/extension-code-block": "^3.34.0",
@@ -94,7 +97,6 @@
         "markdown-it-link-attributes": "^4.0.1",
         "md-editor-v3": "^7.1.0",
         "mermaid": "^12.3.0",
-        "openpgp": "^6.3.2",
         "photoswipe": "^5.4.4",
         "qrcode": "^1.5.4",
         "sortablejs": "^1.15.7",

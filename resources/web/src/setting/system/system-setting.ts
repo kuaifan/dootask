@@ -82,7 +82,7 @@ export type SystemForm = {
 
 export const SCOPE_FIELDS: Record<SystemTab, (keyof SystemForm)[]> = {
     general: ['system_alias', 'login_logo', 'system_welcome'],
-    account: ['reg', 'reg_identity', 'reg_invite', 'temp_account_alias', 'login_code', 'password_policy'],
+    account: ['reg', 'reg_identity', 'reg_invite', 'temp_account_alias', 'login_code', 'password_policy', 'e2e_message'],
     project: ['project_invite', 'project_add_permission', 'project_add_userids', 'department_owner_project_view'],
     task: [
         'auto_archived', 'archived_day', 'task_visible', 'task_default_time', 'task_user_limit',
@@ -90,7 +90,7 @@ export const SCOPE_FIELDS: Record<SystemTab, (keyof SystemForm)[]> = {
         'project_task_handoff', 'project_task_handoff_role', 'project_task_handoff_candidates', 'project_task_handoff_adjust', 'project_task_handoff_note',
     ],
     message: [
-        'chat_information', 'anon_message', 'e2e_message', 'msg_rev_limit', 'msg_edit_limit',
+        'chat_information', 'anon_message', 'msg_rev_limit', 'msg_edit_limit',
         'all_group_mute', 'all_group_autoin', 'user_private_chat_mute', 'user_group_chat_mute', 'todo_set_permission',
     ],
     file: ['convert_video', 'compress_video', 'image_compress', 'image_quality', 'image_save_local', 'file_upload_limit'],

@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {API_ABORTED, API_NETWORK_ERROR, ApiError, configureApi, get, post} from './client'
+import {E2E_EXPIRED_RET} from './e2e'
 
 const fetchMock = vi.fn<typeof fetch>()
 
@@ -31,6 +32,9 @@ afterEach(() => {
     vi.unstubAllGlobals()
     configureApi({
         authHeaders: () => ({}),
+        prepare: () => {},
+        decode: result => result,
+        e2eExpired: () => {},
         completeProfile: () => Promise.reject(),
         authExpired: () => {},
         resourceGone: () => {},
@@ -117,6 +121,27 @@ describe('返回处理', () => {
         expect(resourceGone).toHaveBeenCalledWith(-4003, {dialog_id: 9})
     })
 
+    it('ret=-4099 触发加密会话重建并自动重发一次', async () => {
+        const e2eExpired = vi.fn()
+        configureApi({e2eExpired})
+        fetchMock
+            .mockImplementationOnce(() => json({ret: E2E_EXPIRED_RET, msg: '加密会话已失效，请重试', data: []}))
+            .mockImplementationOnce(() => json({ret: 1, msg: 'ok', data: {recovered: true}}))
+        expect(await post('x', {a: 1})).toEqual({data: {recovered: true}, msg: 'ok'})
+        expect(e2eExpired).toHaveBeenCalledOnce()
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    it('ret=-4099 重试后仍失败时不再死循环', async () => {
+        const e2eExpired = vi.fn()
+        configureApi({e2eExpired})
+        fetchMock.mockImplementation(() => json({ret: E2E_EXPIRED_RET, msg: '加密会话已失效，请重试', data: []}))
+        const error = await rejection(post('x'))
+        expect(error.ret).toBe(E2E_EXPIRED_RET)
+        expect(e2eExpired).toHaveBeenCalledOnce()
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
     it('HTTP 错误或返回格式不对', async () => {
         fetchMock.mockImplementation(() => json('oops', 500))
         expect((await rejection(post('x'))).message).toBe('请求失败，请稍后重试。')
@@ -147,6 +172,22 @@ describe('网络异常', () => {
         const promise = get('x')
         await vi.advanceTimersByTimeAsync(1000)
         expect((await promise).data).toBe(2)
+    })
+
+    it('GET 在 prepare 阶段改写为 POST（如加密）时仍保留网络重试', async () => {
+        vi.useFakeTimers()
+        configureApi({
+            prepare(req) {
+                req.method = 'post'
+            },
+        })
+        fetchMock
+            .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+            .mockImplementationOnce(() => json({ret: 1, msg: '', data: 'ok'}))
+        const promise = get('x')
+        await vi.advanceTimersByTimeAsync(1000)
+        expect((await promise).data).toBe('ok')
+        expect(fetchMock).toHaveBeenCalledTimes(2)
     })
 
     it('POST 不重试；checkNetwork:false 不弹全局提示', async () => {

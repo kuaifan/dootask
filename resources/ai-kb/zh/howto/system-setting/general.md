@@ -43,6 +43,7 @@ last_verified: v1.11.0
 - `reg_invite` — 邀请码（留空自动生成）
 - `login_code` — 登录验证码策略
 - `password_policy` — 密码强度（`simple` / `complex`）
+- `e2e_message` — 传输加密（`open` / `close`）
 
 **项目与任务**
 - `project_invite` / `project_add_permission` / `project_add_userids` — 项目创建与邀请权限
@@ -54,7 +55,7 @@ last_verified: v1.11.0
 
 **消息与群组**
 - `chat_information` — 群成员入群提示
-- `anon_message` / `e2e_message` — 匿名 / 端到端加密
+- `anon_message` — 匿名消息
 - `msg_rev_limit` / `msg_edit_limit` — 撤回/编辑时长上限（分钟）
 - `all_group_mute` / `all_group_autoin` — 全员群免打扰 / 自动入群
 - `user_private_chat_mute` / `user_group_chat_mute` — 默认免打扰

@@ -4,7 +4,7 @@ namespace App\Tasks;
 use App\Models\WebSocket;
 use App\Models\WebSocketTmpMsg;
 use App\Module\Base;
-use App\Module\Doo;
+use App\Module\E2E;
 use Cache;
 use Carbon\Carbon;
 use Hhxsv5\LaravelS\Swoole\Task\Task;
@@ -205,14 +205,16 @@ class PushTask extends AbstractTask
      */
     private static function pushMsgFormat($fid, $msg)
     {
-        $encrypt = Base::json2array(Cache::get("User::encrypt:" . $fid));
-        if ($encrypt['type'] == 'pgp') {
-            if (is_array($msg) && $msg['type'] == 'dialog') {
-                // 仅加密对话消息
+        $sid = E2E::getWsSid((int)$fid);
+        if ($sid !== null && is_array($msg) && ($msg['type'] ?? '') !== 'e2e_reset') {
+            $encrypted = E2E::encryptWs($sid, $msg);
+            if ($encrypted !== null) {
                 $msg = [
                     'type' => 'encrypt',
-                    'encrypted' => Doo::pgpEncryptApi($msg, $encrypt['key']),
+                    'encrypted' => $encrypted,
                 ];
+            } else {
+                E2E::unbindWs((int)$fid);
             }
         }
         return Base::array2json($msg);

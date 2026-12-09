@@ -24,6 +24,7 @@ use App\Http\Controllers\Api\AppsController;
 use App\Http\Controllers\Api\AccesstokenController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\E2eController;
 use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\ProactiveController;
 use App\Http\Controllers\Api\MemoryController;
@@ -106,6 +107,8 @@ Route::prefix('api')->middleware(['webapi'])->group(function () {
     Route::any('apps/{method}/{action}',                AppsController::class);
 
     Route::any('accesstoken/{method}',                  AccesstokenController::class);
+    // 传输加密
+    Route::any('e2e/{method}',                          E2eController::class);
     // 测试
     Route::any('test/{method}',                         TestController::class);
     Route::any('test/{method}/{action}',                TestController::class);

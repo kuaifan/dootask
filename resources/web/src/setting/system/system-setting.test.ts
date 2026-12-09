@@ -31,11 +31,13 @@ describe('系统设置', () => {
     })
 
     it('只取当前标签的字段：数字空值存空字符串，Logo 存路径', () => {
-        const form = toForm({system_alias: 'Doo', login_logo: '', msg_rev_limit: '', reg: 'open'})
+        const form = toForm({system_alias: 'Doo', login_logo: '', msg_rev_limit: '', reg: 'open', e2e_message: 'open'})
         form.login_logo = [{url: 'u', path: 'uploads/logo.png', thumb: 't'}]
         expect(scopePayload(form, 'general')).toEqual({system_alias: 'Doo', login_logo: 'uploads/logo.png', system_welcome: ''})
+        expect(scopePayload(form, 'account')).toMatchObject({reg: 'open', e2e_message: 'open'})
         expect(scopePayload(form, 'message')).toMatchObject({msg_rev_limit: ''})
         expect(scopePayload(form, 'message')).not.toHaveProperty('reg')
+        expect(scopePayload(form, 'message')).not.toHaveProperty('e2e_message')
     })
 
     it('删优先级后默认行的下标', () => {

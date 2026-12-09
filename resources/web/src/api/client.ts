@@ -9,6 +9,7 @@ import {$L, languageName} from '@/i18n'
 import {env} from '@/platform/env'
 import {apiUrl, hasServer} from '@/platform/url'
 import {serializeDates} from './dates'
+import {E2E_EXPIRED_RET} from './e2e'
 import {serializeQuery} from './query'
 
 export type ApiData = Record<string, unknown>
@@ -86,6 +87,8 @@ export interface ApiHooks {
     prepare(request: ApiRequest): void | Promise<void>
     /** 解析返回前处理：端到端解密 */
     decode(result: ApiResult, request: ApiRequest): ApiResult | Promise<ApiResult>
+    /** ret=-4099：加密会话失效，清理本地会话后由 client 自动重发一次 */
+    e2eExpired(request: ApiRequest): void
     /** ret=-1：身份失效 */
     authExpired(msg: string, notify: boolean): void
     /** ret=-2 / -3：补填资料，resolve 后自动重发，reject 的原因作为错误信息 */
@@ -102,6 +105,7 @@ const hooks: ApiHooks = {
     authHeaders: () => ({}),
     prepare: () => {},
     decode: result => result,
+    e2eExpired: () => {},
     authExpired: () => {},
     completeProfile: () => Promise.reject(),
     resourceGone: () => {},
@@ -193,19 +197,16 @@ function baseHeaders(): Record<string, string> {
     }
 }
 
-/**
- * 请求接口
- * 成功（ret=1）返回 {data, msg}；其他情况抛 ApiError
- */
-export async function request<T = unknown>(path: string, options: ApiOptions = {}): Promise<ApiResponse<T>> {
+async function requestInternal<T = unknown>(path: string, options: ApiOptions, e2eRetried: boolean): Promise<ApiResponse<T>> {
     // 完整地址（如设置服务器时校验新地址）不依赖已保存的服务器
     if (!hasServer() && !/^https?:\/\//i.test(path)) {
         throw new ApiError(-1, 'No server address', {})
     }
 
+    const originalMethod = options.method ?? 'get'
     const req: ApiRequest = {
         path,
-        method: options.method ?? 'get',
+        method: originalMethod,
         data: serializeDates({...options.data}),
         headers: {
             'Content-Type': 'application/json',
@@ -227,8 +228,8 @@ export async function request<T = unknown>(path: string, options: ApiOptions = {
         if (!(error instanceof ApiError) || error.ret !== API_NETWORK_ERROR) {
             throw error
         }
-        // 网络异常：非 POST 请求等 1 秒重试一次
-        if (req.method !== 'post') {
+        // 网络异常：原始非 POST 请求等 1 秒重试一次（加密可能把 GET 改为 POST，仍按原语义重试）
+        if (originalMethod !== 'post') {
             await new Promise(resolve => setTimeout(resolve, NETWORK_RETRY_DELAY))
             try {
                 raw = await send(req)
@@ -256,6 +257,10 @@ export async function request<T = unknown>(path: string, options: ApiOptions = {
     }
     const {ret, msg, data} = await hooks.decode(raw as unknown as ApiResult, req)
 
+    if (ret === E2E_EXPIRED_RET && !e2eRetried) {
+        hooks.e2eExpired(req)
+        return requestInternal<T>(path, options, true)
+    }
     if (ret === 1) {
         return {data: data as T, msg}
     }
@@ -274,12 +279,20 @@ export async function request<T = unknown>(path: string, options: ApiOptions = {
         } catch (reason) {
             throw new ApiError(-1, errorMessage(reason, field === 'nickname' ? $L('请设置昵称') : $L('请设置联系电话')), data)
         }
-        return request<T>(path, options)
+        return requestInternal<T>(path, options, false)
     }
     if (RESOURCE_GONE.has(ret) && isPlainObject(data)) {
         hooks.resourceGone(ret, data)
     }
     throw new ApiError(ret, msg || $L('未知错误'), data)
+}
+
+/**
+ * 请求接口
+ * 成功（ret=1）返回 {data, msg}；其他情况抛 ApiError
+ */
+export function request<T = unknown>(path: string, options: ApiOptions = {}): Promise<ApiResponse<T>> {
+    return requestInternal<T>(path, options, false)
 }
 
 export function get<T = unknown>(path: string, data?: ApiData, options?: Omit<ApiOptions, 'method' | 'data'>): Promise<ApiResponse<T>> {

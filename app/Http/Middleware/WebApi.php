@@ -8,9 +8,12 @@ use App\Module\AccessToken;
 use App\Module\AppToken;
 use App\Module\Base;
 use App\Module\Doo;
+use App\Module\E2E;
 use App\Services\RequestContext;
 use Cache;
 use Closure;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class WebApi
 {
@@ -51,20 +54,25 @@ class WebApi
             Cache::put("user_pc_active:{$userid}", time(), 60);
         }
 
-        // 解密请求内容
-        $encrypt = Doo::pgpParseStr($request->header('encrypt'));
-        if ($request->isMethod('post')) {
-            $version = $request->header('version');
-            if ($version && version_compare($version, '0.25.48', '<')) {
-                // 旧版本兼容 php://input
-                parse_str($request->getContent(), $content);
-                if ($content) {
-                    $request->merge($content);
+        // 解密请求内容（仅 api/* 路由）
+        $e2eSid = '';
+        $e2eSession = null;
+        $e2ePath = '';
+        if ($request->is('api/*')) {
+            $e2eSid = trim((string)$request->header(E2E::HEADER_SID, ''));
+            if ($e2eSid !== '') {
+                $e2eSession = E2E::getSession($e2eSid);
+                if ($e2eSession === null) {
+                    return response()->json(Base::retError('加密会话已失效，请重试', [], E2E::RET_SESSION_EXPIRED));
                 }
-            } elseif ($encrypt['encrypt_type'] === 'pgp' && $content = $request->input('encrypted')) {
-                // 新版本解密提交的内容
-                $content = Doo::pgpDecryptApi($content, $encrypt['encrypt_id']);
-                if ($content) {
+                $e2ePath = E2E::normalizeApiPath($request->path());
+                if ($request->isMethod('post') && $request->has('encrypted')) {
+                    $cipher = $request->input('encrypted');
+                    $content = is_string($cipher) ? E2E::decryptHttp($e2eSession, $e2eSid, $e2ePath, $cipher) : null;
+                    if ($content === null) {
+                        return response()->json(Base::retError('加密会话已失效，请重试', [], E2E::RET_SESSION_EXPIRED));
+                    }
+                    $request->offsetUnset('encrypted');
                     $request->merge($content);
                 }
             }
@@ -80,11 +88,17 @@ class WebApi
             $response->setContent(str_replace([$userToken, str_replace('/', '\/', $userToken)], $delegate['token'], $content));
         }
 
-        // 加密返回内容
-        if ($encrypt['client_type'] === 'pgp' && $content = $response->getContent()) {
-            $content = Doo::pgpEncryptApi($content, $encrypt['client_key']);
-            if ($content) {
-                $response->setContent(json_encode(['encrypted' => $content]));
+        // 加密返回内容（跳过文件下载与流式响应）
+        if ($e2eSession !== null && !($response instanceof BinaryFileResponse) && !($response instanceof StreamedResponse)) {
+            $content = $response->getContent();
+            if (is_string($content) && $content !== '') {
+                $contentType = strtolower((string)$response->headers->get('Content-Type', ''));
+                $trimmed = ltrim($content);
+                if (str_contains($contentType, 'json') || str_starts_with($trimmed, '{') || str_starts_with($trimmed, '[')) {
+                    $cipher = E2E::encryptHttp($e2eSession, $e2eSid, $e2ePath, $content);
+                    $response->setContent((string)json_encode(['encrypted' => $cipher]));
+                    $response->headers->set('Content-Type', 'application/json');
+                }
             }
         }
 

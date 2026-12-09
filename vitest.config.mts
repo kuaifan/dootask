@@ -15,8 +15,6 @@ export default defineConfig({
     resolve: {
         alias: {
             '@': path.resolve(import.meta.dirname, 'resources/web/src'),
-            // openpgp 的轻量版只给浏览器导出，测试里用完整版（接口相同）
-            'openpgp/lightweight': 'openpgp',
         },
     },
     test: {

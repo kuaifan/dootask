@@ -61,7 +61,6 @@ API 使用动态路由（见 `routes/web.php`），URL 段映射为控制器方�
 | api/users/checkin/save | checkin__save() | post | 保存签到设置 |
 | api/users/checkin/list | checkin__list() | get | 获取签到数据 |
 | api/users/socket/status | socket__status() | get | 获取socket状态 |
-| api/users/key/client | key__client() | get | 客户端KEY |
 | api/users/bot/list | bot__list() | get | 机器人列表 |
 | api/users/bot/info | bot__info() | get | 机器人信息 |
 | api/users/bot/edit | bot__edit() | post | 添加、编辑机器人 |
@@ -538,6 +537,12 @@ API 使用动态路由（见 `routes/web.php`），URL 段映射为控制器方�
 | api/accesstoken/lists | lists() | get | 访问令牌列表 |
 | api/accesstoken/create | create() | post | 创建访问令牌 |
 | api/accesstoken/delete | delete() | post | 删除访问令牌 |
+
+## e2e（E2eController）
+
+| URL | 方法名 | HTTP | 说明 |
+| --- | --- | --- | --- |
+| api/e2e/handshake | handshake() | post | 加密会话握手 |
 
 ## test（TestController）
 

@@ -53,7 +53,7 @@ const RECONNECT_DELAY = 3000
 const REPEAT_WINDOW = 3000
 const RECEIPT_TIMEOUT = 6000
 // 这些类型由服务端主动推送且不需要回执
-const NO_RECEIPT_TYPES = new Set(['open', 'receipt', 'line', 'msgStream', 'operation'])
+const NO_RECEIPT_TYPES = new Set(['open', 'receipt', 'line', 'msgStream', 'operation', 'e2e_reset'])
 
 /** 连接状态，界面可直接用于显示"连接中断" */
 export const socketState = shallowReactive({

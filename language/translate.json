@@ -53842,5 +53842,77 @@
         "fr": "Le message n'existe pas ou sa conversation a été supprimée",
         "id": "Pesan tidak ada atau percakapannya telah dihapus",
         "ru": "Сообщение не существует или связанный чат был удалён"
+    },
+    {
+        "key": "传输加密",
+        "zh": "",
+        "zh-CHT": "傳輸加密",
+        "en": "Transport Encryption",
+        "ko": "전송 암호화",
+        "ja": "通信暗号化",
+        "de": "Transportverschlüsselung",
+        "fr": "Chiffrement de transport",
+        "id": "Enkripsi Transport",
+        "ru": "Шифрование передачи"
+    },
+    {
+        "key": "开启：客户端与服务端之间的全部接口与实时推送将加密传输（不依赖 HTTPS）。",
+        "zh": "",
+        "zh-CHT": "開啟：客戶端與服務端之間的全部介面與即時推播將加密傳輸（不依賴 HTTPS）。",
+        "en": "Enabled: All API requests and real-time pushes between client and server will be encrypted in transit (independent of HTTPS).",
+        "ko": "활성화: 클라이언트와 서버 간의 모든 API 및 실시간 푸시가 암호화되어 전송됩니다(HTTPS에 의존하지 않음).",
+        "ja": "有効：クライアントとサーバー間のすべてのAPIおよびリアルタイムプッシュが暗号化して送信されます（HTTPSに依存しません）。",
+        "de": "Aktiviert: Alle API-Anfragen und Echtzeit-Pushs zwischen Client und Server werden verschlüsselt übertragen (unabhängig von HTTPS).",
+        "fr": "Activé : toutes les requêtes API et notifications push en temps réel entre le client et le serveur seront chiffrées en transit (sans dépendre de HTTPS).",
+        "id": "Aktif: Semua API dan push waktu nyata antara klien dan server akan dikirim secara terenkripsi (tidak bergantung pada HTTPS).",
+        "ru": "Включено: все API-запросы и push-уведомления в реальном времени между клиентом и сервером передаются в зашифрованном виде (независимо от HTTPS)."
+    },
+    {
+        "key": "关闭：数据按明文传输，建议部署 HTTPS 保护链路安全。",
+        "zh": "",
+        "zh-CHT": "關閉：資料按明文傳輸，建議部署 HTTPS 保護連線安全。",
+        "en": "Disabled: Data is transmitted in plaintext. Deploying HTTPS is recommended to protect the connection.",
+        "ko": "비활성화: 데이터가 평문으로 전송됩니다. 연결 보안을 위해 HTTPS 배포를 권장합니다.",
+        "ja": "無効：データは平文で送信されます。通信保護のため HTTPS の導入を推奨します。",
+        "de": "Deaktiviert: Daten werden im Klartext übertragen. Für die Verbindungssicherheit wird der Einsatz von HTTPS empfohlen.",
+        "fr": "Désactivé : les données sont transmises en clair. Il est recommandé de déployer HTTPS pour sécuriser la connexion.",
+        "id": "Nonaktif: Data dikirim dalam teks biasa. Disarankan menggunakan HTTPS untuk melindungi keamanan koneksi.",
+        "ru": "Выключено: данные передаются в открытом виде. Рекомендуется использовать HTTPS для защиты соединения."
+    },
+    {
+        "key": "无效的客户端公钥",
+        "zh": "",
+        "zh-CHT": "無效的客戶端公鑰",
+        "en": "Invalid client public key",
+        "ko": "유효하지 않은 클라이언트 공개 키",
+        "ja": "無効なクライアント公開鍵です",
+        "de": "Ungültiger öffentlicher Client-Schlüssel",
+        "fr": "Clé publique client invalide",
+        "id": "Kunci publik klien tidak valid",
+        "ru": "Недействительный открытый ключ клиента"
+    },
+    {
+        "key": "密钥协商失败",
+        "zh": "",
+        "zh-CHT": "金鑰協商失敗",
+        "en": "Key negotiation failed",
+        "ko": "키 협상에 실패했습니다",
+        "ja": "鍵交換に失敗しました",
+        "de": "Schlüsselaushandlung fehlgeschlagen",
+        "fr": "Échec de la négociation de clé",
+        "id": "Negosiasi kunci gagal",
+        "ru": "Ошибка согласования ключей"
+    },
+    {
+        "key": "加密会话已失效，请重试",
+        "zh": "",
+        "zh-CHT": "加密工作階段已失效，請重試",
+        "en": "Encrypted session has expired, please retry",
+        "ko": "암호화 세션이 만료되었습니다. 다시 시도해 주세요",
+        "ja": "暗号化セッションの有効期限が切れました。再試行してください",
+        "de": "Verschlüsselte Sitzung abgelaufen, bitte erneut versuchen",
+        "fr": "La session chiffrée a expiré, veuillez réessayer",
+        "id": "Sesi terenkripsi telah kedaluwarsa, silakan coba lagi",
+        "ru": "Зашифрованная сессия истекла, повторите попытку"
     }
 ]
