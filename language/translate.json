@@ -53938,5 +53938,53 @@
         "fr": "Tout ajouter",
         "id": "Lengkapi semua",
         "ru": "Добавить все"
+    },
+    {
+        "key": "保留原负责人为部门普通成员（不退出部门群）",
+        "zh": "",
+        "zh-CHT": "保留原負責人為部門普通成員（不退出部門群）",
+        "en": "Keep former department head as a regular member (stay in department group)",
+        "ko": "이전 부서장을 일반 구성원으로 유지(부서 그룹에서 나가지 않음)",
+        "ja": "元の部門責任者を一般メンバーとして残す（部門グループから退出しない）",
+        "de": "Ehemaligen Abteilungsleiter als normales Mitglied behalten (in der Abteilungsgruppe bleiben)",
+        "fr": "Conserver l'ancien responsable comme membre ordinaire (rester dans le groupe du département)",
+        "id": "Pertahankan kepala departemen sebelumnya sebagai anggota biasa (tetap di grup departemen)",
+        "ru": "Оставить прежнего руководителя обычным участником отдела (не выходить из группы отдела)"
+    },
+    {
+        "key": "保留被移除管理员为部门普通成员（不退出部门群）",
+        "zh": "",
+        "zh-CHT": "保留被移除管理員為部門普通成員（不退出部門群）",
+        "en": "Keep removed admins as regular department members (stay in department group)",
+        "ko": "제외된 관리자를 일반 부서 구성원으로 유지(부서 그룹에서 나가지 않음)",
+        "ja": "解除された管理者を一般部門メンバーとして残す（部門グループから退出しない）",
+        "de": "Entfernte Administratoren als normale Abteilungsmitglieder behalten (in der Abteilungsgruppe bleiben)",
+        "fr": "Conserver les administrateurs retirés comme membres ordinaires (rester dans le groupe du département)",
+        "id": "Pertahankan admin yang dihapus sebagai anggota departemen biasa (tetap di grup departemen)",
+        "ru": "Оставить снятых администраторов обычными участниками отдела (не выходить из группы отдела)"
+    },
+    {
+        "key": "负责或管理的部门需先在部门设置中移除管理身份后才可退出",
+        "zh": "",
+        "zh-CHT": "負責或管理的部門需先在部門設定中移除管理身分後才可退出",
+        "en": "To leave a department you lead or manage, remove your management role in Department Settings first",
+        "ko": "책임자 또는 관리자로 지정된 부서는 부서 설정에서 관리 권한을 먼저 해제해야 나갈 수 있습니다",
+        "ja": "責任者または管理者を務める部門は、部門設定で管理権限を解除してから退出してください",
+        "de": "Für geleitete oder verwaltete Abteilungen muss zuerst die Verwaltungsrolle in den Abteilungseinstellungen entfernt werden",
+        "fr": "Pour quitter un département dirigé ou géré, retirez d'abord le rôle de gestion dans les paramètres du département",
+        "id": "Untuk keluar dari departemen yang dipimpin atau dikelola, hapus peran pengelolaan di Pengaturan Departemen terlebih dahulu",
+        "ru": "Чтобы выйти из отдела, которым вы руководите или управляете, сначала снимите роль управления в настройках отдела"
+    },
+    {
+        "key": "请先在部门设置中移除该成员的管理身份后再移出部门",
+        "zh": "",
+        "zh-CHT": "請先在部門設定中移除該成員的管理身分後再移出部門",
+        "en": "Please remove this member's management role in Department Settings before removing them from the department",
+        "ko": "부서에서 제외하기 전에 부서 설정에서 해당 구성원의 관리 권한을 먼저 해제해 주세요",
+        "ja": "部門から外す前に、部門設定でこのメンバーの管理権限を解除してください",
+        "de": "Bitte entfernen Sie zuerst die Verwaltungsrolle dieses Mitglieds in den Abteilungseinstellungen, bevor Sie es aus der Abteilung entfernen",
+        "fr": "Veuillez d'abord retirer le rôle de gestion de ce membre dans les paramètres du département avant de le retirer du département",
+        "id": "Harap hapus peran pengelolaan anggota ini di Pengaturan Departemen sebelum mengeluarkannya dari departemen",
+        "ru": "Сначала снимите роль управления этого участника в настройках отдела, прежде чем удалять его из отдела"
     }
 ]

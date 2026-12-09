@@ -7,6 +7,7 @@ import {
     diffIds,
     emptyFilter,
     filterKeys,
+    managedDepartmentIds,
     parentDisabled,
     removeMac,
     saveDepartment,
@@ -88,11 +89,14 @@ describe('部门', () => {
         expect(vi.mocked(post).mock.calls[1]).toEqual(['users/department/adddeputy', {id: 42, userid: 8}])
     })
 
-    it('修改时不带群组设置', async () => {
+    it('修改时不带群组设置，并提交 keep_old_owner 与 deldeputy 的 keep_member', async () => {
         vi.mocked(post).mockResolvedValue({data: null, msg: '保存成功'})
-        await saveDepartment(departmentForm(node(4, 0, 0, {deputy_userids: [1]})), [1])
-        expect(vi.mocked(post).mock.calls).toHaveLength(1)
+        const form = {...departmentForm(node(4, 0, 0, {deputy_userids: [1]})), deputy_userids: [], keep_old_owner: false, keep_removed_deputies: false}
+        await saveDepartment(form, [1])
+        expect(vi.mocked(post).mock.calls).toHaveLength(2)
         expect(vi.mocked(post).mock.calls[0]![1]).not.toHaveProperty('dialog_group')
+        expect(vi.mocked(post).mock.calls[0]![1]).toMatchObject({keep_old_owner: 0})
+        expect(vi.mocked(post).mock.calls[1]).toEqual(['users/department/deldeputy', {id: 4, userid: 1, keep_member: 0}])
     })
 })
 
@@ -127,6 +131,17 @@ describe('编辑用户', () => {
         expect(userEditPayload(u, form, null)).toEqual({userid: 5, type: 'department', department: [2], tel: '456'})
         expect(userEditPayload(u, form, '')).toMatchObject({introduction: 'hi'})
         expect(userEditPayload(u, {...form, password: 'x', changepass: false}, 'hi')).toMatchObject({password: 'x', changepass: 0})
+    })
+
+    it('筛选出成员担任负责人或部门管理员的部门（锁定不可移出）', () => {
+        const nodes = [
+            node(1, 0, 0, {owner_userid: 5}),
+            node(2, 1, 1, {owner_userid: 9, deputy_userids: [5, 8]}),
+            node(3, 0, 0, {owner_userid: 9, deputy_userids: [8]}),
+        ]
+        expect(managedDepartmentIds(5, nodes)).toEqual([1, 2])
+        expect(managedDepartmentIds(9, nodes)).toEqual([2, 3])
+        expect(managedDepartmentIds(99, nodes)).toEqual([])
     })
 
     it('签到模式：人脸有变化才提交，MAC 去掉空行', async () => {

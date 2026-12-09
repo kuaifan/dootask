@@ -1189,7 +1189,18 @@ class UsersController extends AbstractController
                         return Base::retError('修改部门不存在');
                     }
                 }
-                $upArray['department'] = $data['department'];
+                $targetIds = array_values(array_unique(array_filter(array_map('intval', $data['department']), fn($v) => $v > 0)));
+                $exitIds = array_values(array_diff($userInfo->department, $targetIds));
+                if ($exitIds) {
+                    $managedIds = UserDepartment::getManagedDepartments($userInfo->userid)
+                        ->pluck('id')
+                        ->map(fn($v) => (int)$v)
+                        ->all();
+                    if (array_intersect($exitIds, $managedIds)) {
+                        return Base::retError('请先在部门设置中移除该成员的管理身份后再移出部门');
+                    }
+                }
+                $upArray['department'] = $targetIds;
                 break;
 
             case 'setdisable':
@@ -2183,11 +2194,12 @@ class UsersController extends AbstractController
             return Base::retError('每个用户最多只能负责10个部门');
         }
         //
+        $keepOldOwner = intval(Request::input('keep_old_owner', 1)) === 1;
         $userDepartment->saveDepartment([
             'name' => $name,
             'parent_id' => $parent_id,
             'owner_userid' => $owner_userid,
-        ], $dialog_useid);
+        ], $dialog_useid, $keepOldOwner);
         Cache::forever("UserDepartment::rand", Base::generatePassword());
         //
         return Base::retSuccess($id > 0 ? '保存成功' : '新建成功', [
@@ -2243,13 +2255,14 @@ class UsersController extends AbstractController
         User::auth('admin');
         $id = intval(Request::input('id'));
         $userid = intval(Request::input('userid'));
+        $keepMember = intval(Request::input('keep_member', 1)) === 1;
 
         $dept = UserDepartment::find($id);
         if (empty($dept)) {
             return Base::retError('部门不存在或已被删除');
         }
 
-        $dept->delDeputy($userid);
+        $dept->delDeputy($userid, $keepMember);
         Cache::forever("UserDepartment::rand", Base::generatePassword());
         return Base::retSuccess('罢免成功');
     }

@@ -32,6 +32,18 @@ const groups = ref<DialogGroupOption[]>([])
 const searching = ref(false)
 
 const editing = computed(() => form.value.id > 0)
+const ownerChanged = computed(() => {
+    const prev = source.owner_userid ?? 0
+    const next = form.value.owner_userid[0] ?? 0
+    return editing.value && prev > 0 && next !== prev && !form.value.deputy_userids.includes(prev)
+})
+const deputiesRemoved = computed(() => {
+    if (!editing.value) {
+        return false
+    }
+    const nextOwner = form.value.owner_userid[0] ?? 0
+    return (source.deputy_userids ?? []).some(id => id !== nextOwner && !form.value.deputy_userids.includes(id))
+})
 
 watch(open, value => {
     if (value) {
@@ -41,6 +53,15 @@ watch(open, value => {
 })
 
 const toIds = (keys: SelectKey[]) => keys.map(Number)
+
+function onOwnerChange(keys: SelectKey[]) {
+    const ids = toIds(keys)
+    form.value.owner_userid = ids
+    const nextOwner = ids[0] ?? 0
+    if (nextOwner > 0 && form.value.deputy_userids.includes(nextOwner)) {
+        form.value.deputy_userids = form.value.deputy_userids.filter(id => id !== nextOwner)
+    }
+}
 
 async function searchGroups(key: string) {
     if (!key) {
@@ -60,7 +81,11 @@ async function searchGroups(key: string) {
 async function submit() {
     loading.value = true
     try {
-        const {msg, errors} = await saveDepartment(form.value, editing.value ? source.deputy_userids ?? [] : [])
+        const prevOwner = source.owner_userid ?? 0
+        const payload = prevOwner > 0 && form.value.deputy_userids.includes(prevOwner)
+            ? {...form.value, keep_old_owner: true}
+            : form.value
+        const {msg, errors} = await saveDepartment(payload, editing.value ? source.deputy_userids ?? [] : [])
         toast.success(msg)
         if (errors.length > 0) {
             void dialog.error(errors[0]!)
@@ -90,7 +115,10 @@ async function submit() {
                 </DooSelect>
             </DooFormItem>
             <DooFormItem :label="$L('部门负责人')">
-                <UserSelect :model-value="form.owner_userid" :multiple-max="1" :title="$L('请选择部门负责人')" @update:model-value="form.owner_userid = toIds($event)" />
+                <div class="w-full">
+                    <UserSelect :model-value="form.owner_userid" :multiple-max="1" :title="$L('请选择部门负责人')" @update:model-value="onOwnerChange" />
+                    <DooCheckbox v-if="ownerChanged" v-model="form.keep_old_owner" class="mt-2">{{ $L('保留原负责人为部门普通成员（不退出部门群）') }}</DooCheckbox>
+                </div>
             </DooFormItem>
             <DooFormItem :label="$L('部门管理员')">
                 <div class="w-full">
@@ -102,6 +130,7 @@ async function submit() {
                         @update:model-value="form.deputy_userids = toIds($event)"
                     />
                     <FormTip>{{ $L('部门管理员享有部门群的群管理员权限') }}</FormTip>
+                    <DooCheckbox v-if="deputiesRemoved" v-model="form.keep_removed_deputies" class="mt-2">{{ $L('保留被移除管理员为部门普通成员（不退出部门群）') }}</DooCheckbox>
                 </div>
             </DooFormItem>
             <template v-if="!editing">

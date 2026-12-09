@@ -88,7 +88,11 @@ const values = computed<ChoiceValue[]>(() => {
     return [model.value as ChoiceValue]
 })
 const hasValue = computed(() => values.value.length > 0)
-const selectedItems = computed(() => values.value.map(value => ({value, label: labelOf(value)})))
+const selectedItems = computed(() => values.value.map(value => ({
+    value,
+    label: labelOf(value),
+    disabled: Boolean(findOption(value)?.disabled),
+})))
 const selectedLabel = computed(() => selectedItems.value.map(item => item.label).join(', '))
 const inputText = computed(() => open.value || props.multiple ? query.value : selectedLabel.value)
 const inputPlaceholder = computed(() => {
@@ -211,6 +215,9 @@ function choose(option: SelectOption) {
 }
 
 function toggleValue(value: ChoiceValue) {
+    if (findOption(value)?.disabled) {
+        return
+    }
     const list = [...values.value]
     const index = list.indexOf(value)
     if (index > -1) {
@@ -225,7 +232,7 @@ function toggleValue(value: ChoiceValue) {
 }
 
 function clear() {
-    model.value = props.multiple ? [] : ''
+    model.value = props.multiple ? values.value.filter(value => findOption(value)?.disabled) : ''
 }
 
 function onQuery(text: string) {
@@ -287,7 +294,10 @@ function onKeydown(event: KeyboardEvent) {
         case 'Backspace':
             handled = false
             if (props.multiple && inlineFilter.value && !query.value && hasValue.value) {
-                toggleValue(values.value.at(-1)!)
+                const removable = [...values.value].reverse().find(value => !findOption(value)?.disabled)
+                if (removable !== undefined) {
+                    toggleValue(removable)
+                }
             }
             break
         case 'Tab':
@@ -378,10 +388,10 @@ defineExpose({focus})
                             v-for="item in selectedItems"
                             :key="String(item.value)"
                             class="inline-flex h-[22px] max-w-full items-center gap-0.5 rounded-[4px] bg-fill pl-2 text-[12px] leading-[22px] touch:h-7 touch:rounded-[6px] touch:pl-2.5 touch:text-[14px] touch:leading-7"
-                            :class="disabled ? 'pr-2' : 'pr-1'"
+                            :class="disabled || item.disabled ? 'pr-2' : 'pr-1'"
                         >
                             <span class="truncate">{{ item.label }}</span>
-                            <i v-if="!disabled" class="flex cursor-pointer text-[12px] text-text-3 hover:text-text touch:text-[14px]" @mousedown.prevent @click.stop="toggleValue(item.value)">
+                            <i v-if="!disabled && !item.disabled" class="flex cursor-pointer text-[12px] text-text-3 hover:text-text touch:text-[14px]" @mousedown.prevent @click.stop="toggleValue(item.value)">
                                 <DooIcon :icon="X" />
                             </i>
                         </span>

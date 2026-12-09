@@ -9,13 +9,16 @@ import type {ChoiceValue} from '@/ui/choice'
 import {missingParents, withParents} from '@/user/department'
 import {MAX_USER_DEPARTMENTS, type TeamDepartmentNode} from './team'
 
-const {departments} = defineProps<{
+const {departments, lockedIds = []} = defineProps<{
     departments: TeamDepartmentNode[]
     placeholder?: string
     disabled?: boolean
+    /** 锁定不可移除的部门 ID（如当前成员担任负责人/管理员的部门） */
+    lockedIds?: number[]
 }>()
 
 const value = defineModel<number[]>({default: () => []})
+const lockedSet = computed(() => new Set(lockedIds))
 const missing = computed(() => missingParents(value.value, departments))
 
 function update(next: ChoiceValue | ChoiceValue[] | undefined) {
@@ -37,7 +40,13 @@ function fillParents() {
             :disabled="disabled"
             @update:model-value="update"
         >
-            <DooOption v-for="item in departments" :key="item.id" :value="item.id" :label="item.label">
+            <DooOption
+                v-for="item in departments"
+                :key="item.id"
+                :value="item.id"
+                :label="item.label"
+                :disabled="lockedSet.has(item.id)"
+            >
                 <span :style="{paddingLeft: `${item.depth * 18}px`}">{{ item.name }}</span>
             </DooOption>
         </DooSelect>

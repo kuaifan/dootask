@@ -13,7 +13,7 @@ import ImageUpload from '@/upload/ImageUpload.vue'
 import {useUserExtraStore} from '@/user/extra'
 import UserTagsPreview from '@/user/UserTagsPreview.vue'
 import DepartmentSelect from './DepartmentSelect.vue'
-import {addMac, hasIdentity, removeMac, saveTeamUser, type TeamDepartmentNode, type TeamUser, type UserEditForm, userEditForm} from './team'
+import {addMac, hasIdentity, managedDepartmentIds, removeMac, saveTeamUser, type TeamDepartmentNode, type TeamUser, type UserEditForm, userEditForm} from './team'
 
 const {user, departments, checkinMode = false} = defineProps<{
     user: TeamUser | null
@@ -33,6 +33,7 @@ const introduction = ref<string | null>(null)
 const loading = ref(false)
 
 const ldap = computed(() => !!user && hasIdentity(user, 'ldap'))
+const lockedDepartmentIds = computed(() => user ? managedDepartmentIds(user.userid, departments) : [])
 
 watch(open, async value => {
     if (!value || !user) {
@@ -96,7 +97,10 @@ async function submit() {
                     </div>
                 </DooFormItem>
                 <DooFormItem :label="$L('所属部门')">
-                    <DepartmentSelect v-model="form.department" :departments="departments" />
+                    <div class="w-full">
+                        <DepartmentSelect v-model="form.department" :departments="departments" :locked-ids="lockedDepartmentIds" />
+                        <FormTip v-if="lockedDepartmentIds.length > 0">{{ $L('负责或管理的部门需先在部门设置中移除管理身份后才可退出') }}</FormTip>
+                    </div>
                 </DooFormItem>
                 <DooFormItem :label="$L('个人简介')">
                     <DooInput

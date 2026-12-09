@@ -108,11 +108,12 @@ class UserDepartment extends AbstractModel
 
     /**
      * 保存部门
-     * @param $data
-     * @param $dialogUseid
+     * @param array $data
+     * @param int   $dialogUseid
+     * @param bool  $keepOldOwner 更换负责人时是否保留原负责人为普通成员（默认 true：保留在部门与部门群中、role 降为 0；false：移出部门并退群）
      */
-    public function saveDepartment($data = [], $dialogUseid = 0) {
-        AbstractModel::transaction(function () use ($dialogUseid, $data) {
+    public function saveDepartment($data = [], $dialogUseid = 0, bool $keepOldOwner = true) {
+        AbstractModel::transaction(function () use ($dialogUseid, $data, $keepOldOwner) {
             $oldUser = null;
             $newUser = null;
             if ($data['owner_userid'] !== $this->owner_userid) {
@@ -206,11 +207,11 @@ class UserDepartment extends AbstractModel
             }
             $this->save();
             //
-            if ($oldUser) {
+            if ($oldUser && !$keepOldOwner) {
                 $oldUser->department = array_diff($oldUser->department, [$this->id]);
                 $oldUser->department = "," . implode(",", $oldUser->department) . ",";
                 $oldUser->save();
-                // 原主从 users.department 移除后也要退出部门群（保持成员关系=群关系一致）
+                // 明确选择移出原负责人时：从 users.department 移除并退出部门群（保持成员关系=群关系一致）
                 // checkDelete=false：业务流程跳过 owner_id/important 校验
                 if ($this->dialog_id > 0) {
                     $dialog = WebSocketDialog::find($this->dialog_id);
@@ -286,14 +287,15 @@ class UserDepartment extends AbstractModel
     /**
      * 罢免部门管理员
      * - 删部门管理员表记录
-     * - 从 users.department 移除该部门 ID（与负责人"离开部门"对齐）
-     * - 退出部门群（成员关系=群关系一致）
+     * - $keepMember=true（默认）：保留在 users.department 与部门群中，群内 role 从 2 降为 0
+     * - $keepMember=false：从 users.department 移除该部门 ID 并退出部门群
      * - 幂等
      *
-     * @param int $userid
+     * @param int  $userid
+     * @param bool $keepMember 是否保留为部门普通成员（不移出部门与部门群），默认 true
      * @return void
      */
-    public function delDeputy($userid)
+    public function delDeputy($userid, bool $keepMember = true)
     {
         if ($userid <= 0) {
             return;
@@ -309,30 +311,39 @@ class UserDepartment extends AbstractModel
             return;
         }
 
-        AbstractModel::transaction(function () use ($userid) {
+        AbstractModel::transaction(function () use ($userid, $keepMember) {
             $deleted = \DB::table('user_department_owners')
                 ->where('department_id', $this->id)
                 ->where('userid', $userid)
                 ->delete();
 
             if ($deleted > 0) {
-                // 从 users.department 移除该部门 ID
-                $user = User::whereUserid($userid)->first();
-                if ($user) {
-                    $userDeptIds = $user->department;
-                    if (in_array($this->id, $userDeptIds)) {
-                        $userDeptIds = array_diff($userDeptIds, [$this->id]);
-                        $user->department = "," . implode(",", $userDeptIds) . ",";
-                        $user->save();
+                if (!$keepMember) {
+                    // 从 users.department 移除该部门 ID
+                    $user = User::whereUserid($userid)->first();
+                    if ($user) {
+                        $userDeptIds = $user->department;
+                        if (in_array($this->id, $userDeptIds)) {
+                            $userDeptIds = array_diff($userDeptIds, [$this->id]);
+                            $user->department = "," . implode(",", $userDeptIds) . ",";
+                            $user->save();
+                        }
                     }
                 }
 
-                // 退出部门群（exitGroup 会清除 dialog_users 记录，role 随之消失）
                 if ($this->dialog_id > 0) {
                     $dialog = WebSocketDialog::find($this->dialog_id);
                     if ($dialog) {
-                        // checkDelete=false：业务流程跳过 owner_id/important 校验
-                        $dialog->exitGroup($userid, 'remove', false, true);
+                        if ($keepMember) {
+                            // 保留在部门群中，仅将群管理员 role=2 降为普通成员 role=0
+                            WebSocketDialogUser::where('dialog_id', $dialog->id)
+                                ->where('userid', $userid)
+                                ->where('role', 2)
+                                ->update(['role' => 0]);
+                        } else {
+                            // checkDelete=false：业务流程跳过 owner_id/important 校验
+                            $dialog->exitGroup($userid, 'remove', false, true);
+                        }
                         $dialog->pushMsg('groupUpdate', [
                             'id' => $dialog->id,
                             'deputy_ids' => $dialog->fresh()->deputy_ids,
@@ -379,13 +390,13 @@ class UserDepartment extends AbstractModel
      */
     public static function transfer($originalUserid, $newUserid)
     {
-        // 部门负责人转让（保持现有逻辑）
+        // 部门负责人转让（离职交接需移出离职原主：keepOldOwner=false）
         self::whereOwnerUserid($originalUserid)->chunkById(100, function ($list) use ($originalUserid, $newUserid) {
             /** @var self $item */
             foreach ($list as $item) {
                 $item->saveDepartment([
                     'owner_userid' => $newUserid,
-                ]);
+                ], 0, false);
             }
         });
         // 部门管理员离职清理（新增）：直接删除离职用户的所有部门管理员记录

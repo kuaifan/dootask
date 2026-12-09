@@ -101,9 +101,9 @@ class MultiOwnerDepartmentTest extends TestCase
         $dept->addDeputy($userid);
     }
 
-    private function simulateDelDeputy(UserDepartment $dept, int $userid): void
+    private function simulateDelDeputy(UserDepartment $dept, int $userid, bool $keepMember = true): void
     {
-        $dept->delDeputy($userid);
+        $dept->delDeputy($userid, $keepMember);
     }
 
     public function test_setup_works()
@@ -161,20 +161,42 @@ class MultiOwnerDepartmentTest extends TestCase
         $dialog = WebSocketDialog::find($dept->dialog_id);
         $dialog->joinGroup($newOwner->userid, 0, null, false);
 
-        // 转让主负责人
+        // 转让主负责人（默认 keepOldOwner=true：保留原主为部门普通成员，不退群）
         $dept->saveDepartment([
             'name' => $dept->name,
             'parent_id' => $dept->parent_id,
             'owner_userid' => $newOwner->userid,
         ]);
 
-        $oldRole = WebSocketDialogUser::where('dialog_id', $dept->dialog_id)
-            ->where('userid', $oldOwner->userid)->value('role');
+        $oldDialogUser = WebSocketDialogUser::where('dialog_id', $dept->dialog_id)
+            ->where('userid', $oldOwner->userid)->first();
         $newRole = WebSocketDialogUser::where('dialog_id', $dept->dialog_id)
             ->where('userid', $newOwner->userid)->value('role');
 
-        $this->assertEquals(0, (int)$oldRole, '原主应降为普通成员');
+        $this->assertNotNull($oldDialogUser, '默认更换负责人时原主应保留在部门群中');
+        $this->assertEquals(0, (int)$oldDialogUser->role, '原主应降为普通成员');
+        $this->assertContains($dept->id, User::find($oldOwner->userid)->department, '默认更换负责人时原主应保留在 users.department 中');
         $this->assertEquals(1, (int)$newRole, '新主 role 应为 1');
+    }
+
+    public function test_saveDepartment_owner_change_removes_old_owner_when_keep_disabled()
+    {
+        $oldOwner = $this->makeUser('d4c_old@test.local');
+        $newOwner = $this->makeUser('d4c_new@test.local');
+        $dept = $this->makeDepartment($oldOwner->userid);
+
+        // 显式关闭保留选项（keepOldOwner=false）：原主移出部门并退群
+        $dept->saveDepartment([
+            'name' => $dept->name,
+            'parent_id' => $dept->parent_id,
+            'owner_userid' => $newOwner->userid,
+        ], 0, false);
+
+        $this->assertNotContains($dept->id, User::find($oldOwner->userid)->department, 'keepOldOwner=false 时原主应从 users.department 移除');
+        $this->assertFalse(
+            WebSocketDialogUser::where('dialog_id', $dept->dialog_id)->where('userid', $oldOwner->userid)->exists(),
+            'keepOldOwner=false 时原主应退出部门群'
+        );
     }
 
     public function test_saveDepartment_owner_change_preserves_deputies()
@@ -265,7 +287,7 @@ class MultiOwnerDepartmentTest extends TestCase
         $this->simulateAddDeputy($dept, 99999);
     }
 
-    public function test_delDeputy_removes_owner_record_and_exits_department_group()
+    public function test_delDeputy_keeps_member_by_default_and_demotes_role()
     {
         $owner = $this->makeUser('d6_o@test.local');
         $deputy = $this->makeUser('d6_d@test.local');
@@ -279,16 +301,35 @@ class MultiOwnerDepartmentTest extends TestCase
             '任命部门管理员后应加入部门群'
         );
 
+        // 默认 keepMember=true：删管理员标记，但保留在部门与部门群中且 role 降为 0
         $this->simulateDelDeputy($dept, $deputy->userid);
 
         $dept = $dept->fresh();
         $this->assertNotContains($deputy->userid, $dept->deputy_userids);
-        // 罢免后从 users.department 移除（与负责人"离开部门"对齐）
-        $this->assertNotContains($dept->id, User::find($deputy->userid)->department, '罢免部门管理员后应从 users.department 移除');
-        // 退出部门群（成员关系=群关系一致）
-        $exists = WebSocketDialogUser::where('dialog_id', $dept->dialog_id)
-            ->where('userid', $deputy->userid)->exists();
-        $this->assertFalse($exists, '罢免部门管理员后应退出部门群（成员关系=群关系）');
+        $this->assertContains($dept->id, User::find($deputy->userid)->department, '默认罢免部门管理员后应保留在 users.department');
+        $dialogUser = WebSocketDialogUser::where('dialog_id', $dept->dialog_id)
+            ->where('userid', $deputy->userid)->first();
+        $this->assertNotNull($dialogUser, '默认罢免部门管理员后应保留在部门群中');
+        $this->assertEquals(0, (int)$dialogUser->role, '保留在部门群中时 role 应降为 0');
+    }
+
+    public function test_delDeputy_removes_member_and_exits_group_when_keep_disabled()
+    {
+        $owner = $this->makeUser('d6c_o@test.local');
+        $deputy = $this->makeUser('d6c_d@test.local');
+        $dept = $this->makeDepartment($owner->userid);
+        $this->simulateAddDeputy($dept, $deputy->userid);
+
+        // keepMember=false：从部门移除并退出部门群
+        $this->simulateDelDeputy($dept, $deputy->userid, false);
+
+        $dept = $dept->fresh();
+        $this->assertNotContains($deputy->userid, $dept->deputy_userids);
+        $this->assertNotContains($dept->id, User::find($deputy->userid)->department, 'keepMember=false 时应从 users.department 移除');
+        $this->assertFalse(
+            WebSocketDialogUser::where('dialog_id', $dept->dialog_id)->where('userid', $deputy->userid)->exists(),
+            'keepMember=false 时应退出部门群'
+        );
     }
 
     public function test_delDeputy_idempotent_for_non_deputy()
@@ -334,7 +375,7 @@ class MultiOwnerDepartmentTest extends TestCase
 
     public function test_user_transfer_inherits_departing_primary()
     {
-        // 部门负责人转让仍要把负责人身份传给接收人（保留现有行为）
+        // 部门负责人离职转让要把负责人身份传给接收人，同时将离职原主移出部门与部门群
         $departing = $this->makeUser('d7c_dep@test.local');
         $receiver = $this->makeUser('d7c_rec@test.local');
         $dept = $this->makeDepartment($departing->userid);
@@ -342,6 +383,11 @@ class MultiOwnerDepartmentTest extends TestCase
         UserDepartment::transfer($departing->userid, $receiver->userid);
 
         $this->assertEquals($receiver->userid, $dept->fresh()->owner_userid);
+        $this->assertNotContains($dept->id, User::find($departing->userid)->department, '离职原主应被移出部门');
+        $this->assertFalse(
+            WebSocketDialogUser::where('dialog_id', $dept->dialog_id)->where('userid', $departing->userid)->exists(),
+            '离职原主应退出部门群'
+        );
     }
 
     public function test_deleteDepartment_recursively_cleans_child_deputies()

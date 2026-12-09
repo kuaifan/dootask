@@ -92,7 +92,7 @@ class DepartmentDeputyImportantTest extends TestCase
     }
 
     /**
-     * 测试：罢免部门管理员后，应从部门群移出
+     * 测试：罢免部门管理员后默认保留在部门群且 role 降为 0；传入 keepMember=false 时移出部门群
      */
     public function test_del_deputy_removes_from_department_group()
     {
@@ -107,10 +107,16 @@ class DepartmentDeputyImportantTest extends TestCase
         $this->assertTrue(WebSocketDialogUser::where('dialog_id', $dept->dialog_id)
             ->where('userid', $deputy->userid)->exists());
 
-        // 罢免部门管理员
+        // 默认罢免：保留在部门群，role 降为 0
         $dept->delDeputy($deputy->userid);
+        $kept = WebSocketDialogUser::where('dialog_id', $dept->dialog_id)
+            ->where('userid', $deputy->userid)->first();
+        $this->assertNotNull($kept);
+        $this->assertEquals(0, (int)$kept->role);
 
-        // 验证已移出部门群
+        // 重新任命后显式 keepMember=false：移出部门群
+        $dept->addDeputy($deputy->userid);
+        $dept->delDeputy($deputy->userid, false);
         $this->assertFalse(WebSocketDialogUser::where('dialog_id', $dept->dialog_id)
             ->where('userid', $deputy->userid)->exists());
     }
@@ -177,7 +183,7 @@ class DepartmentDeputyImportantTest extends TestCase
     }
 
     /**
-     * 测试：罢免部门管理员后，从 users.department 移除
+     * 测试：罢免部门管理员默认保留在 users.department，传 keepMember=false 时移除
      */
     public function test_del_deputy_removes_from_department_members()
     {
@@ -191,12 +197,14 @@ class DepartmentDeputyImportantTest extends TestCase
         $deputy = $deputy->fresh();
         $this->assertContains($dept->id, $deputy->department);
 
-        // 罢免部门管理员
+        // 默认罢免：保留在部门
         $dept->delDeputy($deputy->userid);
+        $this->assertContains($dept->id, $deputy->fresh()->department);
 
-        // 应从部门移除
-        $deputy = $deputy->fresh();
-        $this->assertNotContains($dept->id, $deputy->department);
+        // 重新任命后显式不保留：从部门移除
+        $dept->addDeputy($deputy->userid);
+        $dept->delDeputy($deputy->userid, false);
+        $this->assertNotContains($dept->id, $deputy->fresh()->department);
     }
 
     /**

@@ -61,6 +61,10 @@ export type DepartmentForm = {
     parent_id: number
     owner_userid: number[]
     deputy_userids: number[]
+    /** 更换负责人时保留原负责人为普通成员（不退出部门和群） */
+    keep_old_owner: boolean
+    /** 罢免管理员时保留被移除管理员为普通成员（不退出部门和群） */
+    keep_removed_deputies: boolean
     dialog_group: 'new' | 'use'
     dialog_useid: number | ''
 }
@@ -72,6 +76,8 @@ export function departmentForm(node?: Partial<TeamDepartment>): DepartmentForm {
         parent_id: node?.parent_id ?? 0,
         owner_userid: node?.owner_userid ? [node.owner_userid] : [],
         deputy_userids: [...node?.deputy_userids ?? []],
+        keep_old_owner: true,
+        keep_removed_deputies: true,
         dialog_group: 'new',
         dialog_useid: '',
     }
@@ -94,13 +100,16 @@ export async function saveDepartment(form: DepartmentForm, oldDeputies: readonly
         name: form.name,
         parent_id: form.parent_id,
         owner_userid: form.owner_userid[0] ?? 0,
-        ...form.id === 0 ? {dialog_group: form.dialog_group, dialog_useid: form.dialog_useid} : {},
+        ...form.id === 0
+            ? {dialog_group: form.dialog_group, dialog_useid: form.dialog_useid}
+            : {keep_old_owner: form.keep_old_owner ? 1 : 0},
     })
     const id = form.id || Number(data?.id) || 0
     const {add, del} = diffIds(oldDeputies, form.deputy_userids)
+    const keepMember = form.keep_removed_deputies ? 1 : 0
     const results = await Promise.allSettled([
         ...add.map(userid => post('users/department/adddeputy', {id, userid})),
-        ...del.map(userid => post('users/department/deldeputy', {id, userid})),
+        ...del.map(userid => post('users/department/deldeputy', {id, userid, keep_member: keepMember})),
     ])
     const errors = results.flatMap(result => result.status === 'rejected' ? [errorText(result.reason)] : [])
     return {msg, errors}
@@ -241,6 +250,13 @@ export function disableShortcuts(): DateShortcut[] {
 }
 
 // ---------- 编辑 / 创建用户 ----------
+
+/** 成员所在且担任负责人或部门管理员的部门 ID（编辑用户信息时禁止移出） */
+export function managedDepartmentIds(userid: number, nodes: readonly TeamDepartmentNode[]): number[] {
+    return nodes
+        .filter(node => node.owner_userid === userid || node.deputy_userids.includes(userid))
+        .map(node => node.id)
+}
 
 export type UserEditForm = {
     nickname: string
