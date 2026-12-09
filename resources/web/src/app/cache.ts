@@ -35,7 +35,6 @@ const KEEP_IDB: IdbKey[] = [
     'cacheTranslationLanguage',
     'cacheTranslations',
     'cacheEmojis',
-    'mcpServerStatus',
     'aiAssistant.model',
     'aiSearch',
 ]

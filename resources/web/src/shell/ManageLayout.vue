@@ -1,12 +1,10 @@
 <script setup lang="ts">
 /**
  * /manage 下所有页面的外壳：横屏用桌面框架（侧栏 + 页面区），竖屏用移动端框架（页面栈 + 底栏）
- * - 主框架的抽屉、全局搜索、会话弹窗、工作报告、创建群组 / 接龙 / 投票 / 新建项目 / 负责人视角 / 加入项目 / 导出签到数据弹窗、桌面 MCP 服务器、全局效果、快捷键、新消息通知、打开会话的命令在这里挂一次
+ * - 主框架的抽屉、全局搜索、会话弹窗、工作报告、创建群组 / 接龙 / 投票 / 新建项目 / 负责人视角 / 加入项目 / 导出签到数据弹窗、全局效果、快捷键、新消息通知、打开会话的命令在这里挂一次
  * - 未登录时什么都不显示（旧版同样隐藏侧栏和页面区）
  */
 import {computed, ref, watch} from 'vue'
-import {useMcpServer} from '@/ai/mcp-server'
-import McpHelperModal from '@/ai/McpHelperModal.vue'
 import {windowState} from '@/app/window-state'
 import '@/application/drawers'
 import '@/checkin/drawers'
@@ -58,7 +56,6 @@ function onDrawerOpen(value: boolean) {
 }
 
 useShellEffects()
-useMcpServer()
 useShortcuts()
 useMessageNotify()
 useDialogShell()
@@ -90,7 +87,6 @@ useReportShell()
         <TaskExport />
         <CheckinExport />
         <TaskOperation />
-        <McpHelperModal />
         <UserDetailModal />
     </template>
 </template>

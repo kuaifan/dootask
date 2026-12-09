@@ -78,8 +78,6 @@ export interface ShellCommands {
     'export.task': void
     'export.overdue': void
     'export.checkin': void
-    /** 桌面 MCP 服务器说明（Electron） */
-    'mcp.helper': void
     /** 移动端点击当前所在的 Tab（如消息页滚到下一条未读） */
     'tab.reselect': TabName
 }

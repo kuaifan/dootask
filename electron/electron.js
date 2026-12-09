@@ -38,7 +38,6 @@ const navigation = require('./lib/navigation');
 const config = require('./package.json');
 const electronDown = require("./electron-down");
 const electronMenu = require("./electron-menu");
-const { startMCPServer, stopMCPServer } = require("./lib/mcp");
 const {onRenderer, renderer} = require("./lib/renderer");
 const {onExport} = require("./lib/pdf-export");
 const {allowedCalls, isWin} = require("./lib/other");
@@ -63,7 +62,6 @@ let isReady = false,
 
 // 服务器配置
 let serverPort = 22223,
-    mcpPort = 22224,
     serverPublicDir = path.join(__dirname, 'public'),
     serverUrl = "",
     serverTimer = null;
@@ -875,19 +873,6 @@ ipcMain.on('setDockBadge', (event, args) => {
         mainTray.setTitle(text)
     }
     event.returnValue = "ok"
-})
-
-/**
- * MCP 服务器状态切换
- * @param args
- */
-ipcMain.on('mcpServerToggle', (event, args) => {
-    const { running } = args;
-    if (running === 'running') {
-        startMCPServer(mainWindow, mcpPort)
-    } else {
-        stopMCPServer()
-    }
 })
 
 /**

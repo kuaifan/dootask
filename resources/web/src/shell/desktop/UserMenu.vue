@@ -12,7 +12,6 @@ import {clearCacheOnNextLaunch} from '@/app/cache'
 import {goForward} from '@/app/navigation'
 import {signOut} from '@/app/session'
 import {$L} from '@/i18n'
-import {mcpRunning, setMcpRunning} from '@/ai/mcp-server'
 import {isElectron} from '@/platform/env'
 import {reloadPage} from '@/platform/page'
 import {useOwnerViewStore} from '@/project/owner-view'
@@ -84,7 +83,6 @@ const items = computed(() => {
         ...visible(functions.enabled('recent'), {label: $L('最近打开的任务'), children: recentMenu.value}),
         ...visible(functions.enabled('favorite'), {label: $L('我的收藏'), command: 'favorite'}),
         ...visible(isElectron, {label: $L('下载内容'), command: 'download'}),
-        ...visible(isElectron, {label: $L('启用桌面 MCP 服务器'), command: 'mcpServer', checked: mcpRunning.value}),
     ]]
     const ownerViewItems = visible(ownerView.available, {label: $L('负责人视角'), command: 'ownerView'})
     if (user.isAdmin) {
@@ -193,12 +191,6 @@ function onCommand(command: DropdownOption['command']) {
             return
         case 'download':
             openDownloadWindow()
-            return
-        case 'mcpServer':
-            runCommand('mcp.helper')
-            if (!mcpRunning.value) {
-                setMcpRunning(true)
-            }
             return
         case 'downloadClient':
             runCommand('client.download')
