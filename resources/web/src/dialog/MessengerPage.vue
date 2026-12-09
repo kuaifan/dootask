@@ -121,6 +121,9 @@ onActivated(() => {
     refresh(refreshed ? REFRESH_DELAY : 0)
     refreshed = true
     void checkAppNotifyPermission()
+    if (!windowState.portrait && currentDialog.id > 0) {
+        list.value?.scrollToActive()
+    }
     offReselect = registerCommand('tab.reselect', name => {
         if (name === 'dialog') {
             list.value?.shakeUnread()

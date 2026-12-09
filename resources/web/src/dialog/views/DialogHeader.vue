@@ -6,16 +6,16 @@
  *   群聊点头像预览大图，单聊点头像、名称打开用户详情；任务已完成的任务群右侧画个淡淡的对勾
  * - 类型标签栏：消息 / 待办（我未完成的数量）/ 标注 / 图片 / 文件 / 链接，有内容才显示；项目 / 任务 / OKR 群多一个"打开项目 / 任务 / OKR"
  *   横屏在标题下面，竖屏是导航栏下的一条；搜索中、键盘高于 120 时隐藏
- * - 更多菜单：搜索消息、独立窗口（Electron 主窗口；会话弹窗里点了顺便关掉弹窗）；单聊查看详情、修改资料、修改提示词、创建群组、举报投诉；群聊群组设置、修改资料、查看头像、举报投诉、退出 / 转让 / 解散
+ * - 更多菜单：搜索消息、独立窗口（Electron 主窗口；会话弹窗里点了顺便关掉弹窗）、在消息中显示（会话弹窗）；单聊查看详情、修改资料、修改提示词、创建群组、举报投诉；群聊群组设置、修改资料、查看头像、举报投诉、退出 / 转让 / 解散
  *   群组设置、修改资料、修改提示词、转让群主、举报投诉交给外面（emit manage）
  * - 会话内搜索：停止输入 600ms 后搜，从最新一条开始定位；上 / 下循环切换；Esc、取消退出
  * - iOS 竖屏页面被系统顶起时（键盘弹出）导航栏跟着下移
  * - 隐藏了系统标题栏的独立窗口：两边让出系统按钮（竖屏标题仍居中），空白处拖动窗口，mac 红绿灯对齐名称那一行；
  *   横屏改为单行（高 52，不显示头像），类型标签放在右侧，放不下时收成当前类型的下拉
  */
-import {computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch} from 'vue'
+import {computed, h, nextTick, onBeforeUnmount, ref, useTemplateRef, watch} from 'vue'
 import {createReusableTemplate, useElementSize} from '@vueuse/core'
-import {ChevronDown, ChevronUp, CircleCheckBig, Ellipsis, LoaderCircle, Search, X} from 'lucide-vue-next'
+import {ChevronDown, ChevronUp, CircleCheckBig, Ellipsis, LoaderCircle, Maximize, Minimize, Search, X} from 'lucide-vue-next'
 import {get} from '@/api/client'
 import {toastApiError} from '@/api/feedback'
 import {goForward} from '@/app/navigation'
@@ -30,6 +30,8 @@ import {runCommand} from '@/shell/commands'
 import NavBack from '@/shell/mobile/NavBack.vue'
 import NavIcon from '@/shell/mobile/NavIcon.vue'
 import type {DropdownEntry} from '@/ui/dropdown'
+import {isInteractiveTarget} from '@/ui/floating-window'
+import {openMenu} from '@/ui/menu'
 import {toast} from '@/ui/toast'
 import DooInput from '@/ui/DooInput.vue'
 import {useUserBasicStore} from '@/user/basic'
@@ -37,10 +39,11 @@ import {onlineText} from '@/user/online'
 import UserAvatar from '@/user/UserAvatar.vue'
 import {useUserStore} from '@/user/store'
 import DialogAvatar from '../DialogAvatar.vue'
+import DialogSwitcher from './DialogSwitcher.vue'
 import {confirmDisbandGroup, confirmExitGroup} from '../group'
 import {previewImage} from '../message-file'
 import type {MessageType} from '../message-rows'
-import {closeDialog, openDialogWindow} from '../open'
+import {closeDialog, openDialogInMessenger, openDialogWindow} from '../open'
 import {dialogCompleted, dialogNum, dialogTags, isAiBotDialog, isAiEmployeeDialog} from '../rules'
 import {useDialogStore} from '../store'
 import type {Dialog} from '../types'
@@ -48,10 +51,14 @@ import type {Dialog} from '../types'
 /** 交给外面处理的菜单项（群组与会话管理） */
 export type DialogManageAction = 'groupInfo' | 'edit' | 'aiPrompt' | 'transfer' | 'report'
 
-const {dialog, back = false, closable = false, loading = false, todoCount = 0, divider = true} = defineProps<{
+const {dialog, back = false, closable = false, maximized = false, draggable = false, loading = false, todoCount = 0, divider = true} = defineProps<{
     dialog: Dialog
     back?: boolean
     closable?: boolean
+    /** 聊天浮窗是否处于全屏 / 最大化状态 */
+    maximized?: boolean
+    /** 标题栏空白处可拖动、双击切换最大化（聊天浮窗） */
+    draggable?: boolean
     /** 已有消息时又在拉 */
     loading?: boolean
     /** 我在这个会话里未完成的待办数 */
@@ -66,6 +73,10 @@ const searching = defineModel<boolean>('searching', {default: false})
 const emit = defineEmits<{
     back: []
     close: []
+    /** 切换最大化 / 还原（聊天浮窗） */
+    toggleMaximize: []
+    /** 标题栏空白处按下开始拖动（聊天浮窗） */
+    dragStart: [event: PointerEvent]
     /** 定位到消息（搜索结果） */
     locate: [msgId: number]
     manage: [action: DialogManageAction]
@@ -132,19 +143,21 @@ const types = computed(() => {
 const typesShow = computed(() => !compact.value && !searching.value && types.value.length > 1)
 /** 单行导航栏：隐藏了系统标题栏的独立窗口横屏时 */
 const singleRow = computed(() => titleBarHidden.value && !portrait.value)
+/** 横屏支持把类型标签平铺到标题栏右侧的模式（独立窗口 / 聊天浮窗） */
+const inlineTypesMode = computed(() => !portrait.value && (singleRow.value || closable))
 // 名称那一行的中线：竖屏导航栏高 48 / 52；横屏隐藏了系统标题栏时是单行（高 52）
 useWindowTitleBar(() => portrait.value && typesShow.value ? 24 : 26)
 
 const [DefineTypeLabel, TypeLabel] = createReusableTemplate<{item: TypeItem}>()
 const [DefineTypes, LandscapeTypes] = createReusableTemplate<{inline: boolean}>()
-/** 单行时类型标签和名称（至少留 NAME_MIN_WIDTH）排得下才平铺，否则收成下拉 */
+/** 单行时类型标签和名称（至少留 NAME_MIN_WIDTH）排得下才平铺，否则独立窗口收成下拉、聊天浮窗落到下方独立分类条 */
 const NAME_MIN_WIDTH = 160
 const headerEl = useTemplateRef<HTMLElement>('header')
 const inlineTypesEl = useTemplateRef<HTMLElement>('inlineTypes')
 const {width: headerWidth} = useElementSize(headerEl)
 const {width: inlineTypesWidth} = useElementSize(inlineTypesEl)
-/** 名称右侧另有：标签左边距 16、更多按钮（有关闭按钮时 38，否则 38 - 8），关闭按钮 38 + 4 - 10 */
-const typesFit = computed(() => headerWidth.value - NAME_MIN_WIDTH - 16 - (closable ? 70 : 30) >= inlineTypesWidth.value)
+/** 名称右侧另有：标签边距、右侧操作按钮（聊天浮窗含头像 36+10、三按钮 ~100、分类边距 18；独立窗口无头像，单按钮 30 + 左距 16） */
+const typesFit = computed(() => inlineTypesWidth.value > 0 && headerWidth.value - (closable ? NAME_MIN_WIDTH + 172 : NAME_MIN_WIDTH + 46) >= inlineTypesWidth.value)
 const currentType = computed(() => types.value.find(item => item.type === type.value) ?? types.value[0]!)
 const typeMenu = computed<DropdownEntry[]>(() => types.value.map(item => ({label: item.label, command: item.type, checked: item.type === type.value})))
 const typeOf = (command: unknown) => types.value.find(item => item.type === command)!
@@ -191,6 +204,7 @@ const menu = computed(() => {
     const items: (DropdownEntry | false)[] = [
         {label: $L('搜索消息'), command: 'search'},
         env.isMainWindow && {label: $L('独立窗口'), command: 'window'},
+        closable && {label: $L('在消息中显示'), command: 'messenger'},
     ]
     if (dialog.type === 'user') {
         const peer = dialog.dialog_user?.userid ?? 0
@@ -225,6 +239,28 @@ const menu = computed(() => {
     return items.filter(item => item !== false)
 })
 
+function onMoreClick(event: MouseEvent) {
+    openMenu({
+        target: event.currentTarget as Element,
+        placement: 'bottom-end',
+        items: menu.value,
+        header: () => h(DialogSwitcher, {currentId: dialog.id}),
+        onSelect: item => onMenu(item.command),
+    })
+}
+
+function onHeaderPointerDown(event: PointerEvent) {
+    if (draggable && !maximized && !searching.value && !isInteractiveTarget(event.target)) {
+        emit('dragStart', event)
+    }
+}
+
+function onHeaderDblClick(event: MouseEvent) {
+    if (draggable && !searching.value && !isInteractiveTarget(event.target)) {
+        emit('toggleMaximize')
+    }
+}
+
 function onMenu(command: unknown) {
     switch (command) {
         case 'search':
@@ -235,6 +271,9 @@ function onMenu(command: unknown) {
             if (router.currentRoute.value.name !== 'manage-messenger') {
                 closeDialog()
             }
+            break
+        case 'messenger':
+            openDialogInMessenger(dialog.id)
             break
         case 'detail':
             viewDetail()
@@ -358,7 +397,7 @@ onBeforeUnmount(() => {
     </DefineTypeLabel>
     <DefineTypes v-slot="{inline}">
         <ul class="flex items-center gap-1.5">
-            <li v-for="item in types" :key="item.type" class="min-w-0" :class="!inline && 'mt-1 -mb-1.5'">
+            <li v-for="item in types" :key="item.type" class="min-w-0" :class="!inline && 'mt-1'">
                 <button
                     type="button"
                     class="flex max-w-full cursor-pointer items-center rounded-[5px] px-1.5 text-[12px] leading-6 whitespace-nowrap"
@@ -374,45 +413,50 @@ onBeforeUnmount(() => {
         <header
             ref="header"
             class="titlebar-drag relative flex items-center"
-            :class="portrait
-                ? [typesShow ? 'h-12' : 'h-[52px]', 'justify-center']
-                : [singleRow ? 'h-[52px]' : 'h-[68px]', 'pr-[calc(--spacing(5.5)+var(--titlebar-right))] pl-[calc(--spacing(5.5)+var(--titlebar-left))]', {'border-b border-separator': divider}]"
+            :class="[
+                portrait
+                    ? [typesShow ? 'h-12' : 'h-[52px]', 'justify-center']
+                    : [singleRow ? 'h-[52px]' : closable ? 'h-[56px]' : 'h-[68px]', closable ? 'px-3' : 'pr-[calc(--spacing(5.5)+var(--titlebar-right))] pl-[calc(--spacing(5.5)+var(--titlebar-left))]', {'border-b border-separator': divider && !closable}],
+                draggable && !maximized && !searching && 'cursor-move',
+            ]"
+            @pointerdown="onHeaderPointerDown"
+            @dblclick="onHeaderDblClick"
         >
             <NavBack v-if="back" class="absolute! inset-y-0 left-(--titlebar-left)" @click="emit('back')">
                 <span v-if="otherUnread" class="absolute top-1/2 left-8 h-6 min-w-6 -translate-y-1/2 rounded-full bg-fill-pressed px-1.5 text-center text-[14px] leading-6 font-medium text-text">{{ otherUnread }}</span>
             </NavBack>
 
             <div class="flex min-w-0 items-center" :class="portrait ? 'mx-[calc(84px+max(var(--titlebar-left),var(--titlebar-right)))] justify-center' : 'flex-1'">
-                <button v-if="!portrait && !singleRow" type="button" class="mr-3 shrink-0 cursor-pointer" @click="viewDetail">
-                    <DialogAvatar v-if="dialog.type === 'group'" :avatar="dialog.avatar" :group-type="dialog.group_type" :size="42" />
-                    <UserAvatar v-else-if="dialog.dialog_user" :userid="dialog.dialog_user.userid" :size="42" />
-                    <DialogAvatar v-else person :size="42" />
+                <button v-if="!portrait && !singleRow" type="button" class="flex shrink-0 cursor-pointer" :class="closable ? 'mr-2.5' : 'mr-3'" @click="viewDetail">
+                    <DialogAvatar v-if="dialog.type === 'group'" :avatar="dialog.avatar" :group-type="dialog.group_type" :size="closable ? 36 : 42" />
+                    <UserAvatar v-else-if="dialog.dialog_user" :userid="dialog.dialog_user.userid" :size="closable ? 36 : 42" />
+                    <DialogAvatar v-else person :size="closable ? 36 : 42" />
                 </button>
                 <div class="flex min-w-0 flex-col justify-center" :class="portrait ? 'items-center' : ['relative flex-1', {'pr-[60px]': completed}]">
-                    <div class="flex max-w-full items-center gap-1.5 leading-[22px]">
-                        <DooTag v-for="tag in tags" :key="tag.text" :type="tag.type">{{ $L(tag.text) }}</DooTag>
-                        <h2 class="cursor-pointer truncate text-[17px] font-semibold text-text select-text" @click="viewDetail">{{ dialog.name }}</h2>
-                        <em v-if="peopleNum > 0" class="shrink-0 cursor-pointer text-[17px] font-medium text-text not-italic" @click="emit('manage', 'groupInfo')">({{ peopleNum }})</em>
-                        <DooTag v-if="dialog.bot">{{ isAiBotDialog(dialog) ? $L('AI 员工') : $L('机器人') }}</DooTag>
-                        <DooTag v-if="groupLabel" class="cursor-pointer" @click="emit('manage', 'groupInfo')">{{ $L(groupLabel) }}</DooTag>
+                    <div class="flex max-w-full items-center gap-1.5" :class="closable ? 'h-5 leading-5' : 'leading-[22px]'">
+                        <DooTag v-for="tag in tags" :key="tag.text" :type="tag.type" :size="closable ? 'small' : 'default'">{{ $L(tag.text) }}</DooTag>
+                        <h2 data-no-drag class="cursor-pointer truncate font-semibold text-text select-text" :class="closable ? 'text-[16px]' : 'text-[17px]'" @click="viewDetail">{{ dialog.name }}</h2>
+                        <em v-if="peopleNum > 0" data-no-drag class="shrink-0 cursor-pointer font-medium text-text not-italic" :class="closable ? 'text-[15px]' : 'text-[17px]'" @click="emit('manage', 'groupInfo')">({{ peopleNum }})</em>
+                        <DooTag v-if="dialog.bot" :size="closable ? 'small' : 'default'">{{ isAiBotDialog(dialog) ? $L('AI 员工') : $L('机器人') }}</DooTag>
+                        <DooTag v-if="groupLabel" data-no-drag :size="closable ? 'small' : 'default'" class="cursor-pointer" @click="emit('manage', 'groupInfo')">{{ $L(groupLabel) }}</DooTag>
                         <DooIcon v-if="loadingShow" :icon="LoaderCircle" class="shrink-0 animate-spin text-[16px] text-text-3" />
                     </div>
                     <div v-if="portrait && peerOnline" class="scale-90 truncate pt-0.5 text-[12px] leading-4" :class="peerOnline.online ? 'text-primary' : 'text-text-4'">
                         {{ peerOnline.text }}
                     </div>
-                    <LandscapeTypes v-if="typesShow && !portrait && !singleRow" :inline="false" />
+                    <LandscapeTypes v-if="typesShow && !portrait && !inlineTypesMode" :inline="false" />
                     <DooIcon v-if="completed && !portrait" :icon="CircleCheckBig" class="pointer-events-none absolute top-1/2 right-2 z-2 -translate-y-1/2 text-[40px] text-success-text opacity-20" />
                 </div>
             </div>
 
             <DooIcon v-if="completed && portrait" :icon="CircleCheckBig" class="pointer-events-none absolute top-1/2 right-11 z-2 -translate-y-1/2 text-[36px] text-success-text opacity-20" />
 
-            <template v-if="typesShow && singleRow">
+            <template v-if="typesShow && inlineTypesMode">
                 <!-- 放不下时仍留着（不可见）量宽度，宽度够了再换回平铺 -->
-                <div ref="inlineTypes" class="ml-4 shrink-0" :class="!typesFit && 'invisible absolute right-0'">
+                <div ref="inlineTypes" class="shrink-0" :class="[closable ? 'mr-1 ml-3.5' : 'ml-4', !typesFit && 'pointer-events-none invisible absolute right-0']">
                     <LandscapeTypes :inline="true" />
                 </div>
-                <DooDropdown v-if="!typesFit" :items="typeMenu" placement="bottom-end" class="ml-4 shrink-0" @command="command => selectType(command as TypeTab)">
+                <DooDropdown v-if="singleRow && !typesFit" :items="typeMenu" placement="bottom-end" class="ml-4 shrink-0" @command="command => selectType(command as TypeTab)">
                     <button type="button" class="flex cursor-pointer items-center rounded-[5px] bg-primary-soft px-1.5 text-[12px] leading-6 font-medium whitespace-nowrap text-primary">
                         <TypeLabel :item="currentType" />
                         <DooIcon :icon="ChevronDown" class="ml-0.5 text-[14px]" />
@@ -423,7 +467,34 @@ onBeforeUnmount(() => {
                 </DooDropdown>
             </template>
 
-            <DooDropdown :items="menu" placement="bottom-end" :class="portrait ? 'absolute! inset-y-0 right-(--titlebar-right)' : {'-mr-2': !closable}" @command="onMenu">
+            <div v-if="closable" class="-mr-1.5 flex shrink-0 items-center gap-0.5">
+                <button
+                    type="button"
+                    class="flex size-8 cursor-pointer items-center justify-center rounded-md text-[20px] text-text-2 transition-colors hover:bg-fill"
+                    :aria-label="$L('更多')"
+                    @click="onMoreClick"
+                >
+                    <DooIcon :icon="Ellipsis" />
+                </button>
+                <button
+                    v-tooltip="maximized ? $L('退出全屏') : $L('全屏')"
+                    type="button"
+                    class="flex size-8 cursor-pointer items-center justify-center rounded-md text-[17px] text-text-3 transition-colors hover:bg-fill hover:text-text-2"
+                    :aria-label="maximized ? $L('退出全屏') : $L('全屏')"
+                    @click="emit('toggleMaximize')"
+                >
+                    <DooIcon :icon="maximized ? Minimize : Maximize" />
+                </button>
+                <button
+                    type="button"
+                    class="group/close flex size-8 cursor-pointer items-center justify-center rounded-md text-[22px] text-text-3 transition-colors hover:bg-fill hover:text-text-2"
+                    :aria-label="$L('关闭')"
+                    @click="emit('close')"
+                >
+                    <DooIcon :icon="X" :stroke-width="1.5" class="transition-transform duration-200 group-hover/close:-rotate-90" />
+                </button>
+            </div>
+            <DooDropdown v-else :items="menu" placement="bottom-end" :class="portrait ? 'absolute! inset-y-0 right-(--titlebar-right)' : '-mr-2'" @command="onMenu">
                 <NavIcon v-if="portrait" :icon="Ellipsis" :aria-label="$L('更多')" />
                 <button
                     v-else
@@ -434,15 +505,6 @@ onBeforeUnmount(() => {
                     <DooIcon :icon="Ellipsis" />
                 </button>
             </DooDropdown>
-            <button
-                v-if="closable"
-                type="button"
-                class="group/close -mr-2.5 ml-1 flex size-[38px] shrink-0 cursor-pointer items-center justify-center text-[24px] text-text-3 hover:text-text-2"
-                :aria-label="$L('关闭')"
-                @click="emit('close')"
-            >
-                <DooIcon :icon="X" :stroke-width="1.5" class="transition-transform duration-200 group-hover/close:-rotate-90" />
-            </button>
 
             <div v-if="searching" class="absolute inset-x-0 top-0 bottom-px z-3 flex items-center pr-(--titlebar-right) pl-(--titlebar-left)" :class="portrait ? 'bg-bg' : 'bg-canvas'">
                 <div class="ml-3.5 flex items-center text-[18px] text-text-2">
@@ -469,6 +531,12 @@ onBeforeUnmount(() => {
                 <button type="button" class="cursor-pointer px-4.5 text-[14px] text-primary" @click="closeSearch">{{ $L('取消') }}</button>
             </div>
         </header>
+
+        <div v-if="typesShow && closable && !portrait && !singleRow && !typesFit" class="-mt-1 flex h-[30px] shrink-0 items-center px-3 pb-1">
+            <div class="w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <LandscapeTypes :inline="true" />
+            </div>
+        </div>
 
         <ul v-if="typesShow && portrait" class="flex h-9.5 items-start overflow-x-auto px-2 pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <li v-for="item in types" :key="item.type" class="shrink-0">

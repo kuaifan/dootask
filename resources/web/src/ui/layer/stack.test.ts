@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest'
 import {effectScope, nextTick, ref, type EffectScope} from 'vue'
-import {aboveLayers, closeTopLayer, masked, maskLayer, useLayer} from './stack'
+import {aboveLayers, closeMaskedLayers, closeTopLayer, masked, maskLayer, useLayer} from './stack'
 
 const scopes: EffectScope[] = []
 
@@ -90,5 +90,16 @@ describe('closeTopLayer', () => {
     it('没有 onBack 的层挡住返回但不关闭', () => {
         open()
         expect(closeTopLayer()).toBe(true)
+    })
+})
+
+describe('closeMaskedLayers', () => {
+    it('从上到下只关闭带遮罩的浮层，保留无遮罩浮层', () => {
+        const order: string[] = []
+        open({mask: true, onBack: () => order.push('bottom-mask')})
+        open({mask: false, onBack: () => order.push('float')})
+        open({mask: true, onBack: () => order.push('top-mask')})
+        closeMaskedLayers()
+        expect(order).toEqual(['top-mask', 'bottom-mask'])
     })
 })

@@ -7,9 +7,10 @@
  * - ⌘ / Ctrl + 点击（app/new-window-click）：另开会话独立窗口（要先向服务端要会话的，点击时就记下）
  * - 当前会话被删除后关闭；横屏访问会话页地址时改到消息页里打开
  */
-import {onScopeDispose, reactive, ref, watch, watchEffect} from 'vue'
+import {onScopeDispose, reactive, ref, shallowRef, watch, watchEffect} from 'vue'
 import {get} from '@/api/client'
 import {alertApiError} from '@/api/feedback'
+import {recentClickOrigin, type ClickOrigin} from '@/app/click-origin'
 import {goForward} from '@/app/navigation'
 import {isNewWindowClick} from '@/app/new-window-click'
 import {openWindow} from '@/app/open'
@@ -20,6 +21,8 @@ import {apiUrl} from '@/platform/url'
 import {useBadgeStore} from '@/shell/badges'
 import {shellOpenNative} from '@/shared-webview/shell'
 import {registerCommand} from '@/shell/commands'
+import {closeMaskedLayers} from '@/ui/layer/stack'
+import {messengerKeywords} from './messenger-search'
 import {dialogNum, dialogUnread} from './rules'
 import {useDialogStore} from './store'
 import type {Dialog} from './types'
@@ -27,8 +30,14 @@ import type {Dialog} from './types'
 /** 横屏的当前会话（会话独立页里是本页的会话）；msgId 是要定位的消息，seq 每次打开加一（再次定位同一条消息也能触发） */
 export const currentDialog = reactive({id: 0, msgId: 0, seq: 0})
 
-/** 横屏不在消息页时显示会话弹窗 */
+/** 横屏不在消息页时显示会话浮窗 */
 export const dialogModalOpen = ref(false)
+
+/** 浮窗弹出动画的起点（最近一次真实点击坐标，没有则从浮窗中心弹出） */
+export const dialogModalOrigin = shallowRef<ClickOrigin | null>(null)
+
+/** 关闭会话延迟清理的序号，防止关闭期间重新打开或切到消息页后被旧回调清空 */
+let closeSeq = 0
 
 /** 会话弹窗已打开时再打开会话：弹窗置顶 */
 const modalRaisers = new Set<() => void>()
@@ -39,7 +48,7 @@ export function onDialogModalRaise(raise: () => void): () => void {
 }
 
 /** newWindow 默认取调用时这次点击有没有按着 ⌘ / Ctrl */
-export async function openDialog(dialogId: number, msgId = 0, newWindow = isNewWindowClick()): Promise<void> {
+export async function openDialog(dialogId: number, msgId = 0, newWindow = isNewWindowClick(), origin: ClickOrigin | null = recentClickOrigin()): Promise<void> {
     const dialogs = useDialogStore()
     if (dialogId > 0 && !dialogs.find(dialogId)) {
         await dialogs.loadOne(dialogId, 300)
@@ -64,15 +73,22 @@ export async function openDialog(dialogId: number, msgId = 0, newWindow = isNewW
         goForward({name: 'manage-dialog', params: {dialogId}, query: msgId > 0 ? {msg: msgId} : {}})
         return
     }
-    showDialogModal(dialogId, msgId)
+    showDialogModal(dialogId, msgId, origin)
 }
 
-/** 横屏设为当前会话：消息页右侧显示，其他页面弹出会话弹窗（已打开时置顶） */
-export function showDialogModal(dialogId: number, msgId = 0): void {
+/** 横屏设为当前会话：消息页右侧显示，其他页面弹出会话浮窗（已打开时置顶） */
+export function showDialogModal(dialogId: number, msgId = 0, origin: ClickOrigin | null = recentClickOrigin()): void {
+    closeSeq++
+    const switched = currentDialog.id !== dialogId
     Object.assign(currentDialog, {id: dialogId, msgId, seq: currentDialog.seq + 1})
     if (router.currentRoute.value.name !== 'manage-messenger') {
         if (dialogModalOpen.value) {
+            if (switched) {
+                dialogModalOrigin.value = origin
+            }
             modalRaisers.forEach(raise => raise())
+        } else {
+            dialogModalOrigin.value = origin
         }
         dialogModalOpen.value = true
     }
@@ -90,17 +106,31 @@ export function openDialogWindow(dialogId: number, msgId = 0): void {
 /** 关闭横屏的当前会话（弹窗先关，等关闭动画开始后再清当前会话，避免重渲染卡住动画首帧） */
 export function closeDialog(): void {
     dialogModalOpen.value = false
+    const seq = ++closeSeq
     requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (!dialogModalOpen.value) {
+        if (seq === closeSeq && !dialogModalOpen.value) {
             currentDialog.id = 0
             currentDialog.msgId = 0
         }
     }))
 }
 
+/** 关闭会话弹窗并跳到消息页打开该会话（顺便收起下方遮住页面的弹窗 / 抽屉、清空旧搜索词） */
+export function openDialogInMessenger(dialogId: number): void {
+    closeSeq++
+    dialogModalOpen.value = false
+    if (currentDialog.id !== dialogId) {
+        Object.assign(currentDialog, {id: dialogId, msgId: 0, seq: currentDialog.seq + 1})
+    }
+    messengerKeywords.dialog = ''
+    closeMaskedLayers()
+    goForward({name: 'manage-messenger', params: {dialogAction: 'dialog'}})
+}
+
 /** 打开和某人的单聊：本地没有时向服务端要（没有会自动创建） */
 export async function openDialogUser(userid: number): Promise<void> {
     const newWindow = isNewWindowClick()
+    const origin = recentClickOrigin()
     const dialogs = useDialogStore()
     let dialog = dialogs.findUser(userid)
     if (!dialog) {
@@ -108,7 +138,7 @@ export async function openDialogUser(userid: number): Promise<void> {
         dialogs.save(data)
         dialog = data
     }
-    await openDialog(dialog.id, 0, newWindow)
+    await openDialog(dialog.id, 0, newWindow, origin)
 }
 
 /** 告诉服务端打开了会话（机器人据此发欢迎语等） */
@@ -159,6 +189,14 @@ export function useDialogShell(): void {
             .then(() => openDialog(Number(params['dialogId']), Number(query['msg']) || 0))
             .catch(alertApiError)
     }, {immediate: true})
+
+    // 带着无遮罩聊天浮窗主动切到消息页时，自动收起浮窗并保留当前会话给消息页右侧承接
+    watch(() => router.currentRoute.value.name === 'manage-messenger', inMessenger => {
+        if (inMessenger && dialogModalOpen.value) {
+            closeSeq++
+            dialogModalOpen.value = false
+        }
+    })
 
     watch(() => currentDialog.id > 0 && !dialogs.find(currentDialog.id), gone => {
         if (gone) {

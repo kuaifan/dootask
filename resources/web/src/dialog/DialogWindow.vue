@@ -62,14 +62,18 @@ import {reportDialogOpen} from './open'
 import {useSendingStore} from './sending'
 import {isAiBotDialog} from './rules'
 import {useDialogStore} from './store'
-import {useViewingDialog} from './viewing'
+import {useViewingDialog, viewingDialogIds} from './viewing'
 
-const {dialogId, back = false, closable = false, flush = false, instant = false, locateMsg} = defineProps<{
+const {dialogId, back = false, closable = false, maximized = false, draggable = false, flush = false, instant = false, locateMsg} = defineProps<{
     dialogId: number
     /** 左侧返回键（移动端会话页） */
     back?: boolean
-    /** 右侧关闭键（会话弹窗） */
+    /** 右侧关闭键（会话弹窗 / 浮窗） */
     closable?: boolean
+    /** 是否处于全屏 / 最大化状态（会话浮窗） */
+    maximized?: boolean
+    /** 标题栏空白处可拖动、双击最大化（会话浮窗） */
+    draggable?: boolean
     /** 横屏时底部输入框贴住右下角（嵌在任务详情右侧时，弹窗本身已有边距） */
     flush?: boolean
     /** 不等打开动画、直接挂载消息列表（不留空两帧） */
@@ -83,6 +87,8 @@ const type = defineModel<MessageType>('type', {default: ''})
 const emit = defineEmits<{
     back: []
     close: []
+    toggleMaximize: []
+    dragStart: [event: PointerEvent]
 }>()
 
 const KEYBOARD_COMPACT = 120
@@ -347,7 +353,9 @@ watch(() => dialogId, (id, oldId) => {
     if (oldId) {
         replies.value.open = false
         sessionsOpen.value = false
-        messages.leave(oldId)
+        if (!viewingDialogIds.value.includes(oldId)) {
+            messages.leave(oldId)
+        }
         drafts.tagDraft(oldId)
         type.value = ''
     }
@@ -357,7 +365,7 @@ watch(() => dialogId, (id, oldId) => {
     }
 }, {immediate: true})
 
-watch(() => [ready.value, locateMsg?.id, locateMsg?.seq] as const, ([isReady, id]) => {
+watch([() => ready.value, () => locateMsg?.id, () => locateMsg?.seq], ([isReady, id]) => {
     if (isReady && id) {
         void locate(id)
     }
@@ -365,7 +373,10 @@ watch(() => [ready.value, locateMsg?.id, locateMsg?.seq] as const, ([isReady, id
 
 onBeforeUnmount(() => {
     clearTimeout(dragLeaveTimer)
-    messages.leave(dialogId)
+    // 卸载时本组件仍在 viewingDialogIds 中，超过 1 个说明还有别处（如消息页）正在看同一会话
+    if (viewingDialogIds.value.filter(id => id === dialogId).length <= 1) {
+        messages.leave(dialogId)
+    }
     drafts.tagDraft(dialogId)
 })
 </script>
@@ -381,21 +392,30 @@ onBeforeUnmount(() => {
                 :dialog="dialog"
                 :back="back"
                 :closable="closable"
+                :maximized="maximized"
+                :draggable="draggable"
                 :loading="list?.loading"
                 :todo-count="myTodos.length"
                 :divider="!todoStripShow"
                 @back="emit('back')"
                 @close="emit('close')"
+                @toggle-maximize="emit('toggleMaximize')"
+                @drag-start="emit('dragStart', $event)"
                 @locate="locate"
                 @manage="manage?.run($event)"
             />
-            <div v-else class="shrink-0" :class="windowState.portrait ? 'h-[52px]' : 'h-[68px] border-b border-separator'" />
+            <div
+                v-else
+                class="shrink-0"
+                :class="[windowState.portrait ? 'h-[52px]' : closable ? 'h-[56px]' : 'h-[68px] border-b border-separator', draggable && !maximized && 'cursor-move']"
+                @pointerdown="draggable && !maximized && emit('dragStart', $event)"
+            />
         </slot>
-        <TopMessageBar v-if="topShow && topMessage" :message="topMessage" :top-userid="dialog?.top_userid ?? 0" :locate="locate" />
+        <TopMessageBar v-if="topShow && topMessage" :message="topMessage" :top-userid="dialog?.top_userid ?? 0" :locate="locate" :compact="closable" />
         <div
             v-if="todoStripShow"
-            class="flex shrink-0 items-center gap-2 px-4 pb-2 text-[14px]"
-            :class="[titleBarHidden ? 'pt-0' : 'pt-0.5', {'border-b border-separator': !windowState.portrait}]"
+            class="flex shrink-0 items-center gap-2 pb-2 text-[14px]"
+            :class="[closable ? 'px-3' : 'px-4', titleBarHidden ? 'pt-0' : 'pt-0.5', {'border-b border-separator': !windowState.portrait}]"
         >
             <div class="shrink-0 font-medium text-text">{{ $L('我有(*)条未完成', myTodos.length) }}</div>
             <ul class="flex flex-1 items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -412,12 +432,13 @@ onBeforeUnmount(() => {
             v-model:type="type"
             :dialog-id="dialogId"
             :flush
+            :compact="closable"
             class="flex-1"
             v-bind="muteText ? {} : {onReply, onEdit, onReEdit, onMention, onFill}"
             @replies="openReplies"
         />
         <div v-else class="min-h-0 flex-1" />
-        <div v-if="dialog && !list?.selecting" class="shrink-0" :class="windowState.portrait ? 'bg-bg px-2.5 py-2' : flush ? 'pl-6' : 'px-6 pb-4'">
+        <div v-if="dialog && !list?.selecting" class="shrink-0" :class="windowState.portrait ? 'bg-bg px-2.5 py-2' : flush ? 'pl-6' : closable ? 'px-3 pb-3' : 'px-6 pb-4'">
             <ul v-if="quickShow" class="flex items-center gap-2 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <li v-for="item in quickItems" :key="item.key" class="shrink-0">
                     <DooPopover v-if="item === modelQuick" v-model:open="modelOpen" placement="top-start">

@@ -36,12 +36,14 @@ import MergeForwardDrawer from './MergeForwardDrawer.vue'
 import MessageItem from './MessageItem.vue'
 import MessageMenu from './MessageMenu.vue'
 
-const {dialogId, msgId = 0, flush = false, onReply, onEdit, onReEdit, onMention, onFill} = defineProps<{
+const {dialogId, msgId = 0, flush = false, compact = false, onReply, onEdit, onReEdit, onMention, onFill} = defineProps<{
     dialogId: number
     /** 回复列表：只显示这条消息和它的回复 */
     msgId?: number
     /** 嵌在任务详情右侧：横屏时消息右边留白收窄、多选操作栏贴住右下角，同宿主输入区（见 DialogWindow 的 flush） */
     flush?: boolean
+    /** 紧凑左右留白（会话弹窗里收窄，与标题栏、输入区对齐） */
+    compact?: boolean
     /** 菜单"回复" */
     onReply?: (message: DialogMessage) => void
     /** 菜单"编辑" */
@@ -78,8 +80,8 @@ const menuId = ref(0)
 /** 打开时的第一条未读（之后读了也不变，分隔线留在原处） */
 const unreadOne = ref(0)
 const shakeId = ref(0)
-/** 消息左右留白：竖屏 14（同旧版），横屏 32，嵌在任务详情右侧时右边 10（弹窗本身已有边距）；回到底部按钮离右边：竖屏同消息，横屏 30 */
-const gutter = computed(() => windowState.portrait ? 'px-3.5' : flush ? 'px-8 pr-2.5' : 'px-8')
+/** 消息左右留白：竖屏 14（同旧版），横屏 32（会话浮窗 12），嵌在任务详情右侧时右边 10（弹窗本身已有边距）；回到底部按钮离右边：竖屏同消息，横屏 30（会话浮窗 12） */
+const gutter = computed(() => windowState.portrait ? 'px-3.5' : flush ? 'px-8 pr-2.5' : compact ? 'px-3' : 'px-8')
 const selecting = ref(false)
 const selected = ref(new Set<number>())
 const emojiUsers = reactive({open: false, symbol: '', userids: [] as number[]})
@@ -391,7 +393,7 @@ defineExpose({locate, startSelect, scrollToBottom, loading, selecting})
                     v-if="away || count > 0"
                     type="button"
                     class="absolute bottom-3 z-2 flex size-10 cursor-pointer items-center justify-center rounded-full border border-separator bg-surface-raised text-[24px] text-text-2"
-                    :class="windowState.portrait ? 'right-3.5' : flush ? 'right-1.5' : 'right-[30px]'"
+                    :class="windowState.portrait ? 'right-3.5' : flush ? 'right-1.5' : compact ? 'right-3' : 'right-[30px]'"
                     :aria-label="$L('回到底部')"
                     @click="toBottom(goBottom)"
                 >
@@ -401,7 +403,7 @@ defineExpose({locate, startSelect, scrollToBottom, loading, selecting})
             </template>
         </ReverseList>
         <!-- 和输入区同样的外边距、外框和单行高度，进出多选时消息列表不跳 -->
-        <div v-if="selecting" class="shrink-0" :class="windowState.portrait ? 'bg-bg px-2.5 py-2' : flush ? 'pl-6' : 'px-6 pb-4'">
+        <div v-if="selecting" class="shrink-0" :class="windowState.portrait ? 'bg-bg px-2.5 py-2' : flush ? 'pl-6' : compact ? 'px-3 pb-3' : 'px-6 pb-4'">
             <div class="flex h-11.5 items-center justify-between rounded-[10px] pr-2 pl-4" :class="windowState.portrait ? 'bg-surface' : 'bg-fill'">
                 <div class="min-w-0 truncate text-[14px] text-text-2">
                     {{ $L('已选(*)条', selected.size) }}

@@ -1,9 +1,12 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {effectScope, nextTick, ref} from 'vue'
 import {createPinia, setActivePinia} from 'pinia'
 import {get} from '@/api/client'
 import {goForward} from '@/app/navigation'
 import {openWindow} from '@/app/open'
-import {closeDialog, currentDialog, dialogModalOpen, onDialogModalRaise, openDialog, openDialogUser} from './open'
+import {closeMaskedLayers} from '@/ui/layer/stack'
+import {messengerKeywords} from './messenger-search'
+import {closeDialog, currentDialog, dialogModalOpen, onDialogModalRaise, openDialog, openDialogInMessenger, openDialogUser, useDialogShell} from './open'
 import {useDialogStore} from './store'
 
 vi.mock('@/api/client', async original => ({
@@ -12,13 +15,19 @@ vi.mock('@/api/client', async original => ({
 }))
 vi.mock('@/app/navigation', () => ({goForward: vi.fn()}))
 vi.mock('@/app/open', () => ({openWindow: vi.fn()}))
-const {routeName, windowState} = vi.hoisted(() => ({
-    routeName: {value: 'manage-dashboard'},
+vi.mock('@/ui/layer/stack', () => ({closeMaskedLayers: vi.fn()}))
+const routeName = ref('manage-dashboard')
+const {windowState} = vi.hoisted(() => ({
     windowState: {portrait: false},
 }))
-vi.mock('@/app/router', () => ({router: {currentRoute: {get value() {
-    return {name: routeName.value}
-}}}}))
+vi.mock('@/app/router', () => ({router: {
+    currentRoute: {
+        get value() {
+            return {name: routeName.value, params: {}, query: {}}
+        },
+    },
+    replace: vi.fn().mockResolvedValue(undefined),
+}}))
 vi.mock('@/app/window-state', () => ({windowState}))
 vi.mock('@/storage/idb', () => ({idbGet: vi.fn(), idbSet: vi.fn(), idbSaveLater: vi.fn()}))
 
@@ -26,6 +35,7 @@ beforeEach(() => {
     setActivePinia(createPinia())
     Object.assign(currentDialog, {id: 0, msgId: 0})
     dialogModalOpen.value = false
+    messengerKeywords.dialog = ''
     windowState.portrait = false
     routeName.value = 'manage-dashboard'
 })
@@ -94,6 +104,37 @@ describe('openDialog', () => {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         await new Promise(resolve => setTimeout(resolve, 0))
         expect(currentDialog.id).toBe(0)
+    })
+
+    it('openDialogInMessenger：关弹窗并保留当前会话，收起下层遮罩浮层、清空搜索词并跳转消息页', async () => {
+        useDialogStore().save({id: 5})
+        await openDialog(5)
+        messengerKeywords.dialog = '旧搜索'
+        // 先触发一次 closeDialog 模拟延迟清零竞态，随后立即跳消息页
+        closeDialog()
+        openDialogInMessenger(5)
+        expect(dialogModalOpen.value).toBe(false)
+        expect(currentDialog.id).toBe(5)
+        expect(messengerKeywords.dialog).toBe('')
+        expect(closeMaskedLayers).toHaveBeenCalledOnce()
+        expect(goForward).toHaveBeenCalledWith({name: 'manage-messenger', params: {dialogAction: 'dialog'}})
+        // 两帧后不能被旧的 closeDialog 回调清零
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(currentDialog.id).toBe(5)
+    })
+
+    it('切到消息页时自动收起聊天浮窗并保留当前会话', async () => {
+        const scope = effectScope()
+        scope.run(() => useDialogShell())
+        useDialogStore().save({id: 5})
+        await openDialog(5)
+        expect(dialogModalOpen.value).toBe(true)
+        routeName.value = 'manage-messenger'
+        await nextTick()
+        expect(dialogModalOpen.value).toBe(false)
+        expect(currentDialog.id).toBe(5)
+        scope.stop()
     })
 })
 

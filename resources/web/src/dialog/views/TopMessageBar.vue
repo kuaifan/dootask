@@ -11,11 +11,13 @@ import {messageDesc} from '../message-desc'
 import {toggleTop} from '../top'
 import type {DialogMessage} from '../types'
 
-const {message, topUserid, locate} = defineProps<{
+const {message, topUserid, locate, compact = false} = defineProps<{
     message: DialogMessage
     /** 置顶人 */
     topUserid: number
     locate: (msgId: number) => Promise<unknown>
+    /** 聊天浮窗紧凑左右留白（12px） */
+    compact?: boolean
 }>()
 
 const locating = ref(false)
@@ -41,7 +43,7 @@ function cancel() {
 </script>
 
 <template>
-    <div class="shrink-0 px-4 pt-2.5">
+    <div class="shrink-0 pt-2.5" :class="compact ? 'px-3' : 'px-4'">
         <div class="flex cursor-pointer rounded-[10px] border border-border bg-surface px-[5px] py-2.5 dark:border-transparent dark:shadow-sm" @click="onLocate">
             <div class="px-2.5 leading-[42px]">
                 <DooIcon :icon="Pin" class="rounded-full bg-warning p-[5px] text-[26px] text-on-accent" />

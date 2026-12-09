@@ -148,3 +148,12 @@ export function closeTopLayer(): boolean {
     layer?.onBack?.()
     return !!layer
 }
+
+/** 关闭所有带遮罩的浮层（从上到下，如跳到消息页前清掉遮住页面的弹窗、抽屉） */
+export function closeMaskedLayers(): void {
+    for (const layer of [...layers].reverse()) {
+        if (layer.mask) {
+            layer.onBack?.()
+        }
+    }
+}

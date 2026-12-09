@@ -201,7 +201,7 @@ watch(() => keyword, (value, old) => {
 // 菜单按弹出时的位置摆放，列表一滚动就收起
 useCloseMenuOnScroll(() => list.value, () => operateOpen.value, () => menu.value?.close())
 
-defineExpose({shakeUnread})
+defineExpose({shakeUnread, scrollToActive})
 </script>
 
 <template>

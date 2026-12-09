@@ -8,6 +8,7 @@ import {setupAppShell} from './app/app-shell'
 import {setupElectronShell} from './app/electron-shell'
 import {setupLifecycle} from './app/lifecycle'
 import {setupLinks} from './app/links'
+import {setupClickOrigin} from './app/click-origin'
 import {setupNewWindowClick} from './app/new-window-click'
 import {startRealtime} from './app/realtime'
 import {isHashRouter, router} from './app/router'
@@ -46,6 +47,7 @@ async function start(): Promise<void> {
     setupApi()
     setupLinks()
     setupNewWindowClick()
+    setupClickOrigin()
     setupLifecycle()
     setupElectronShell()
     setupAppShell()
