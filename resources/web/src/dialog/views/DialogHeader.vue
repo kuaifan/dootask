@@ -51,10 +51,12 @@ import type {Dialog} from '../types'
 /** 交给外面处理的菜单项（群组与会话管理） */
 export type DialogManageAction = 'groupInfo' | 'edit' | 'aiPrompt' | 'transfer' | 'report'
 
-const {dialog, back = false, closable = false, maximized = false, draggable = false, loading = false, todoCount = 0, divider = true} = defineProps<{
+const {dialog, back = false, closable = false, single = false, maximized = false, draggable = false, loading = false, todoCount = 0, divider = true} = defineProps<{
     dialog: Dialog
     back?: boolean
     closable?: boolean
+    /** 会话独立窗口（更多菜单顶部显示最近会话切换） */
+    single?: boolean
     /** 聊天浮窗是否处于全屏 / 最大化状态 */
     maximized?: boolean
     /** 标题栏空白处可拖动、双击切换最大化（聊天浮窗） */
@@ -156,8 +158,8 @@ const headerEl = useTemplateRef<HTMLElement>('header')
 const inlineTypesEl = useTemplateRef<HTMLElement>('inlineTypes')
 const {width: headerWidth} = useElementSize(headerEl)
 const {width: inlineTypesWidth} = useElementSize(inlineTypesEl)
-/** 名称右侧另有：标签边距、右侧操作按钮（聊天浮窗含头像 36+10、三按钮 ~100、分类边距 18；独立窗口无头像，单按钮 30 + 左距 16） */
-const typesFit = computed(() => inlineTypesWidth.value > 0 && headerWidth.value - (closable ? NAME_MIN_WIDTH + 172 : NAME_MIN_WIDTH + 46) >= inlineTypesWidth.value)
+/** 名称右侧另有：标签边距、右侧操作按钮（聊天浮窗含头像 36+10、三按钮 ~100、分类边距 18；独立窗口无头像，单按钮 30 + 左右距 26） */
+const typesFit = computed(() => inlineTypesWidth.value > 0 && headerWidth.value - (closable ? NAME_MIN_WIDTH + 172 : NAME_MIN_WIDTH + 56) >= inlineTypesWidth.value)
 const currentType = computed(() => types.value.find(item => item.type === type.value) ?? types.value[0]!)
 const typeMenu = computed<DropdownEntry[]>(() => types.value.map(item => ({label: item.label, command: item.type, checked: item.type === type.value})))
 const typeOf = (command: unknown) => types.value.find(item => item.type === command)!
@@ -244,7 +246,7 @@ function onMoreClick(event: MouseEvent) {
         target: event.currentTarget as Element,
         placement: 'bottom-end',
         items: menu.value,
-        header: () => h(DialogSwitcher, {currentId: dialog.id}),
+        header: () => h(DialogSwitcher, {currentId: dialog.id, single}),
         onSelect: item => onMenu(item.command),
     })
 }
@@ -453,10 +455,10 @@ onBeforeUnmount(() => {
 
             <template v-if="typesShow && inlineTypesMode">
                 <!-- 放不下时仍留着（不可见）量宽度，宽度够了再换回平铺 -->
-                <div ref="inlineTypes" class="shrink-0" :class="[closable ? 'mr-1 ml-3.5' : 'ml-4', !typesFit && 'pointer-events-none invisible absolute right-0']">
+                <div ref="inlineTypes" class="shrink-0" :class="[closable ? 'mr-1 ml-3.5' : 'mr-2.5 ml-4', !typesFit && 'pointer-events-none invisible absolute right-0']">
                     <LandscapeTypes :inline="true" />
                 </div>
-                <DooDropdown v-if="singleRow && !typesFit" :items="typeMenu" placement="bottom-end" class="ml-4 shrink-0" @command="command => selectType(command as TypeTab)">
+                <DooDropdown v-if="singleRow && !typesFit" :items="typeMenu" placement="bottom-end" class="mr-2.5 ml-4 shrink-0" @command="command => selectType(command as TypeTab)">
                     <button type="button" class="flex cursor-pointer items-center rounded-[5px] bg-primary-soft px-1.5 text-[12px] leading-6 font-medium whitespace-nowrap text-primary">
                         <TypeLabel :item="currentType" />
                         <DooIcon :icon="ChevronDown" class="ml-0.5 text-[14px]" />
@@ -494,6 +496,18 @@ onBeforeUnmount(() => {
                     <DooIcon :icon="X" :stroke-width="1.5" class="transition-transform duration-200 group-hover/close:-rotate-90" />
                 </button>
             </div>
+            <template v-else-if="single">
+                <NavIcon v-if="portrait" :icon="Ellipsis" :aria-label="$L('更多')" class="absolute! inset-y-0 right-(--titlebar-right)" @click="onMoreClick" />
+                <button
+                    v-else
+                    type="button"
+                    class="-mr-2 flex size-[38px] cursor-pointer items-center justify-center text-[22px] text-text-2"
+                    :aria-label="$L('更多')"
+                    @click="onMoreClick"
+                >
+                    <DooIcon :icon="Ellipsis" />
+                </button>
+            </template>
             <DooDropdown v-else :items="menu" placement="bottom-end" :class="portrait ? 'absolute! inset-y-0 right-(--titlebar-right)' : '-mr-2'" @command="onMenu">
                 <NavIcon v-if="portrait" :icon="Ellipsis" :aria-label="$L('更多')" />
                 <button

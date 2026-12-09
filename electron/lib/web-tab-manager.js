@@ -2019,6 +2019,7 @@ function registerIPC() {
         if (args.name && args.name !== viewItem.name) {
             const oldName = viewItem.name
             viewItem.name = args.name
+            viewItem.view.tabName = args.name
 
             // 更新 webTabNameMap
             if (oldName) {

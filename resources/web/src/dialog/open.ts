@@ -17,6 +17,8 @@ import {openWindow} from '@/app/open'
 import {router} from '@/app/router'
 import {singleWindowOptions} from '@/app/single'
 import {windowState} from '@/app/window-state'
+import {electronInvoke, electronSend} from '@/platform/electron'
+import {env} from '@/platform/env'
 import {apiUrl} from '@/platform/url'
 import {useBadgeStore} from '@/shell/badges'
 import {shellOpenNative} from '@/shared-webview/shell'
@@ -101,6 +103,26 @@ export function openDialogWindow(dialogId: number, msgId = 0): void {
         title: useDialogStore().find(dialogId)?.name || ' ',
         window: singleWindowOptions('dialog'),
     })
+}
+
+/**
+ * 独立窗口内切换会话：
+ * - Electron 子窗口若目标会话已开着另一个独立窗口，直接聚焦那个窗口（避免重复打开两个同会话窗口）
+ * - 否则当前独立窗口原地无刷切换，并同步更新 Electron 窗口名（窗口标题由 SingleDialogPage 的 usePageTitle 同步）
+ */
+export async function switchDialogWindow(dialogId: number): Promise<void> {
+    if (dialogId <= 0) {
+        return
+    }
+    if (env.isSubWindow) {
+        const existing = await electronInvoke<{id: number} | null>('getChildWindow', `dialog-${dialogId}`)
+        if (existing) {
+            openDialogWindow(dialogId)
+            return
+        }
+        electronSend('updateWindow', {name: `dialog-${dialogId}`})
+    }
+    await router.replace({name: 'single-dialog', params: {dialogId}})
 }
 
 /** 关闭横屏的当前会话（弹窗先关，等关闭动画开始后再清当前会话，避免重渲染卡住动画首帧） */

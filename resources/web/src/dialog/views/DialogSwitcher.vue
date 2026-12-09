@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
- * 聊天浮窗「…」菜单顶部的最近会话条（风格同微应用 AppSwitcher）：
+ * 聊天浮窗 / 独立窗口「…」菜单顶部的最近会话条（风格同微应用 AppSwitcher）：
  * - 上面一行「最近会话」小字，下面头像一行横向滚动，滚轮上下滚转横向，还能往哪边滚哪边渐隐
  * - 列表按消息页顺序（置顶 → 待办 → 草稿 → 最后消息时间）取前 12 个（排除当前会话），有未读 / @ 时右上角显示红点
- * - 点击原地切换浮窗会话；⌘ / Ctrl + 点击在独立窗口 / 新标签页打开
+ * - 聊天浮窗点击原地切换；独立窗口点击原地切换（目标会话已开窗则聚焦置顶）；⌘ / Ctrl + 点击均在独立窗口 / 新标签页打开
  */
 import {computed, onMounted, ref, useTemplateRef} from 'vue'
 import {useResizeObserver} from '@vueuse/core'
@@ -13,14 +13,16 @@ import {closeMenu} from '@/ui/menu'
 import UserAvatar from '@/user/UserAvatar.vue'
 import DialogAvatar from '../DialogAvatar.vue'
 import {useDraftStore} from '../drafts'
-import {openDialog} from '../open'
+import {openDialog, switchDialogWindow} from '../open'
 import {compareDialogs, dialogNum, dialogVisible} from '../rules'
 import {useDialogStore} from '../store'
 import type {Dialog} from '../types'
 
-const {currentId} = defineProps<{
+const {currentId, single = false} = defineProps<{
     /** 当前会话 ID，不列出 */
     currentId: number
+    /** 在会话独立窗口里：左键原地切换（已开窗则聚焦置顶），⌘ / Ctrl + 点击另开独立窗口 */
+    single?: boolean
 }>()
 
 const MAX_ITEMS = 12
@@ -70,7 +72,12 @@ function onWheel(event: WheelEvent) {
 
 function select(dialog: Dialog, event: MouseEvent) {
     closeMenu()
-    openDialog(dialog.id, 0, event.metaKey || event.ctrlKey).catch(alertApiError)
+    const newWindow = event.metaKey || event.ctrlKey
+    if (single && !newWindow) {
+        switchDialogWindow(dialog.id).catch(alertApiError)
+    } else {
+        openDialog(dialog.id, 0, newWindow).catch(alertApiError)
+    }
 }
 </script>
 

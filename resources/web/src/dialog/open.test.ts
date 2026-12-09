@@ -4,9 +4,11 @@ import {createPinia, setActivePinia} from 'pinia'
 import {get} from '@/api/client'
 import {goForward} from '@/app/navigation'
 import {openWindow} from '@/app/open'
+import {router} from '@/app/router'
+import {electronInvoke, electronSend} from '@/platform/electron'
 import {closeMaskedLayers} from '@/ui/layer/stack'
 import {messengerKeywords} from './messenger-search'
-import {closeDialog, currentDialog, dialogModalOpen, onDialogModalRaise, openDialog, openDialogInMessenger, openDialogUser, useDialogShell} from './open'
+import {closeDialog, currentDialog, dialogModalOpen, onDialogModalRaise, openDialog, openDialogInMessenger, openDialogUser, switchDialogWindow, useDialogShell} from './open'
 import {useDialogStore} from './store'
 
 vi.mock('@/api/client', async original => ({
@@ -17,8 +19,18 @@ vi.mock('@/app/navigation', () => ({goForward: vi.fn()}))
 vi.mock('@/app/open', () => ({openWindow: vi.fn()}))
 vi.mock('@/ui/layer/stack', () => ({closeMaskedLayers: vi.fn()}))
 const routeName = ref('manage-dashboard')
-const {windowState} = vi.hoisted(() => ({
+const {windowState, mockEnv} = vi.hoisted(() => ({
     windowState: {portrait: false},
+    mockEnv: {isSubWindow: false},
+}))
+vi.mock('@/platform/env', async original => ({
+    ...await original<typeof import('@/platform/env')>(),
+    env: mockEnv,
+}))
+vi.mock('@/platform/electron', async original => ({
+    ...await original<typeof import('@/platform/electron')>(),
+    electronInvoke: vi.fn(),
+    electronSend: vi.fn(),
 }))
 vi.mock('@/app/router', () => ({router: {
     currentRoute: {
@@ -37,6 +49,7 @@ beforeEach(() => {
     dialogModalOpen.value = false
     messengerKeywords.dialog = ''
     windowState.portrait = false
+    mockEnv.isSubWindow = false
     routeName.value = 'manage-dashboard'
 })
 
@@ -150,5 +163,37 @@ describe('openDialogUser', () => {
         await openDialogUser(4)
         expect(get).toHaveBeenCalledWith('dialog/open/user', {userid: 4}, {spinner: 600})
         expect(currentDialog.id).toBe(8)
+    })
+})
+
+describe('switchDialogWindow', () => {
+    it('浏览器独立页直接原地替换路由', async () => {
+        await switchDialogWindow(6)
+        expect(electronInvoke).not.toHaveBeenCalled()
+        expect(electronSend).not.toHaveBeenCalled()
+        expect(openWindow).not.toHaveBeenCalled()
+        expect(router.replace).toHaveBeenCalledWith({name: 'single-dialog', params: {dialogId: 6}})
+    })
+
+    it('Electron 独立窗口：目标未开窗时原地切换并同步窗口名', async () => {
+        mockEnv.isSubWindow = true
+        vi.mocked(electronInvoke).mockResolvedValue(null)
+        await switchDialogWindow(6)
+        expect(electronInvoke).toHaveBeenCalledWith('getChildWindow', 'dialog-6')
+        expect(electronSend).toHaveBeenCalledWith('updateWindow', {name: 'dialog-6'})
+        expect(router.replace).toHaveBeenCalledWith({name: 'single-dialog', params: {dialogId: 6}})
+        expect(openWindow).not.toHaveBeenCalled()
+    })
+
+    it('Electron 独立窗口：目标已开窗时直接聚焦已有窗口，不重复切换', async () => {
+        mockEnv.isSubWindow = true
+        useDialogStore().save({id: 6, name: '产品群'})
+        vi.mocked(electronInvoke).mockResolvedValue({id: 99})
+        await switchDialogWindow(6)
+        expect(electronInvoke).toHaveBeenCalledWith('getChildWindow', 'dialog-6')
+        expect(openWindow).toHaveBeenCalledOnce()
+        expect(vi.mocked(openWindow).mock.calls[0]?.[1]).toMatchObject({name: 'dialog-6', title: '产品群'})
+        expect(electronSend).not.toHaveBeenCalled()
+        expect(router.replace).not.toHaveBeenCalled()
     })
 })

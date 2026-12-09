@@ -64,12 +64,14 @@ import {isAiBotDialog} from './rules'
 import {useDialogStore} from './store'
 import {useViewingDialog, viewingDialogIds} from './viewing'
 
-const {dialogId, back = false, closable = false, maximized = false, draggable = false, flush = false, instant = false, locateMsg} = defineProps<{
+const {dialogId, back = false, closable = false, single = false, maximized = false, draggable = false, flush = false, instant = false, locateMsg} = defineProps<{
     dialogId: number
     /** 左侧返回键（移动端会话页） */
     back?: boolean
     /** 右侧关闭键（会话弹窗 / 浮窗） */
     closable?: boolean
+    /** 会话独立窗口（横屏内容/输入区统一 16px 留白，更多菜单显示最近会话切换） */
+    single?: boolean
     /** 是否处于全屏 / 最大化状态（会话浮窗） */
     maximized?: boolean
     /** 标题栏空白处可拖动、双击最大化（会话浮窗） */
@@ -392,6 +394,7 @@ onBeforeUnmount(() => {
                 :dialog="dialog"
                 :back="back"
                 :closable="closable"
+                :single="single"
                 :maximized="maximized"
                 :draggable="draggable"
                 :loading="list?.loading"
@@ -432,13 +435,13 @@ onBeforeUnmount(() => {
             v-model:type="type"
             :dialog-id="dialogId"
             :flush
-            :compact="closable"
+            :compact="closable ? 'compact' : single ? 'medium' : undefined"
             class="flex-1"
             v-bind="muteText ? {} : {onReply, onEdit, onReEdit, onMention, onFill}"
             @replies="openReplies"
         />
         <div v-else class="min-h-0 flex-1" />
-        <div v-if="dialog && !list?.selecting" class="shrink-0" :class="windowState.portrait ? 'bg-bg px-2.5 py-2' : flush ? 'pl-6' : closable ? 'px-3 pb-3' : 'px-6 pb-4'">
+        <div v-if="dialog && !list?.selecting" class="shrink-0" :class="windowState.portrait ? 'bg-bg px-2.5 py-2' : flush ? 'pl-6' : closable ? 'px-3 pb-3' : single ? 'px-4 pb-4' : 'px-6 pb-4'">
             <ul v-if="quickShow" class="flex items-center gap-2 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <li v-for="item in quickItems" :key="item.key" class="shrink-0">
                     <DooPopover v-if="item === modelQuick" v-model:open="modelOpen" placement="top-start">
@@ -471,8 +474,8 @@ onBeforeUnmount(() => {
         <DooDrawer v-model:open="replies.open" :size="500">
             <template #title>{{ $L('回复消息') }}</template>
             <div class="flex h-full flex-col">
-                <MessageList ref="replyList" :dialog-id="dialogId" :msg-id="replies.msgId" class="min-h-0 flex-1" />
-                <div v-if="dialog && replyMessage && !replyList?.selecting" class="shrink-0" :class="windowState.portrait ? 'bg-bg px-2.5 py-2' : 'px-6 pb-4'">
+                <MessageList ref="replyList" :dialog-id="dialogId" :msg-id="replies.msgId" compact="medium" class="min-h-0 flex-1" />
+                <div v-if="dialog && replyMessage && !replyList?.selecting" class="shrink-0" :class="windowState.portrait ? 'bg-bg px-2.5 py-2' : 'px-4 pb-4'">
                     <div v-if="muteText" class="rounded-[10px] bg-fill px-3 py-2 text-center text-text-3">{{ muteText }}</div>
                     <ChatInput
                         v-else

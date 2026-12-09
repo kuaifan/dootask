@@ -35,8 +35,8 @@ const {spinning} = useSingleLoad(dialogId, async () => {
     return dialogs.loadOne(dialogId.value)
 }, {closeOnError: true})
 
-watch(() => !!dialog.value, (exists, existed) => {
-    if (existed && !exists) {
+watch(() => [dialogId.value, !!dialog.value] as const, ([id, exists], [prevId, existed]) => {
+    if (id === prevId && existed && !exists) {
         closeWindow()
     }
 })
@@ -50,7 +50,7 @@ function closeWindow() {
 
 <template>
     <main class="relative flex h-dvh flex-col bg-bg pt-(--safe-top) pb-(--safe-bottom)">
-        <DialogWindow v-if="dialog" :dialog-id :locate-msg :back="windowState.portrait && !env.isSubWindow" class="flex-1" @back="closeWindow" />
+        <DialogWindow v-if="dialog" :dialog-id :locate-msg single :back="windowState.portrait && !env.isSubWindow" class="flex-1" @back="closeWindow" />
         <div v-if="spinning" class="absolute inset-0 flex items-center justify-center"><DooSpin /></div>
     </main>
 </template>
