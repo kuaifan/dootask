@@ -7,12 +7,13 @@
  * - 本地临时消息（发送中、发送失败，见 sending.ts）接在最后；看全部消息或回复列表时才显示
  * - 定位到消息：先切回全部消息，等进行中的请求结束（最多重试 20 次），找不到就带 position_id 拉它附近的一页
  */
-import {computed, ref, watch, type Ref} from 'vue'
+import {computed, nextTick, ref, watch, type Ref} from 'vue'
 import {get} from '@/api/client'
 import {alertApiError} from '@/api/feedback'
 import {hideSpinner, showSpinner} from '@/app/status'
 import {$L} from '@/i18n'
 import {dialog} from '@/ui/dialog'
+import {toast} from '@/ui/toast'
 import {useUserStore} from '@/user/store'
 import {useDraftStore} from './drafts'
 import {buildRows, findGaps, type Gap, type MessageType} from './message-rows'
@@ -26,6 +27,8 @@ interface ListData {
     /** 服务端时间（秒） */
     time: number
     dialog?: DialogPatch
+    /** 跨分段定位时服务端自动切换到的新分段 ID */
+    session_id?: number
     todo?: DialogTodo[]
     top?: DialogMessage | null
 }
@@ -59,7 +62,11 @@ export function isPageLoading(query: PageQuery): boolean {
  * 拉一页存进本地（各窗口共用）：返回里带会话信息、待办、置顶消息时一并更新；
  * 拉完把作为锚点的 prev_id / next_id 清掉（服务端没返回新消息时也不会反复请求）。同一个键已经在拉时返回 null
  */
-export async function fetchMessagePage(query: PageQuery, spinner?: number): Promise<ListData | null> {
+export async function fetchMessagePage(
+    query: PageQuery,
+    spinner?: number,
+    onSessionSwitch?: (sessionId: number) => void,
+): Promise<ListData | null> {
     const key = pageKey(query)
     if (!query.dialog_id || inflight.has(key)) {
         return null
@@ -68,17 +75,24 @@ export async function fetchMessagePage(query: PageQuery, spinner?: number): Prom
     try {
         const {data} = await get<ListData>('dialog/msg/list', {msg_id: 0, msg_type: '', ...query, pagesize: PAGE_SIZE}, {spinner})
         const messages = useMessageStore()
-        if (data.dialog) {
-            messages.prunePage(query.dialog_id, data.list, data.time)
-            useDialogStore().save(data.dialog)
+        if (data.session_id) {
+            onSessionSwitch?.(data.session_id)
+            messages.forgetDialog(query.dialog_id)
+            messages.save(data.list)
+            useDialogStore().save({id: query.dialog_id, session_id: data.session_id})
+        } else {
+            if (data.dialog) {
+                messages.prunePage(query.dialog_id, data.list, data.time)
+                useDialogStore().save(data.dialog)
+            }
+            if (Array.isArray(data.todo)) {
+                messages.replaceTodos(query.dialog_id, data.todo)
+            }
+            if (data.top) {
+                messages.saveTop(data.top)
+            }
+            messages.save(data.list)
         }
-        if (Array.isArray(data.todo)) {
-            messages.replaceTodos(query.dialog_id, data.todo)
-        }
-        if (data.top) {
-            messages.saveTop(data.top)
-        }
-        messages.save(data.list)
         const {prev_id, next_id} = query
         for (const item of messages.messages) {
             if (prev_id && item.prev_id === prev_id) {
@@ -106,6 +120,8 @@ export function useMessageList(dialogId: () => number, msgId: () => number, type
     /** 第一页拉完了 */
     const prepared = ref(false)
     const failed = ref(false)
+    /** 跨分段定位刚切换过来的 session_id，供外层 watcher 跳过“重拉最新页并滚到底部” */
+    let skipSessionLoad = 0
 
     const loaded = computed(() => buildRows(messages.messages, drafts.withdraws, {
         dialogId: dialogId(),
@@ -121,13 +137,25 @@ export function useMessageList(dialogId: () => number, msgId: () => number, type
     const query = (params: Gap & {position_id?: number} = {}): PageQuery => ({dialog_id: dialogId(), msg_id: msgId(), msg_type: type.value, ...params})
 
     /** 拉一页；同一个键已经在拉时返回 null */
-    async function fetch(params: Gap & {position_id?: number} = {}, spinner?: number): Promise<ListData | null> {
+    async function fetch(
+        params: Gap & {position_id?: number} = {},
+        spinner?: number,
+        onSessionSwitch?: (sessionId: number) => void,
+    ): Promise<ListData | null> {
         loading.value++
         try {
-            return await fetchMessagePage(query(params), spinner)
+            return await fetchMessagePage(query(params), spinner, onSessionSwitch)
         } finally {
             loading.value--
         }
+    }
+
+    function consumeLocatedSession(id: number): boolean {
+        if (skipSessionLoad === id) {
+            skipSessionLoad = 0
+            return true
+        }
+        return false
     }
 
     function quiet(promise: Promise<unknown>) {
@@ -198,12 +226,18 @@ export function useMessageList(dialogId: () => number, msgId: () => number, type
         }
         if (!found()) {
             try {
-                await fetch({position_id: target}, POSITION_SPINNER)
+                await fetch({position_id: target}, POSITION_SPINNER, id => {
+                    skipSessionLoad = id
+                })
             } catch (error) {
+                skipSessionLoad = 0
                 alertApiError(error)
                 return false
             }
+            await nextTick()
+            skipSessionLoad = 0
             if (!rows.value.some(item => item.id === target)) {
+                toast.warning(sessionId() > 0 ? $L('消息不存在或所在会话已删除') : $L('消息不存在或已被删除'))
                 return false
             }
         }
@@ -217,5 +251,10 @@ export function useMessageList(dialogId: () => number, msgId: () => number, type
         void load()
     }, {immediate: true})
 
-    return {rows, loading, prepared, failed, hasOlder: computed(() => olderId.value > 0), hasNewer: computed(() => newerId.value > 0), load, loadOlder, loadNewer, fillGaps, locate}
+    return {
+        rows, loading, prepared, failed,
+        hasOlder: computed(() => olderId.value > 0),
+        hasNewer: computed(() => newerId.value > 0),
+        load, loadOlder, loadNewer, fillGaps, locate, consumeLocatedSession,
+    }
 }

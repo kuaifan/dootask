@@ -138,6 +138,28 @@ describe('dialog.open', () => {
         const last = updates().at(-1) as {upsert: {id: number}[]}
         expect(last.upsert.map(msg => msg.id)).toEqual(expect.arrayContaining([10, 11]))
     })
+
+    it('跨历史分段定位时切到目标分段并同步替换推送列表', async () => {
+        useDialogStore().save({id: 7, type: 'user', name: 'AI 助手', session_id: 20})
+        route({
+            'dialog/open/event': {},
+            'dialog/msg/list': {list: [text(201, {session_id: 20})], time: 1000, dialog: {id: 7, session_id: 20}},
+        })
+        await call('dialog.open', {session: 's1', dialogId: 7})
+        await waitSynced()
+
+        shell.events = []
+        route({
+            'dialog/msg/list': {list: [text(101, {session_id: 10})], time: 2000, session_id: 10},
+        })
+        const found = await call('dialog.loadAround', {session: 's1', id: 101})
+        expect(found).toBe(true)
+        expect(useDialogStore().find(7)?.session_id).toBe(10)
+        expect(updates()).toContainEqual(expect.objectContaining({
+            remove: [201],
+            upsert: [expect.objectContaining({id: 101})],
+        }))
+    })
 })
 
 describe('msg.sendText', () => {

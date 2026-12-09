@@ -71,6 +71,31 @@ class WebSocketDialogSession extends AbstractModel
     }
 
     /**
+     * 定位消息时若目标消息落在另一仍存在的历史分段，自动切换会话的当前分段
+     */
+    public static function switchToMessage(WebSocketDialog $dialog, int $msgId): bool
+    {
+        $currentSessionId = intval($dialog->session_id);
+        if ($currentSessionId <= 0 || $msgId <= 0) {
+            return false;
+        }
+        $targetSessionId = intval(
+            WebSocketDialogMsg::whereDialogId($dialog->id)
+                ->whereId($msgId)
+                ->value('session_id')
+        );
+        if ($targetSessionId <= 0 || $targetSessionId === $currentSessionId) {
+            return false;
+        }
+        if (!self::whereId($targetSessionId)->whereDialogId($dialog->id)->exists()) {
+            return false;
+        }
+        $dialog->session_id = $targetSessionId;
+        $dialog->save();
+        return true;
+    }
+
+    /**
      * 各分段里给这个成员的未读数
      *
      * @param int $dialogId

@@ -557,7 +557,8 @@ export function setupSharedWebViewDialog(): void {
                 return has()
             }
             await fetchPage(session, {position_id: target})
-            return useMessageStore().find(target)?.dialog_id === state.dialogId
+            const targetMsg = useMessageStore().find(target)
+            return !!targetMsg && targetMsg.dialog_id === state.dialogId && sessionFilter(state.dialogId)(targetMsg)
         },
         // 按消息类型筛选（空即看全部）：先把已缓存的同类消息列出来（带上 filter，原生随这批一起换筛选只重画一次），取回第一页后返回
         'dialog.filter': async ({session, type}: {session: string, type?: unknown}) => {

@@ -539,6 +539,7 @@ class DialogController extends AbstractController
         //
         $dialog = WebSocketDialog::checkDialog($dialog_id);
         $reDialog = true;
+        $sessionSwitched = $position_id > 0 && WebSocketDialogSession::switchToMessage($dialog, $position_id);
         //
         $builder = WebSocketDialogMsg::select([
             'web_socket_dialog_msgs.*',
@@ -616,6 +617,9 @@ class DialogController extends AbstractController
         }
         $data['list'] = $list;
         $data['time'] = Timer::time();
+        if ($sessionSwitched) {
+            $data['session_id'] = intval($dialog->session_id);
+        }
         // 记录当前打开的任务对话
         if ($dialog->type == 'group' && $dialog->group_type == 'task') {
             $user->task_dialog_id = $dialog->id;

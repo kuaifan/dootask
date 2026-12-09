@@ -53830,5 +53830,17 @@
         "fr": "Choisir une icône",
         "id": "Pilih Ikon",
         "ru": "Выбрать иконку"
+    },
+    {
+        "key": "消息不存在或所在会话已删除",
+        "zh": "",
+        "zh-CHT": "消息不存在或所在會話已刪除",
+        "en": "Message does not exist or its conversation has been deleted",
+        "ko": "메시지가 존재하지 않거나 해당 대화가 삭제되었습니다",
+        "ja": "メッセージが存在しないか、元の会話が削除されました",
+        "de": "Nachricht existiert nicht oder die zugehörige Unterhaltung wurde gelöscht",
+        "fr": "Le message n'existe pas ou sa conversation a été supprimée",
+        "id": "Pesan tidak ada atau percakapannya telah dihapus",
+        "ru": "Сообщение не существует или связанный чат был удалён"
     }
 ]

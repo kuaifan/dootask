@@ -326,6 +326,9 @@ watch(() => dialog.value?.session_id, async (next, prev) => {
     if (prev === undefined || next === undefined || msgId) {
         return
     }
+    if (list.consumeLocatedSession(next)) {
+        return
+    }
     messages.forgetDialog(dialogId)
     await list.load()
     scroller.value?.scrollToBottom()
