@@ -2,7 +2,7 @@
 /**
  * 会话导航栏
  * - 返回键（竖屏会话页）：带其他会话的未读数，点了交给外面（emit back）
- * - 标题区：头像（横屏）、名称（可选中）、群人数和全员 / 部门标签（点开群组设置）、机器人（AI 员工）标签、加载圈；竖屏时标题居中，单聊下面显示在线状态
+ * - 标题区：头像（横屏）、名称（可选中）、群人数和全员 / 部门标签（点开群组设置）、机器人（AI 员工）标签、加载圈；竖屏时标题居中，单聊下面显示在线状态（桌面独立窗口改放到名称 title）
  *   群聊点头像预览大图，单聊点头像、名称打开用户详情；任务已完成的任务群右侧画个淡淡的对勾
  * - 类型标签栏：消息 / 待办（我未完成的数量）/ 标注 / 图片 / 文件 / 链接，有内容才显示；项目 / 任务 / OKR 群多一个"打开项目 / 任务 / OKR"
  *   横屏在标题下面，竖屏是导航栏下的一条；搜索中、键盘高于 120 时隐藏
@@ -103,7 +103,7 @@ const completed = computed(() => dialogCompleted(dialog))
 const peopleNum = computed(() => dialog.type === 'group' ? dialog.people_user ?? 0 : 0)
 const groupLabel = computed(() => ({all: '全员', department: '部门'})[dialog.group_type ?? ''])
 const basic = useUserBasicStore()
-/** 单聊对方的在线状态（竖屏标题下显示） */
+/** 单聊对方的在线状态（非独立窗口竖屏标题下显示，桌面独立窗口放到名称 title） */
 const peerOnline = computed(() => {
     const peer = dialog.type === 'user' ? dialog.dialog_user?.userid ?? 0 : 0
     const info = peer > 0 ? basic.request(peer) : undefined
@@ -435,13 +435,13 @@ onBeforeUnmount(() => {
                 <div class="flex min-w-0 flex-col justify-center" :class="portrait ? 'items-center' : ['relative flex-1', {'pr-[60px]': completed}]">
                     <div class="flex max-w-full items-center gap-1.5" :class="closable ? 'h-5 leading-5' : 'leading-[22px]'">
                         <DooTag v-for="tag in tags" :key="tag.text" :type="tag.type" :size="closable ? 'small' : 'default'">{{ $L(tag.text) }}</DooTag>
-                        <h2 data-no-drag class="cursor-pointer truncate font-semibold text-text select-text" :class="closable ? 'text-[16px]' : 'text-[17px]'" @click="viewDetail">{{ dialog.name }}</h2>
+                        <h2 data-no-drag :title="env.isSubWindow ? peerOnline?.text : undefined" class="cursor-pointer truncate font-semibold text-text select-text" :class="closable ? 'text-[16px]' : 'text-[17px]'" @click="viewDetail">{{ dialog.name }}</h2>
                         <em v-if="peopleNum > 0" data-no-drag class="shrink-0 cursor-pointer font-medium text-text not-italic" :class="closable ? 'text-[15px]' : 'text-[17px]'" @click="emit('manage', 'groupInfo')">({{ peopleNum }})</em>
                         <DooTag v-if="dialog.bot" :size="closable ? 'small' : 'default'">{{ isAiBotDialog(dialog) ? $L('AI 员工') : $L('机器人') }}</DooTag>
                         <DooTag v-if="groupLabel" data-no-drag :size="closable ? 'small' : 'default'" class="cursor-pointer" @click="emit('manage', 'groupInfo')">{{ $L(groupLabel) }}</DooTag>
                         <DooIcon v-if="loadingShow" :icon="LoaderCircle" class="shrink-0 animate-spin text-[16px] text-text-3" />
                     </div>
-                    <div v-if="portrait && peerOnline" class="scale-90 truncate pt-0.5 text-[12px] leading-4" :class="peerOnline.online ? 'text-primary' : 'text-text-4'">
+                    <div v-if="portrait && !env.isSubWindow && peerOnline" class="scale-90 truncate pt-0.5 text-[12px] leading-4" :class="peerOnline.online ? 'text-primary' : 'text-text-4'">
                         {{ peerOnline.text }}
                     </div>
                     <LandscapeTypes v-if="typesShow && !portrait && !inlineTypesMode" :inline="false" />
