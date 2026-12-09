@@ -44,4 +44,4 @@ export const useFunctionsStore = defineStore('systemFunctions', () => {
     return {functions, enabled, disabled, restore, load}
 })
 
-onCacheRead(() => useFunctionsStore().restore())
+onCacheRead(() => useFunctionsStore().restore(), 'core')

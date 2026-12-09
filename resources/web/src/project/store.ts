@@ -238,7 +238,7 @@ export const useProjectStore = defineStore('project', () => {
     return {projects, total, loading, pageLoading, find, save, forget, load, loadOne, archive, remove, exit, top, sort, restore}
 })
 
-onCacheRead(() => useProjectStore().restore())
+onCacheRead(() => useProjectStore().restore(), 'task')
 onBasicData(() => useProjectStore().load())
 onSocket('project', ({action, data}) => {
     const store = useProjectStore()

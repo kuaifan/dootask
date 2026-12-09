@@ -375,7 +375,7 @@ onCacheRead(async () => {
         clockStarted = true
         scheduleTick()
     }
-})
+}, 'task')
 onBasicData(() => useTaskStore().loadDashboard())
 onSocket('projectTask', ({action, data}) => {
     const store = useTaskStore()

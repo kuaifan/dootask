@@ -275,4 +275,4 @@ export const useMessageStore = defineStore('dialogMessages', () => {
     }
 })
 
-onCacheRead(() => useMessageStore().restore())
+onCacheRead(() => useMessageStore().restore(), 'dialog')

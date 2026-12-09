@@ -178,17 +178,10 @@ function warmupPreloadPool() {
  * @returns {WebContentsView|null}
  */
 function getPreloadedView() {
-    // 优先取已就绪的
+    // 只取已就绪的（未就绪的 view 可能尚未完成加载，强行复用容易卡在 PAGE LOADING）
     const readyIndex = preloadViewPool.findIndex(v => v._preloadReady && !v.webContents.isDestroyed())
     if (readyIndex >= 0) {
         const view = preloadViewPool.splice(readyIndex, 1)[0]
-        scheduleRefillPool()
-        return view
-    }
-    // 次选任意可用（可能还在加载中）
-    const availableIndex = preloadViewPool.findIndex(v => !v.webContents.isDestroyed())
-    if (availableIndex >= 0) {
-        const view = preloadViewPool.splice(availableIndex, 1)[0]
         scheduleRefillPool()
         return view
     }
@@ -1057,12 +1050,16 @@ function createWebTabView(windowId, args) {
 
     electronMenu?.webContentsMenu(browserView.webContents, true)
 
-    // 加载业务路由（预加载 view 通过 __initializeApp 触发路由切换）
+    // 加载业务路由（预加载 view 通过 __initializeApp 触发路由切换；若未挂载则回退直接加载）
     if (isPreloaded) {
         const targetUrl = args.url || ''
         browserView.webContents.executeJavaScript(
-            `window.__initializeApp && window.__initializeApp('${targetUrl.replace(/'/g, "\\'")}')`
-        ).catch(() => {
+            `typeof window.__initializeApp === 'function' ? (window.__initializeApp('${targetUrl.replace(/'/g, "\\'")}'), true) : false`
+        ).then(ok => {
+            if (!ok) {
+                utils.loadContentUrl(browserView.webContents, serverUrl, args.url)
+            }
+        }).catch(() => {
             utils.loadContentUrl(browserView.webContents, serverUrl, args.url)
         })
     } else {

@@ -269,5 +269,5 @@ export const useDialogStore = defineStore('dialog', () => {
     }
 })
 
-onCacheRead(() => useDialogStore().restore())
+onCacheRead(() => useDialogStore().restore(), 'dialog')
 onBasicData(() => Promise.all([useDialogStore().load(), useMessageStore().loadTodos()]))

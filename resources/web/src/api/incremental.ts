@@ -44,7 +44,7 @@ onCacheRead(async () => {
         records.set(item.key, item)
         persisted.set(item.key, item)
     }
-})
+}, 'core')
 
 function persistRecord(record: CallAt, afterKey?: IdbKey) {
     if (isSecondaryPage()) {

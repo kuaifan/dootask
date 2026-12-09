@@ -235,4 +235,4 @@ export const useDraftStore = defineStore('dialogDrafts', () => {
     }
 })
 
-onCacheRead(() => useDraftStore().restore())
+onCacheRead(() => useDraftStore().restore(), 'dialog')

@@ -26,4 +26,4 @@ export function rememberEmoji(symbol: string): void {
 
 onCacheRead(async () => {
     recentEmojis.value = (await idbGet('cacheEmojis') ?? []).slice(0, MAX_RECENT)
-})
+}, 'dialog')

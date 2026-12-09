@@ -90,4 +90,4 @@ export const useTranslationStore = defineStore('dialog-translation', () => {
     return {items, language, find, hide, setLanguage, request, translate, restore}
 })
 
-onCacheRead(() => useTranslationStore().restore())
+onCacheRead(() => useTranslationStore().restore(), 'dialog')

@@ -39,23 +39,34 @@ const KEEP_IDB: IdbKey[] = [
     'aiSearch',
 ]
 
+export type CacheScope = 'core' | 'dialog' | 'task' | 'other'
 type CacheReader = () => void | Promise<void>
-const readers: CacheReader[] = []
+const readers: {reader: CacheReader, scope: CacheScope}[] = []
 /** 启动时的缓存已读过：之后才登记的（漏加到 cache-readers.ts 的懒加载模块）立即补读 */
 let cacheRead = false
 
-/** 登记启动时读缓存的函数（清缓存后重读时也会再调用） */
-export function onCacheRead(reader: CacheReader): void {
-    readers.push(reader)
+/** 登记启动时读缓存的函数（清缓存后重读时也会再调用）；scope 用于独立窗口按需优先读取 */
+export function onCacheRead(reader: CacheReader, scope: CacheScope = 'other'): void {
+    readers.push({reader, scope})
     if (cacheRead) {
         void reader()
     }
 }
 
-async function readCache(): Promise<void> {
-    await restoreServerUrl()
-    await useUserStore().restore()
-    await Promise.all(readers.map(reader => reader()))
+async function readCache(scopes?: readonly CacheScope[]): Promise<void> {
+    await Promise.all([restoreServerUrl(), useUserStore().restore()])
+    if (scopes) {
+        const priority: CacheReader[] = []
+        const deferred: CacheReader[] = []
+        for (const item of readers) {
+            (scopes.includes(item.scope) ? priority : deferred).push(item.reader)
+        }
+        await Promise.all(priority.map(reader => reader()))
+        cacheRead = true
+        void Promise.all(deferred.map(reader => reader()))
+        return
+    }
+    await Promise.all(readers.map(({reader}) => reader()))
     cacheRead = true
 }
 
@@ -89,19 +100,18 @@ export function clearCacheOnNextLaunch(reason: 'handle' | 'login'): Promise<void
  * 启动时：有清缓存标记或版本变了先清再读，否则直接读
  * 返回 true 表示这次是用户手动清的缓存（界面提示"清除成功"）
  */
-export async function loadCache(): Promise<boolean> {
-    const flag = await idbGet('clearCache')
+export async function loadCache(scopes?: readonly CacheScope[]): Promise<boolean> {
+    const [flag, version] = await Promise.all([idbGet('clearCache'), idbGet('cacheVersion')])
     if (flag) {
         await idbDelete('clearCache')
     }
-    const version = await idbGet('cacheVersion')
     if (flag || (version && version !== CACHE_VERSION)) {
         await clearCache()
     } else {
         if (!version) {
             await idbSet('cacheVersion', CACHE_VERSION)
         }
-        await readCache()
+        await readCache(scopes)
     }
     return flag === 'handle'
 }

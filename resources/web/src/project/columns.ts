@@ -138,7 +138,7 @@ export const useColumnStore = defineStore('projectColumn', () => {
     return {columns, ofProject, save, forget, forgetProject, load, remove, restore}
 })
 
-onCacheRead(() => useColumnStore().restore())
+onCacheRead(() => useColumnStore().restore(), 'task')
 onSocket('projectColumn', ({action, data}) => {
     const store = useColumnStore()
     switch (action) {

@@ -202,5 +202,5 @@ export const useMicroAppStore = defineStore('microApps', () => {
     return {ids, menus, aiVisible, assistantVisible, applicationMenus, adminMenus, mainMenus, minVersions, restore, refresh, requiredVersion}
 })
 
-onCacheRead(() => useMicroAppStore().restore())
+onCacheRead(() => useMicroAppStore().restore(), 'core')
 onBasicData(() => useMicroAppStore().refresh())

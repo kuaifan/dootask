@@ -7,7 +7,7 @@ import {idbGet, idbSet} from '@/storage/idb'
 import {useSystemStore} from '@/system/settings'
 import {fetchUserInfo, logoutRequest} from '@/user/api'
 import {useUserStore, type UserInfo} from '@/user/store'
-import {clearCache, getClientId, loadCache} from './cache'
+import {clearCache, getClientId, loadCache, type CacheScope} from './cache'
 import {loadBasicData, onBasicData} from './basic-data'
 import {goForward} from './navigation'
 import {router} from './router'
@@ -17,12 +17,11 @@ import {appStatus} from './status'
  * 启动初始化：地址栏带来的身份 → 缓存 → 系统设置
  * 返回 true 表示这次启动清了缓存（用户手动清除），界面提示"清除成功"
  */
-export async function initSession(): Promise<boolean> {
+export async function initSession(scopes?: readonly CacheScope[]): Promise<boolean> {
     if (launchUser) {
         await idbSet('userInfo', {...await idbGet('userInfo'), ...launchUser})
     }
-    const cleared = await loadCache()
-    await getClientId()
+    const [cleared] = await Promise.all([loadCache(scopes), getClientId()])
     useSystemStore().load().catch(error => console.warn('[system]', error))
     loadBasicData()
     return cleared

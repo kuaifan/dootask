@@ -68,6 +68,11 @@ function database(): Promise<IDBDatabase> {
     return connection
 }
 
+/** 提前打开 IndexedDB 连接（预加载窗口空闲时预热用），失败静默忽略 */
+export function idbWarm(): void {
+    void database().catch(() => {})
+}
+
 /**
  * 在一个事务里执行，事务完成后才返回
  * 连接已失效（InvalidStateError）时重连再试一次

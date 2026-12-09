@@ -136,5 +136,5 @@ export const useUserBasicStore = defineStore('userBasic', () => {
     return {users, request, load, save, restore, setOnline}
 })
 
-onCacheRead(() => useUserBasicStore().restore())
+onCacheRead(() => useUserBasicStore().restore(), 'core')
 onSocket('line', ({data}) => useUserBasicStore().setOnline(Number(data.userid), !!data.online))
