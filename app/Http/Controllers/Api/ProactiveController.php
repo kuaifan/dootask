@@ -8,6 +8,7 @@ use App\Models\AiTriggerRun;
 use App\Models\User;
 use App\Models\WebSocketDialogMsg;
 use App\Module\AiEmployee\EmployeeAccess;
+use App\Module\AiProactive\Compose;
 use App\Module\AiProactive\Routines;
 use App\Module\Apps;
 use App\Module\AiProactive\Schedule;
@@ -111,7 +112,7 @@ class ProactiveController extends AbstractController
             'degraded' => (bool)$run->degraded,
             'msg_id' => $run->msg_id,
             'dialog_id' => intval($dialogs[$run->msg_id] ?? 0),
-            'headline' => (string)($run->summary['headline'] ?? ''),
+            'headline' => Compose::headline((string)($run->summary['headline'] ?? '')),
         ])->values();
         return Base::retSuccess('success', ['data' => $data, 'next' => $next]);
     }
@@ -151,12 +152,13 @@ class ProactiveController extends AbstractController
         if ($run->status === AiTriggerRun::EMPTY) {
             return Base::retSuccess('success', ['state' => 'empty']);
         }
+        $msg = $run->msg_id ? WebSocketDialogMsg::whereId($run->msg_id)->first(['dialog_id', 'type', 'msg']) : null;
         return Base::retSuccess('success', [
             'state' => 'sent',
-            'headline' => (string)($run->summary['headline'] ?? ''),
+            'headline' => Compose::resolveHeadline((string)($run->summary['headline'] ?? ''), $msg, (bool)$run->degraded),
             'counts' => $run->summary['counts'] ?? null,
             'msg_id' => $run->msg_id,
-            'dialog_id' => intval(WebSocketDialogMsg::whereId($run->msg_id)->value('dialog_id')),
+            'dialog_id' => intval($msg->dialog_id ?? 0),
         ]);
     }
 

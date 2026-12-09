@@ -4,7 +4,10 @@ namespace App\Module\AiProactive;
 
 use App\Models\Report;
 use App\Models\User;
+use App\Models\WebSocketDialogMsg;
+use App\Module\Base;
 use App\Module\Doo;
+use App\Module\LongText;
 
 /**
  * 主动消息的正文：AI 不可用时的固定模板、汇报草稿卡、要点
@@ -145,14 +148,75 @@ class Compose
      */
     public static function headline(string $markdown): string
     {
+        $markdown = preg_replace('/:::\s*reasoning[\s\S]*?:::/u', '', $markdown) ?? $markdown;
+        $inFence = false;
         foreach (preg_split('/\r\n|\r|\n/', $markdown) as $line) {
-            $line = trim(preg_replace('/^(>\s*|#+\s*|[-*+]\s+|\d+\.\s+)+/u', '', trim($line)));
-            $line = trim(str_replace(['**', '__', '`'], '', $line));
-            if ($line !== '' && $line !== '---') {
-                return mb_strlen($line) > self::HEADLINE_MAX ? mb_substr($line, 0, self::HEADLINE_MAX) . '…' : $line;
+            $trimmed = trim($line);
+            if (preg_match('/^(`{3,}|~{3,})/', $trimmed)) {
+                $inFence = !$inFence;
+                continue;
+            }
+            if (
+                $inFence
+                || $trimmed === ''
+                || str_starts_with($trimmed, ':::')
+                || preg_match('/^([-*_]\s*){3,}$/', $trimmed)
+                || preg_match('/^\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/', $trimmed)
+            ) {
+                continue;
+            }
+            $plain = self::stripMarkdownLine($trimmed);
+            if ($plain !== '') {
+                return mb_strlen($plain) > self::HEADLINE_MAX ? mb_substr($plain, 0, self::HEADLINE_MAX) . '…' : $plain;
             }
         }
         return '';
+    }
+
+    /**
+     * 展示要点：对历史记录兜底清理 Markdown；未降级且原要点含 Markdown（可能因 URL 挤占提前截断）时，从原消息重新提取
+     */
+    public static function resolveHeadline(string $stored, ?WebSocketDialogMsg $msg = null, bool $degraded = false): string
+    {
+        $clean = self::headline($stored);
+        if (!$degraded && $clean !== $stored && $msg) {
+            $raw = Base::json2array($msg->getRawOriginal('msg') ?? ($msg->getAttributes()['msg'] ?? null));
+            $body = $msg->type === 'longtext'
+                ? LongText::read($raw)
+                : (string)($raw['text'] ?? '');
+            if ($body !== '') {
+                return self::headline($body);
+            }
+        }
+        return $clean;
+    }
+
+    /**
+     * 剥离单行中的 Markdown 记号，仅保留纯文本
+     */
+    private static function stripMarkdownLine(string $line): string
+    {
+        $line = preg_replace('/<!--.*?-->/u', '', $line) ?? $line;
+        $line = preg_replace('/^(>\s*|#+\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)+/u', '', $line) ?? $line;
+        $line = preg_replace('/\s+#+$/u', '', $line) ?? $line;
+        // 图片直接移除
+        $line = preg_replace('/!\[(?:\\\\.|[^\[\]\\\\]|\[(?:\\\\.|[^\[\]\\\\])*\])*\]\((?:<[^>]*>|(?:[^()\s]|\([^()]*\))*)(?:\s+(?:"[^"]*"|\'[^\']*\'))?\)/u', '', $line) ?? $line;
+        $line = preg_replace('/!\[(?:\\\\.|[^\[\]\\\\])*\]\[[^\]]*\]/u', '', $line) ?? $line;
+        $line = preg_replace('/!\[(?:\\\\.|[^\[\]\\\\])*\]\([^\)\s]*…$/u', '', $line) ?? $line;
+        // 链接只保留文字（含历史记录里被提前截断的残缺链接）
+        $line = preg_replace('/\[((?:\\\\.|[^\[\]\\\\]|\[(?:\\\\.|[^\[\]\\\\])*\])*)\]\((?:<[^>]*>|(?:[^()\s]|\([^()]*\))*)(?:\s+(?:"[^"]*"|\'[^\']*\'))?\)/u', '$1', $line) ?? $line;
+        $line = preg_replace('/\[((?:\\\\.|[^\[\]\\\\]|\[(?:\\\\.|[^\[\]\\\\])*\])*)\]\[[^\]]*\]/u', '$1', $line) ?? $line;
+        $line = preg_replace('/\[((?:\\\\.|[^\[\]\\\\]|\[(?:\\\\.|[^\[\]\\\\])*\])*)\]\([^\)\s]*…$/u', '$1…', $line) ?? $line;
+        $line = preg_replace('/<([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^>\s]+)>/u', '$1', $line) ?? $line;
+        // HTML 标签
+        $line = preg_replace('/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?>/u', '', $line) ?? $line;
+        // 加粗、删除线、行内代码、斜体
+        $line = str_replace(['***', '___', '**', '__', '~~', '`'], '', $line);
+        $line = preg_replace('/(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)/u', '$1', $line) ?? $line;
+        $line = preg_replace('/(?<![\p{L}\p{N}_])_(?!\s)([^_\n]+?)(?<!\s)_(?![\p{L}\p{N}_])/u', '$1', $line) ?? $line;
+        // 反转义 Markdown 转义字符并规整空白
+        $line = preg_replace('/\\\\([\\\\`*_{}\[\]()#+\-.!~|])/u', '$1', $line) ?? $line;
+        return trim(preg_replace('/\s+/u', ' ', $line) ?? $line);
     }
 
     public static function fill(string $text, array $values): string

@@ -152,6 +152,53 @@ class AiProactiveTest extends TestCase
         $this->assertSame('第一项', Compose::headline("> - 1. `第一项`"));
         $this->assertSame('', Compose::headline("  \n---\n"));
         $this->assertSame(str_repeat('长', 80) . '…', Compose::headline(str_repeat('长', 90)));
+
+        // 链接、嵌套方括号、括号 URL 与说明、残缺链接
+        $this->assertSame(
+            '今天最该先做：建议放开部门群组的自定义头像权限（或直接关闭它） — 它已在 📚 DooTask 里挂了 144 天',
+            Compose::headline('今天最该先做：[建议放开部门群组的自定义头像权限](dootask://task/36469/0)（或直接关闭它） — 它已在 📚 DooTask 里挂了 144 天')
+        );
+        $this->assertSame(
+            '[紧急] 先看 [+1] 登录问题 和 接口文档',
+            Compose::headline('[紧急] 先看 [[+1] 登录问题](dootask://task/1/0) 和 [接口文档](https://example.com/a_(1) "标题")')
+        );
+        $this->assertSame(
+            '今天最该先做：建议放开部门群组的自定义头像权限…',
+            Compose::headline('今天最该先做：[建议放开部门群组的自定义头像权限](dootask://task/364…')
+        );
+
+        // 图片、删除线、斜体、任务列表、代码块、推理块、HTML 标签、转义与普通符号保留
+        $this->assertSame(
+            '旧 重要任务：检查 api_token，预计 3~5 天（2 * 3 = 6）',
+            Compose::headline("- [ ] ![icon](https://a/b.png) ~~旧~~ *重要任务*：检查 `api_token`，预计 3~5 天（2 * 3 = 6）")
+        );
+        $this->assertSame(
+            '真正的第一行 [BUG]',
+            Compose::headline(":::reasoning\n内部思考\n:::\n```md\ncode\n```\n<b>真正的第一行</b> \\[BUG\\]")
+        );
+    }
+
+    public function test_resolve_headline_cleans_legacy_and_recovers_from_message(): void
+    {
+        $body = '今天最该先做：[建议放开部门群组的自定义头像权限](dootask://task/36469/0)（或直接关闭它） — 它已在 📚 DooTask 里挂了 144 天';
+        $legacyStored = '今天最该先做：[建议放开部门群组的自定义头像权限](dootask://task/36469/0)（或直接关闭它） — 它已在 📚 DooTask 里挂了 14…';
+        $msg = WebSocketDialogMsg::createInstance();
+        $msg->setRawAttributes(['dialog_id' => 1, 'type' => 'text', 'msg' => json_encode(['type' => 'md', 'text' => $body], JSON_UNESCAPED_UNICODE)], true);
+
+        // 未降级且原要点含 Markdown：从原消息重新提取完整纯文本，避免被旧 URL 提前截断
+        $this->assertSame(
+            '今天最该先做：建议放开部门群组的自定义头像权限（或直接关闭它） — 它已在 📚 DooTask 里挂了 144 天',
+            Compose::resolveHeadline($legacyStored, $msg, false)
+        );
+        // 降级或无消息时：仅对历史要点做兜底清洗
+        $this->assertSame(
+            '今天最该先做：建议放开部门群组的自定义头像权限（或直接关闭它） — 它已在 📚 DooTask 里挂了 14…',
+            Compose::resolveHeadline($legacyStored, $msg, true)
+        );
+        $this->assertSame(
+            '今天最该先做：建议放开部门群组的自定义头像权限…',
+            Compose::resolveHeadline('今天最该先做：[建议放开部门群组的自定义头像权限](dootask://task/36…', null, false)
+        );
     }
 
     public function test_followup_runs_on_workdays_at_ten_and_four_for_those_who_turned_it_on(): void
