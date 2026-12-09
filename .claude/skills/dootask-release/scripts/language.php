@@ -358,7 +358,7 @@ if ($cmd === 'apply') {
     }
 
     // array_values：现有条目（去冗余）在前，新条目追加在后
-    file_put_contents("translate.json", json_encode(array_values($translations), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+    file_put_contents("translate.json", json_encode(array_values($translations), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n");
     echo json_encode([
         'added' => count($itemsToAdd),
         'total' => count($translations),
