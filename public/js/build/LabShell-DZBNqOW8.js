@@ -1,0 +1,1 @@
+import{H as e,S as t,f as n}from"./runtime-core.esm-bundler-DnL-LVUn.js";import{t as r}from"./PageStack-BwcYxQ2i.js";var i=t({__name:`LabShell`,setup(t){return(t,i)=>(e(),n(r))}});export{i as default};

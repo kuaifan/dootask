@@ -1,0 +1,1 @@
+import{jr as e}from"./main-XKOBXgoW.js";function t(t){let n=e(t);return{id:n,code:n>0||typeof t!=`string`?``:t}}function n(e,t){return typeof t==`string`&&t?t:e?`${e.name} [${e.created_at??``}]`:``}function r(e){return e.startsWith(`LongText-`)}export{r as n,n as r,t};

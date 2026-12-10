@@ -1,0 +1,1 @@
+import{d as e,g as t}from"./navigation-CXEr85AN.js";function n(n,r){t()||(!e()&&window.history.state?.back?n.back():n.replace(r))}export{n as t};

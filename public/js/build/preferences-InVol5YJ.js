@@ -1,0 +1,1 @@
+import{v as e}from"./reactivity.esm-bundler-Ct9YUmTj.js";import{C as t}from"./settings-ATT4wsV-.js";import{c as n,o as r}from"./store-rZrCQmgB.js";import{t as i}from"./rules-BPDNsebY.js";var a=e(`month`);function o(e){a.value=e,n(`cacheCalendarView`,e)}t(async()=>{let e=await r(`cacheCalendarView`);a.value=i.find(t=>t===e)??`month`});export{o as n,a as t};

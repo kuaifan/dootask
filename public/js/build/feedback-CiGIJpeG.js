@@ -1,0 +1,1 @@
+import{r as e}from"./client-BBhnM9a5.js";import{t}from"./dialog-C8XNF-zg.js";import{a as n}from"./toast-BzbPOWIf.js";function r(n){n instanceof e?n.handled||t.error(n.message):console.warn(n)}function i(t){t instanceof e?t.handled||n.error(t.message):console.warn(t)}export{i as n,r as t};

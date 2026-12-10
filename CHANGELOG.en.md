@@ -2,6 +2,38 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.12.0]
+
+### Features
+
+- Added **Task Custom Fields**: configure global and project-level custom fields with full support for editing, filtering, and task templates across Web, Desktop, and Mobile Apps, integrated with AI Assistant, AI Employees, and global search.
+- Upgraded **AI Deep File Editing & Editor AI Actions**: AI can now deeply read and make targeted edits across file formats, featuring inline diff review for rich text, real-time OnlyOffice collaboration, a floating AI bar on text/node selection, and a top-positioned AI submenu in right-click menus across editors.
+- Upgraded **Floating Chat Windows & Desktop Standalone Windows**: chat popups are now modeless floating windows with one-click "Show in Messages" and quick switching between recent conversations; desktop standalone windows also support switching recent conversations with cleaner margins and hoverable online status.
+- Improved **Organization & Department Management**: removed the 10-department limit per member; added an option to retain the previous head or admin as a regular member when changing/removing leadership, while preventing accidental removal of managed departments when editing user profiles; department selection now saves exactly what is selected, with a one-click prompt to include missing parent departments when only sub-departments are selected.
+- Upgraded bundled **App Store to 0.8.1**: ships with the latest AI Center 0.8.0, OnlyOffice 10.0.0, Draw.io 32.8.0, Minder 0.2.0, and Approval 0.3.2 out of the box.
+
+### Security
+
+- Upgraded **Transport Encryption**: replaced the legacy encryption layer with modern full-traffic encryption covering all API requests and real-time push messages, working seamlessly over both HTTP and HTTPS with instant toggle switching; moved the setting to **System Settings → Account & Security**.
+
+### Performance
+
+- Sped up opening standalone windows (such as detached chat windows) in the Desktop client with preloading and parallelized startup.
+- Cached related tasks and AI employees in task details with silent background refresh, eliminating layout flicker when reopening tasks.
+
+### Bug Fixes
+
+- Fixed an issue on iOS where returning to the app after extended background time could occasionally leave pages unresponsive, unclickable, or fail to load views.
+- Fixed an issue where project, message, or task lists could occasionally appear blank under certain refresh timing.
+- Fixed a brief first-frame header layout flicker when opening desktop standalone chat windows.
+- Fixed an issue where locating messages across segmented AI conversation history could fail, and added a clear notice when the target message is no longer available.
+- Fixed raw formatting markers occasionally appearing in AI Today's Status and run history summaries; refined the AI Assistant avatar display, default floating button position, and editor focus restoration after applying AI output.
+- Fixed an issue where auto-saving in diagrams and mind maps cleared the undo history, and where dragging the AI floating window over embedded editors could stall.
+
+### Miscellaneous
+
+- Removed the built-in local MCP server from the Desktop client in favor of the standalone **MCP Server** plugin in the App Store, reducing client footprint and background resource usage.
+
 ## [1.11.0]
 
 ### Features

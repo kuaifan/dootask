@@ -1,0 +1,1 @@
+import{u as e}from"./runtime-core.esm-bundler-DnL-LVUn.js";import{a as t}from"./stack-BAsXczi8.js";import{o as n}from"./toast-BzbPOWIf.js";var r=e(()=>t()?`full`:n.toasts.length>0||n.notices.length>0?`toast`:`hidden`);export{r as t};

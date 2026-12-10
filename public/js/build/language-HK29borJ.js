@@ -1,1 +1,0 @@
-import{s as e,t}from"./i18n-GdUWFx9a.js";import{a as n}from"./electron-DDy7l_eW.js";import{u as r}from"./store-B5L13b64.js";import{t as i}from"./dialog-C8XNF-zg.js";async function a(a,o=r){await i.confirm(t(`切换语言需要刷新后生效，是否确定刷新？`))&&(e(a),n(`recreatePreloadPool`),o())}export{a as t};

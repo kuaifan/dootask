@@ -1,0 +1,1 @@
+import{g as e}from"./reactivity.esm-bundler-Ct9YUmTj.js";import{o as t}from"./client-BBhnM9a5.js";var n=e({version:``,deviceCount:0}),r,i=!1;function a(){clearTimeout(r),r=setTimeout(async()=>{try{let{data:e}=await t(`system/version`,void 0,{checkNetwork:!1});n.version=String(e.version??``),n.deviceCount=Number(e.device_count)||0}catch{}},i?1e3:0),i=!0}export{n,a as t};
