@@ -48,12 +48,23 @@ export type EmailForm = {
     ignore_addr: string
 }
 
+export type AppPushContentMode = 'full' | 'privacy' | 'custom'
+
 export type AppPushForm = {
     doopush: 'system' | 'custom' | 'close'
     doopush_app_id: string
     doopush_app_secret: string
     doopush_base_url: string
+    content_mode: AppPushContentMode
+    custom_title: string
+    custom_content: string
+    custom_group_enable: Switch
+    custom_group_title: string
+    custom_group_content: string
 }
+
+export const APP_PUSH_MAX_TITLE = 100
+export const APP_PUSH_MAX_CONTENT = 200
 
 export type MapType = 'baidu' | 'amap' | 'tencent'
 
@@ -137,7 +148,70 @@ export const EMAIL_DEFAULTS: EmailForm = {
     ignore_addr: '',
 }
 
-export const APP_PUSH_DEFAULTS: AppPushForm = {doopush: 'system', doopush_app_id: '', doopush_app_secret: '', doopush_base_url: ''}
+export const APP_PUSH_DEFAULTS: AppPushForm = {
+    doopush: 'system',
+    doopush_app_id: '',
+    doopush_app_secret: '',
+    doopush_base_url: '',
+    content_mode: 'full',
+    custom_title: '',
+    custom_content: '',
+    custom_group_enable: 'close',
+    custom_group_title: '',
+    custom_group_content: '',
+}
+
+export type AppPushPreviewSample = {
+    app: string
+    sender: string
+    group: string
+    content: string
+    privacyBody: string
+}
+
+function singleLine(text: string): string {
+    return text.replace(/\r\n|\r|\n/g, '').trim()
+}
+
+/**
+ * 与后端 PushContentFormatter::format 保持一致的实时预览渲染（单次替换，空值安全兜底）
+ */
+export function formatAppPushPreview(form: AppPushForm, sample: AppPushPreviewSample, isGroup: boolean): {title: string, body: string} {
+    const app = singleLine(sample.app) || 'DooTask'
+    const sender = singleLine(sample.sender)
+    const group = isGroup ? singleLine(sample.group) : ''
+    const content = singleLine(sample.content)
+
+    if (form.content_mode === 'full') {
+        if (isGroup) {
+            return {
+                title: group || sender,
+                body: sender ? `${sender}: ${content}` : content,
+            }
+        }
+        return {title: sender, body: content}
+    }
+
+    if (form.content_mode === 'privacy') {
+        return {title: app, body: sample.privacyBody}
+    }
+
+    const useGroup = isGroup && form.custom_group_enable === 'open'
+    const titleTpl = useGroup ? form.custom_group_title : form.custom_title
+    const contentTpl = useGroup ? form.custom_group_content : form.custom_content
+    const vars: Record<string, string> = {
+        app,
+        dialog: isGroup ? (group || sender) : sender,
+        sender,
+        group,
+        content,
+    }
+    const render = (tpl: string) => singleLine(tpl.replace(/\{(app|dialog|sender|group|content)\}/g, (_, key: string) => vars[key] ?? ''))
+    return {
+        title: render(titleTpl) || app,
+        body: render(contentTpl) || sample.privacyBody,
+    }
+}
 
 export const CHECKIN_DEFAULTS: CheckinForm = {
     open: 'close',

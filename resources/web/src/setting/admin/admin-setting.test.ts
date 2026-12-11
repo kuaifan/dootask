@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {CHECKIN_DEFAULTS, clampOffset, decodeCommand, EMAIL_DEFAULTS, fillForm, LDAP_DEFAULTS, mapSelectPath, parseMapMessage, shiftTime, toMapPoint} from './admin-setting'
+import {APP_PUSH_DEFAULTS, CHECKIN_DEFAULTS, clampOffset, decodeCommand, EMAIL_DEFAULTS, fillForm, formatAppPushPreview, LDAP_DEFAULTS, mapSelectPath, parseMapMessage, shiftTime, toMapPoint} from './admin-setting'
 
 describe('fillForm', () => {
     it('按默认值类型整理接口数据', () => {
@@ -66,5 +66,55 @@ describe('签到时间', () => {
         expect(clampOffset(2000, ['22:00', '06:00'], 0)).toBe(959)
         expect(clampOffset(10, ['09:00', '18:00'], 1000)).toBe(0)
         expect(clampOffset(500, [], 0)).toBe(500)
+    })
+})
+
+describe('APP 推送内容预览', () => {
+    const sample = {
+        app: '企业IM',
+        sender: '张三',
+        group: '项目群',
+        content: '下午三点开会',
+        privacyBody: '您有一条新消息',
+    }
+
+    it('完整内容与隐私模式预览正确', () => {
+        const full = fillForm(APP_PUSH_DEFAULTS, {})
+        expect(formatAppPushPreview(full, sample, false)).toEqual({title: '张三', body: '下午三点开会'})
+        expect(formatAppPushPreview(full, sample, true)).toEqual({title: '项目群', body: '张三: 下午三点开会'})
+
+        const privacy = fillForm(APP_PUSH_DEFAULTS, {content_mode: 'privacy'})
+        expect(formatAppPushPreview(privacy, sample, false)).toEqual({title: '企业IM', body: '您有一条新消息'})
+        expect(formatAppPushPreview(privacy, sample, true)).toEqual({title: '企业IM', body: '您有一条新消息'})
+    })
+
+    it('自定义模式支持变量替换、群聊单独模板与空值安全兜底', () => {
+        const custom = fillForm(APP_PUSH_DEFAULTS, {
+            content_mode: 'custom',
+            custom_title: '[{app}] {dialog}',
+            custom_content: '{sender}: {content}',
+            custom_group_enable: 'open',
+            custom_group_title: '{group}',
+            custom_group_content: '群内有新消息',
+        })
+        expect(formatAppPushPreview(custom, sample, false)).toEqual({title: '[企业IM] 张三', body: '张三: 下午三点开会'})
+        expect(formatAppPushPreview(custom, sample, true)).toEqual({title: '项目群', body: '群内有新消息'})
+
+        // 模板含字面量占位符不二次替换，渲染为空时安全回退
+        const fallback = fillForm(APP_PUSH_DEFAULTS, {
+            content_mode: 'custom',
+            custom_title: '{group}',
+            custom_content: '{group}',
+        })
+        expect(formatAppPushPreview(fallback, sample, false)).toEqual({title: '企业IM', body: '您有一条新消息'})
+        const noInject = fillForm(APP_PUSH_DEFAULTS, {
+            content_mode: 'custom',
+            custom_title: '{app}',
+            custom_content: '{content}',
+        })
+        expect(formatAppPushPreview(noInject, {...sample, content: '包含 {sender} 字面量'}, false)).toEqual({
+            title: '企业IM',
+            body: '包含 {sender} 字面量',
+        })
     })
 })

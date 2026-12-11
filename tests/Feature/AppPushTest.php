@@ -406,6 +406,67 @@ class AppPushTest extends TestCase
             ->assertJsonPath('ret', 1);
         $this->assertFalse(AppPushDevice::whereDeviceId('94103')->exists());
     }
+
+    public function test_settings_save_and_validate_content_format(): void
+    {
+        [, $token] = $this->userToken(true);
+        config(['dootask.system_setting' => 'enabled']);
+
+        // 默认返回完整内容模式与空自定义模板
+        Base::setting('appPushSetting', []);
+        $this->getJson('/api/system/setting/apppush', ['token' => $token])
+            ->assertJsonPath('ret', 1)
+            ->assertJsonPath('data.content_mode', 'full')
+            ->assertJsonPath('data.custom_group_enable', 'close')
+            ->assertJsonPath('data.custom_title', '')
+            ->assertJsonPath('data.custom_content', '');
+
+        // 保存隐私模式
+        $this->postJson('/api/system/setting/apppush', [
+            'type' => 'save',
+            'doopush' => 'system',
+            'content_mode' => 'privacy',
+        ], ['token' => $token])
+            ->assertJsonPath('ret', 1)
+            ->assertJsonPath('data.content_mode', 'privacy');
+
+        // 自定义模式缺少必填项报错
+        $this->postJson('/api/system/setting/apppush', [
+            'type' => 'save',
+            'doopush' => 'system',
+            'content_mode' => 'custom',
+            'custom_title' => '{app}',
+            'custom_content' => '',
+        ], ['token' => $token])->assertJsonPath('ret', 0);
+
+        // 自定义模式开启群聊单独设置并保存成功
+        $this->postJson('/api/system/setting/apppush', [
+            'type' => 'save',
+            'doopush' => 'system',
+            'content_mode' => 'custom',
+            'custom_title' => "{app}\n提醒",
+            'custom_content' => '您有一条私聊消息',
+            'custom_group_enable' => 'open',
+            'custom_group_title' => '{group}',
+            'custom_group_content' => '群内有新动态',
+        ], ['token' => $token])
+            ->assertJsonPath('ret', 1)
+            ->assertJsonPath('data.content_mode', 'custom')
+            ->assertJsonPath('data.custom_title', '{app}提醒')
+            ->assertJsonPath('data.custom_content', '您有一条私聊消息')
+            ->assertJsonPath('data.custom_group_enable', 'open')
+            ->assertJsonPath('data.custom_group_title', '{group}')
+            ->assertJsonPath('data.custom_group_content', '群内有新动态');
+
+        // 关闭推送时不阻断保存
+        $this->postJson('/api/system/setting/apppush', [
+            'type' => 'save',
+            'doopush' => 'close',
+            'content_mode' => 'custom',
+            'custom_title' => '',
+            'custom_content' => '',
+        ], ['token' => $token])->assertJsonPath('ret', 1);
+    }
 }
 
 /** 用可控响应替换外部网络，验证实际数据库选出的发送目标与载荷。 */

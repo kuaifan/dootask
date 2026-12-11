@@ -8,6 +8,7 @@ use App\Models\WebSocketDialogMsg;
 use App\Models\WebSocketDialogMsgRead;
 use App\Models\WebSocketDialogUser;
 use App\Module\AppPush\AppPush;
+use App\Module\AppPush\PushContentFormatter;
 use App\Module\Doo;
 use App\Tasks\PushAppMsg;
 use App\Tasks\PushTask;
@@ -68,9 +69,17 @@ class EmployeeNotice
             return;
         }
         Doo::setLanguage($user->lang);
+        $formatted = PushContentFormatter::format(
+            (string)User::userid2nickname($msg->userid),
+            (string)WebSocketDialogMsg::previewMsg($msg),
+            false
+        );
+        if (!$formatted) {
+            return;
+        }
         $task = new PushAppMsg([$initiator], [
-            'title' => User::userid2nickname($msg->userid),
-            'body' => WebSocketDialogMsg::previewMsg($msg),
+            'title' => $formatted['title'],
+            'body' => $formatted['body'],
             'description' => "MID:{$msg->id}",
             'seconds' => 3600,
             'badge' => 1,

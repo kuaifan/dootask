@@ -14,6 +14,7 @@ use Carbon\Carbon;
 use App\Module\Doo;
 use App\Models\User;
 use App\Module\AppPush\AppPush;
+use App\Module\AppPush\PushContentFormatter;
 use App\Module\Base;
 use App\Module\OnlineLicense;
 use App\Module\SystemUpdate;
@@ -573,7 +574,7 @@ class SystemController extends AbstractController
      *
      * @apiParam {String} type
      * - get: 获取（默认）
-     * - save: 保存设置（参数：['doopush'（system 系统配置、custom 自定义、close 关闭）, 'doopush_app_id', 'doopush_app_secret', 'doopush_base_url']）
+     * - save: 保存设置（参数：['doopush'（system 系统配置、custom 自定义、close 关闭）, 'doopush_app_id', 'doopush_app_secret', 'doopush_base_url', 'content_mode'（full 完整内容、privacy 隐私模式、custom 自定义格式）, 'custom_title', 'custom_content', 'custom_group_enable'（open/close）, 'custom_group_title', 'custom_group_content']）
      * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
      * @apiSuccess {String} msg     返回信息（错误描述）
      * @apiSuccess {Object} data    返回数据
@@ -594,6 +595,12 @@ class SystemController extends AbstractController
                     'doopush_app_id',
                     'doopush_app_secret',
                     'doopush_base_url',
+                    'content_mode',
+                    'custom_title',
+                    'custom_content',
+                    'custom_group_enable',
+                    'custom_group_title',
+                    'custom_group_content',
                 ])) {
                     unset($all[$key]);
                 }
@@ -601,7 +608,12 @@ class SystemController extends AbstractController
             if (!in_array($all['doopush'] ?? '', ['system', 'custom', 'close'], true)) {
                 return Base::retError('推送模式错误');
             }
-            $setting = Base::setting('appPushSetting', Base::newTrim($all));
+            $all = Base::newTrim($all);
+            if ($error = PushContentFormatter::validate($all)) {
+                return Base::retError($error);
+            }
+            $all = array_merge($all, PushContentFormatter::normalizeSetting($all));
+            $setting = Base::setting('appPushSetting', $all);
         } else {
             $setting = Base::setting('appPushSetting');
         }
@@ -610,6 +622,7 @@ class SystemController extends AbstractController
         $setting['doopush_app_id'] = $setting['doopush_app_id'] ?? '';
         $setting['doopush_app_secret'] = $setting['doopush_app_secret'] ?? '';
         $setting['doopush_base_url'] = $setting['doopush_base_url'] ?? '';
+        $setting = array_merge($setting, PushContentFormatter::normalizeSetting($setting));
         //
         return Base::retSuccess($type == 'save' ? '保存成功' : 'success', $setting ?: json_decode('{}'));
     }

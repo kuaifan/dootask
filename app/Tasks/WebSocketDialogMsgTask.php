@@ -7,6 +7,7 @@ use App\Models\WebSocketDialog;
 use App\Models\WebSocketDialogMsg;
 use App\Models\WebSocketDialogMsgRead;
 use App\Module\AppPush\AppPush;
+use App\Module\AppPush\PushContentFormatter;
 use App\Module\Base;
 use App\Module\Doo;
 use App\Services\RequestContext;
@@ -190,17 +191,10 @@ class WebSocketDialogMsgTask extends AbstractTask
         // APP 推送（DooPush）
         if ($appUserid) {
             if (AppPush::enabled()) {
-                if ($msg->userid == -1) {
-                    // AI 助手虚拟用户没有会员记录，取自定义昵称或默认名称
-                    $appTitle = ($msg->msg['nickname'] ?? '') ?: Doo::translate('AI 助手');
-                } else {
-                    $appTitle = User::userid2nickname($msg->userid);
-                }
-                $appBody = WebSocketDialogMsg::previewMsg($msg);
-                if ($dialog->type == 'group') {
-                    $appBody = $appTitle . ': ' . $appBody;
-                    $appTitle = $dialog->getGroupName();
-                }
+                $isGroup = $dialog->type == 'group';
+                $groupName = $isGroup ? (string)$dialog->getGroupName() : '';
+                $senderName = $msg->userid == -1 ? null : (string)User::userid2nickname($msg->userid);
+                $pushSetting = Base::setting('appPushSetting');
                 $langs = User::select(['userid', 'lang'])
                     ->whereIn('userid', $appUserid)
                     ->whereDisableAt(null)
@@ -211,9 +205,20 @@ class WebSocketDialogMsgTask extends AbstractTask
                     });
                 foreach ($langs as $lang => $uids) {
                     Doo::setLanguage($lang);
+                    $sender = $senderName ?? (($msg->msg['nickname'] ?? '') ?: Doo::translate('AI 助手'));
+                    $formatted = PushContentFormatter::format(
+                        $sender,
+                        (string)WebSocketDialogMsg::previewMsg($msg),
+                        $isGroup,
+                        $groupName,
+                        $pushSetting
+                    );
+                    if (!$formatted) {
+                        continue;
+                    }
                     $appMsg = [
-                        'title' => $appTitle,
-                        'body' => $appBody,
+                        'title' => $formatted['title'],
+                        'body' => $formatted['body'],
                         'description' => "MID:{$msg->id}",
                         'seconds' => 3600,
                         'badge' => 1,
