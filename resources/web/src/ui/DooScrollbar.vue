@@ -136,10 +136,10 @@ const THUMB = 'absolute z-[102] rounded-[6px] ease-in-out group-hover/track:bg-s
 </script>
 
 <template>
-    <div class="group/scrollbar relative overflow-hidden">
+    <div class="group/scrollbar relative flex flex-col overflow-hidden">
         <div
             ref="content"
-            class="h-full"
+            class="min-h-0 flex-auto"
             :class="[
                 // 只竖向滚动时只拦纵向的滚动穿透，横向滚轮要能传给外层（如看板横向滚动）
                 x ? 'overflow-auto overscroll-contain' : 'overflow-x-hidden overflow-y-auto overscroll-y-contain',

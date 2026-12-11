@@ -34,7 +34,7 @@ function install() {
             <DooTag type="warning" class="align-middle">v{{ currentVersion }} -&gt; v{{ version.clientNewVersion }}</DooTag>
         </template>
         <div v-if="isMac" class="-mt-3 mb-3 text-[12px] leading-5.5 text-text-3">{{ $L('离最新版本只有一步之遥了！重新启动应用即可完成更新。') }}</div>
-        <DooScrollbar class="mb-4 max-h-52.5">
+        <DooScrollbar class="mb-4 max-h-[min(55vh,460px)]">
             <MarkdownView :text="version.clientUpdateNote" />
         </DooScrollbar>
         <template #footer>
