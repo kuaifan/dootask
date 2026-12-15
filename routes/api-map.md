@@ -2,7 +2,7 @@
 
 > 此文件由 `php artisan doc:api-map` 生成，勿手改。
 
-接口总数：407
+接口总数：409
 
 ## 路由规则
 
@@ -529,6 +529,8 @@ API 使用动态路由（见 `routes/web.php`），URL 段映射为控制器方�
 | api/apps/launch/exchange | launch__exchange() | post | 用启动码换令牌 |
 | api/apps/bridge/token | bridge__token() | get | 桥接页换应用令牌 |
 | api/apps/bridge/command | bridge__command() | post | 转发主程序操作 |
+| api/apps/ai/capabilities | ai__capabilities() | get | 查询主程序 AI 原子能力可用状态 |
+| api/apps/ai/transcribe | ai__transcribe() | post | 音频转文字（供插件后台/前端复用主程序语音模型） |
 
 ## accesstoken（AccesstokenController）
 

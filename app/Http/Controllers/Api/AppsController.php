@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\User;
+use App\Module\AI;
 use App\Module\AppBridge;
 use App\Module\AppToken;
 use App\Module\Badge;
 use App\Module\Base;
 use App\Module\SystemFunctions;
+use Illuminate\Http\UploadedFile;
 use Request;
 
 /**
@@ -24,6 +26,8 @@ use Request;
  *   api/apps/launch/exchange -> launch__exchange()  桥接页用 launch_code 换应用令牌和桥接令牌
  *   api/apps/bridge/token  -> bridge__token()   桥接令牌鉴权，换新的应用令牌
  *   api/apps/bridge/command -> bridge__command() 桥接令牌鉴权，把操作转给在线的客户端主窗口
+ *   api/apps/ai/capabilities -> ai__capabilities() 用户/后台服务令牌鉴权，查询主程序 AI 原子能力可用状态
+ *   api/apps/ai/transcribe   -> ai__transcribe()   用户/后台服务令牌鉴权，音频转文字（复用主程序语音模型）
  */
 class AppsController extends AbstractController
 {
@@ -292,5 +296,84 @@ class AppsController extends AbstractController
     public function bridge__command()
     {
         return Base::retSuccess('success', ['delivered' => AppBridge::command(trim(Request::input('name', '')), Request::input('arg'))]);
+    }
+
+    /**
+     * @api {get} api/apps/ai/capabilities 查询主程序 AI 原子能力可用状态
+     *
+     * @apiDescription 支持用户令牌（permissions）或后台服务令牌（service_permissions）调用，返回 AI 助手安装状态及语音转文字模型是否已配置。
+     * @apiVersion 1.0.0
+     * @apiGroup apps
+     * @apiName ai__capabilities
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息
+     * @apiSuccess {Object} data    返回数据
+     * @apiSuccess {Boolean} data.ai_installed      是否已安装 AI 助手
+     * @apiSuccess {Boolean} data.voice_configured  是否已配置语音转文字模型
+     * @apiSuccess {Number} data.max_audio_bytes    单次音频转写字节上限
+     */
+    public function ai__capabilities()
+    {
+        if (!AppToken::isService('apps/ai/capabilities')) {
+            User::auth();
+        }
+        return Base::retSuccess('success', AI::audioCapabilities());
+    }
+
+    /**
+     * @api {post} api/apps/ai/transcribe 音频转文字（供插件后台/前端复用主程序语音模型）
+     *
+     * @apiDescription 支持用户令牌（permissions: apps/ai/transcribe）或后台服务令牌（service_permissions: apps/ai/transcribe）调用。
+     *  以 multipart/form-data 上传单个音频文件（最大 25MB），复用管理员在「AI 助手」中配置的 voice 模型完成转写，
+     *  自动计入主程序 AI 用量，插件无需另配 API Key。
+     * @apiVersion 1.0.0
+     * @apiGroup apps
+     * @apiName ai__transcribe
+     *
+     * @apiParam {File} file            音频文件（mp3/m4a/wav/webm/ogg/flac/mp4 等，最大 25MB）
+     * @apiParam {String} [language]    可选语言提示（如 zh、en）
+     * @apiParam {String} [prompt]      可选上下文热词提示（如会议主题、参会人姓名，最多 800 字符）
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息
+     * @apiSuccess {Object} data    返回数据
+     * @apiSuccess {String} data.text   转写后的文本内容
+     */
+    public function ai__transcribe()
+    {
+        if (!AppToken::isService('apps/ai/transcribe')) {
+            User::auth();
+        }
+
+        $file = Request::file('file');
+        if (!($file instanceof UploadedFile) || !$file->isValid()) {
+            return Base::retError('请上传有效的音频文件');
+        }
+
+        $size = (int)$file->getSize();
+        if ($size <= 0) {
+            return Base::retError('音频文件内容为空');
+        }
+        if ($size > AI::TRANSCRIBE_MAX_BYTES) {
+            return Base::retError('单次转写音频不能超过 25MB');
+        }
+
+        $ext = AI::resolveAudioExtension($file);
+        if ($ext === '') {
+            return Base::retError('不支持的音频格式');
+        }
+
+        $extParams = [];
+        $language = trim((string)Request::input('language', ''));
+        if ($language !== '' && preg_match('/^[a-zA-Z]{2,8}(?:[-_][a-zA-Z0-9]{2,8})?$/', $language)) {
+            $extParams['language'] = $language;
+        }
+        $prompt = trim((string)Request::input('prompt', ''));
+        if ($prompt !== '') {
+            $extParams['prompt'] = mb_substr($prompt, 0, 800);
+        }
+
+        return AI::transcribeUploadedFile($file, $ext, $extParams);
     }
 }

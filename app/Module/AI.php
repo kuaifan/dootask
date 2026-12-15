@@ -9,12 +9,44 @@ use App\Module\AiEmployee\QuotaAlert;
 use App\Module\AiEmployee\Usage;
 use Cache;
 use Carbon\Carbon;
+use Illuminate\Http\UploadedFile;
 
 /**
  * AI 助手模块
  */
 class AI
 {
+    /** 单次语音转写上传上限（25MB，对齐主流 Whisper/STT 接口限制） */
+    public const TRANSCRIBE_MAX_BYTES = 25 * 1024 * 1024;
+
+    /** 长会议音频分段转写默认超时（秒） */
+    public const TRANSCRIBE_LONG_TIMEOUT = 180;
+
+    /** 允许的音频后缀白名单 */
+    public const TRANSCRIBE_ALLOWED_EXTS = [
+        'mp3', 'm4a', 'wav', 'webm', 'ogg', 'flac',
+        'mp4', 'mpeg', 'mpga', 'aac', 'amr', 'opus',
+    ];
+
+    /** MIME -> 音频后缀兜底映射 */
+    public const TRANSCRIBE_MIME_EXT_MAP = [
+        'audio/mpeg' => 'mp3',
+        'audio/mp3' => 'mp3',
+        'audio/mp4' => 'm4a',
+        'audio/x-m4a' => 'm4a',
+        'audio/m4a' => 'm4a',
+        'audio/wav' => 'wav',
+        'audio/x-wav' => 'wav',
+        'audio/wave' => 'wav',
+        'audio/webm' => 'webm',
+        'video/webm' => 'webm',
+        'audio/ogg' => 'ogg',
+        'audio/opus' => 'opus',
+        'audio/flac' => 'flac',
+        'audio/aac' => 'aac',
+        'audio/amr' => 'amr',
+        'video/mp4' => 'mp4',
+    ];
     protected $post = [];
     protected $headers = [];
     protected $urlPath = '';
@@ -425,14 +457,16 @@ class AI
      * @param array $extParams 扩展参数
      * @param array $extHeaders 扩展请求头
      * @param bool $noCache 是否禁用缓存
+     * @param int $timeout 请求超时秒数（默认 15s；长会议音频分段转写可传 120–180s）
      * @return array
      */
-    public static function transcriptions($filePath, $extParams = [], $extHeaders = [], $noCache = false)
+    public static function transcriptions($filePath, $extParams = [], $extHeaders = [], $noCache = false, $timeout = 15)
     {
         Apps::isInstalledThrow('ai');
 
         $extParams = $extParams ?: [];
         $extHeaders = $extHeaders ?: [];
+        $timeout = max(5, min(300, intval($timeout)));
 
         if (!file_exists($filePath)) {
             return Base::retError("语音文件不存在");
@@ -447,7 +481,7 @@ class AI
             return Base::retError("请先在「AI 助手」设置中配置支持语音转文字的模型");
         }
 
-        $result = Cache::remember($cacheKey, Carbon::now()->addDays(), function () use ($extParams, $extHeaders, $filePath, $audioProvider) {
+        $result = Cache::remember($cacheKey, Carbon::now()->addDays(), function () use ($extParams, $extHeaders, $filePath, $audioProvider, $timeout) {
             $post = array_merge($extParams, [
                 'file' => new \CURLFile($filePath),
                 'model' => $audioProvider['model'],
@@ -460,7 +494,7 @@ class AI
             $ai->setFeature(Usage::TRANSCRIBE);
             $ai->setProvider($audioProvider);
             $ai->setUrlPath('/audio/transcriptions');
-            $ai->setTimeout(15);
+            $ai->setTimeout($timeout);
 
             $res = $ai->request(true);
             if (Base::isError($res)) {
@@ -480,6 +514,72 @@ class AI
             Cache::forget($cacheKey);
         }
         return $result;
+    }
+
+    /**
+     * 查询 AI 语音转写原子能力可用状态
+     *
+     * @return array{ai_installed: bool, voice_configured: bool, max_audio_bytes: int}
+     */
+    public static function audioCapabilities(): array
+    {
+        $aiInstalled = Apps::isInstalled('ai');
+        return [
+            'ai_installed' => $aiInstalled,
+            'voice_configured' => $aiInstalled && (bool)BackgroundModel::provider('voice'),
+            'max_audio_bytes' => self::TRANSCRIBE_MAX_BYTES,
+        ];
+    }
+
+    /**
+     * 解析并校验上传音频的扩展名（文件名后缀优先，缺失或不命中时按 MIME 兜底；不支持返回空字符串）
+     *
+     * @param UploadedFile $file
+     * @return string
+     */
+    public static function resolveAudioExtension(UploadedFile $file): string
+    {
+        $ext = strtolower(trim((string)$file->getClientOriginalExtension()));
+        if ($ext !== '' && in_array($ext, self::TRANSCRIBE_ALLOWED_EXTS, true)) {
+            return $ext;
+        }
+        $mime = strtolower(trim((string)$file->getMimeType()));
+        $mime = trim(explode(';', $mime)[0]);
+        $mapped = self::TRANSCRIBE_MIME_EXT_MAP[$mime] ?? '';
+        return ($mapped !== '' && in_array($mapped, self::TRANSCRIBE_ALLOWED_EXTS, true)) ? $mapped : '';
+    }
+
+    /**
+     * 将上传的音频文件安全落临时盘后转写为文本，并在结束后立即清理临时文件
+     *
+     * @param UploadedFile $file
+     * @param string $ext 已校验通过的音频后缀
+     * @param array $extParams 扩展参数（如 language、prompt）
+     * @param int $timeout 请求超时秒数
+     * @return array Base::retSuccess / Base::retError
+     */
+    public static function transcribeUploadedFile(UploadedFile $file, string $ext, array $extParams = [], int $timeout = self::TRANSCRIBE_LONG_TIMEOUT): array
+    {
+        $tmpPath = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
+            . DIRECTORY_SEPARATOR
+            . 'dootask_stt_' . bin2hex(random_bytes(8)) . '.' . $ext;
+
+        try {
+            if (!@copy($file->getRealPath(), $tmpPath)) {
+                return Base::retError('音频临时文件保存失败');
+            }
+            $res = self::transcriptions($tmpPath, $extParams, [], true, $timeout);
+            if (Base::isError($res)) {
+                return $res;
+            }
+            return Base::retSuccess('success', [
+                'text' => trim((string)($res['data']['text'] ?? '')),
+            ]);
+        } finally {
+            if (file_exists($tmpPath)) {
+                @unlink($tmpPath);
+            }
+        }
     }
 
     /**
