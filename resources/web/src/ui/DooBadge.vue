@@ -46,7 +46,19 @@ const badgeClass = computed(() => [
 <template>
     <span v-if="slots.default" class="relative inline-flex align-middle">
         <slot />
-        <span v-if="visible" :class="badgeClass">{{ dot ? '' : label }}</span>
+        <span v-if="visible" :class="badgeClass">
+            <span v-if="!dot" class="badge-label">{{ label }}</span>
+        </span>
     </span>
-    <span v-else-if="visible" :class="badgeClass">{{ dot ? '' : label }}</span>
+    <span v-else-if="visible" :class="badgeClass">
+        <span v-if="!dot" class="badge-label">{{ label }}</span>
+    </span>
 </template>
+
+<style scoped>
+/* 让外层 flex 按大写字高到基线的范围居中数字。 */
+.badge-label {
+    text-box-trim: trim-both;
+    text-box-edge: cap alphabetic;
+}
+</style>
