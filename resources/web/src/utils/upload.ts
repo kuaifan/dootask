@@ -83,9 +83,78 @@ export function chooseFiles({multiple = false, accept = '', directory = false}: 
     })
 }
 
+const IMAGE_MIME_EXT: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+}
+
+const IMAGE_ONLY_WRAPPERS = new Set(['A', 'BODY', 'BR', 'CENTER', 'DIV', 'FIGURE', 'IMG', 'P', 'PICTURE', 'SECTION', 'SOURCE', 'SPAN'])
+
 /** 拖进来 / 粘贴的内容里有没有文件夹 */
 export function hasFolder(data: DataTransfer | null | undefined): boolean {
     return [...data?.items ?? []].some(item => item.kind === 'file' && item.webkitGetAsEntry()?.isDirectory === true)
+}
+
+/** 剪贴板里的文件列表：优先读 files，为空时兜底从 items 提取 */
+export function clipboardFiles(data: DataTransfer | null | undefined): File[] {
+    if (!data) {
+        return []
+    }
+    const files = [...data.files]
+    if (files.length > 0) {
+        return files
+    }
+    return [...data.items ?? []]
+        .filter(item => item.kind === 'file')
+        .map(item => item.getAsFile())
+        .filter((file): file is File => file !== null)
+}
+
+/** 剪贴板的 HTML 是否仅包含普通图片（如浏览器右键“复制图片”产生的片段，不含文字、表格、动画表情等） */
+export function isImageOnlyHtml(html: string): boolean {
+    if (!html.trim()) {
+        return false
+    }
+    const body = new DOMParser().parseFromString(html, 'text/html').body
+    body.querySelectorAll('style, script, noscript, template, meta, link').forEach(node => node.remove())
+    const images = [...body.querySelectorAll('img')]
+    if (images.length === 0 || images.some(img => img.classList.contains('emoticon'))) {
+        return false
+    }
+    if ((body.textContent ?? '').replace(/[\s\u200B-\u200D\uFEFF]/g, '') !== '') {
+        return false
+    }
+    return [...body.querySelectorAll('*')].every(node => IMAGE_ONLY_WRAPPERS.has(node.tagName))
+}
+
+/** 是否应走 HTML 粘贴而不是按本地图片文件插入（无文件、或剪贴板含图文混排/表格等非纯图片 HTML 时为 true） */
+export function preferHtmlPaste(data: DataTransfer | null | undefined, files: File[]): boolean {
+    if (files.length === 0) {
+        return true
+    }
+    if (files.some(file => !file.type.startsWith('image/'))) {
+        return false
+    }
+    const html = data?.getData('text/html') ?? ''
+    return Boolean(html) && !isImageOnlyHtml(html)
+}
+
+/** 图片文件缺少有效扩展名时，按 MIME 类型补齐（如剪贴板无后缀或非常规后缀图片） */
+export function normalizeImageFile(file: File, allowedExts: Iterable<string>): File {
+    const allowed = new Set([...allowedExts].map(item => item.toLowerCase()))
+    const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : ''
+    if (ext && allowed.has(ext)) {
+        return file
+    }
+    const mimeExt = IMAGE_MIME_EXT[file.type.toLowerCase()]
+    if (!mimeExt || !allowed.has(mimeExt)) {
+        return file
+    }
+    const base = file.name ? file.name.replace(/\.[^.]+$/, '') || 'image' : 'image'
+    return new File([file], `${base}.${mimeExt}`, {type: file.type, lastModified: file.lastModified})
 }
 
 /** 校验文件：通过返回 ''，否则返回不通过的原因 */

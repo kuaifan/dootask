@@ -18,6 +18,7 @@ import type {DropdownOption} from '@/ui/dropdown'
 import {openMenu} from '@/ui/menu'
 import {useTouch} from '@/ui/viewport'
 import ImageBrowser from '@/upload/ImageBrowser.vue'
+import {clipboardFiles, preferHtmlPaste} from '@/utils/upload'
 import {sameContent} from '@/editor/content'
 import {taskEditorExtensions} from './extensions'
 import {type EditorCommand, useEditorTools} from '@/editor/tools'
@@ -60,7 +61,7 @@ function readImage(file: File): Promise<string> {
 }
 
 /** 粘贴 / 拖入的图片文件以 base64 插入；没有图片文件时交给默认处理 */
-function insertImageFiles(files: FileList | undefined, pos?: number): boolean {
+function insertImageFiles(files: FileList | File[] | undefined, pos?: number): boolean {
     const images = [...files ?? []].filter(file => file.type.startsWith('image/'))
     if (images.length === 0) {
         return false
@@ -83,10 +84,11 @@ const editor: Editor = new Editor({
     editorProps: {
         attributes: {class: 'rich-content'},
         handlePaste(_view, event) {
-            if (event.clipboardData?.getData('text/html')) {
+            const files = clipboardFiles(event.clipboardData)
+            if (preferHtmlPaste(event.clipboardData, files)) {
                 return false
             }
-            return insertImageFiles(event.clipboardData?.files)
+            return insertImageFiles(files)
         },
         handleDrop(view, event) {
             const pos = view.posAtCoords({left: event.clientX, top: event.clientY})?.pos

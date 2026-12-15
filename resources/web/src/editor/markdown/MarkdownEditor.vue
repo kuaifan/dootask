@@ -23,7 +23,7 @@ import {toast} from '@/ui/toast'
 import {useNarrow, useTouch} from '@/ui/viewport'
 import ImageBrowser from '@/upload/ImageBrowser.vue'
 import type {ImageValue} from '@/upload/image'
-import {chooseFiles} from '@/utils/upload'
+import {chooseFiles, clipboardFiles, preferHtmlPaste} from '@/utils/upload'
 import {attachmentTitle} from '../attachment'
 import {IMAGE_MAX_COUNT, useEditorUpload} from '../upload'
 import {mdLanguage, mdTheme, previewClickedImage} from './setup'
@@ -96,7 +96,13 @@ function openImageMenu(event: MouseEvent) {
 
 /** 粘贴 / 拖入的文件在 md-editor 之前接住（它自己只收图片、其余文件丢掉） */
 function onTransfer(event: ClipboardEvent | DragEvent) {
-    const files = event instanceof DragEvent ? event.dataTransfer?.files : event.clipboardData?.files
+    const isPaste = 'clipboardData' in event
+    const files = isPaste
+        ? clipboardFiles(event.clipboardData)
+        : [...event.dataTransfer?.files ?? []]
+    if (isPaste && preferHtmlPaste(event.clipboardData, files)) {
+        return
+    }
     if (upload.insertFiles(files)) {
         event.preventDefault()
         event.stopPropagation()

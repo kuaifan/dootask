@@ -12,7 +12,7 @@ import {$L} from '@/i18n'
 import {dialog} from '@/ui/dialog'
 import {IMAGE_MAX_SIZE, uploadImage} from '@/upload/image'
 import {formatSize} from '@/utils/size'
-import {checkFile} from '@/utils/upload'
+import {checkFile, normalizeImageFile} from '@/utils/upload'
 import {type Attachment, uploadAttachment} from './attachment'
 
 const IMAGE_CROP = {width: 2048, height: 2048, whcut: 'percentage'} as const
@@ -30,7 +30,8 @@ export function useEditorUpload<P = number>(insert: UploadInserter<P>) {
         if (files.length > IMAGE_MAX_COUNT) {
             void dialog.warning($L('最多只能上传 (*) 张图片。', IMAGE_MAX_COUNT))
         }
-        for (const file of files.slice(0, IMAGE_MAX_COUNT)) {
+        for (const raw of files.slice(0, IMAGE_MAX_COUNT)) {
+            const file = normalizeImageFile(raw, IMAGE_EXTS)
             const problem = checkFile(file, {format: [...IMAGE_EXTS], maxSize: file.size < CHUNK_THRESHOLD ? IMAGE_MAX_SIZE : 0})
             if (problem) {
                 const format = problem === 'format'

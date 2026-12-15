@@ -22,6 +22,7 @@ import type {DropdownOption} from '@/ui/dropdown'
 import {openMenu} from '@/ui/menu'
 import {useTouch} from '@/ui/viewport'
 import ImageBrowser from '@/upload/ImageBrowser.vue'
+import {clipboardFiles, preferHtmlPaste} from '@/utils/upload'
 import {sameContent} from '../content'
 import {type EditorCommand, useEditorTools} from '../tools'
 import {IMAGE_MAX_COUNT} from '../upload'
@@ -146,10 +147,11 @@ const editor: Editor = new Editor({
     editorProps: {
         attributes: {class: 'rich-content'},
         handlePaste(_view, event) {
-            if (event.clipboardData?.getData('text/html')) {
+            const files = clipboardFiles(event.clipboardData)
+            if (preferHtmlPaste(event.clipboardData, files)) {
                 return false
             }
-            return tools.insertFiles(event.clipboardData?.files)
+            return tools.insertFiles(files)
         },
         handleDrop(view, event) {
             const pos = view.posAtCoords({left: event.clientX, top: event.clientY})?.pos

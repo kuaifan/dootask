@@ -10,7 +10,7 @@ import {CharacterCount, Placeholder} from '@tiptap/extensions'
 import type {SuggestionOptions} from '@tiptap/suggestion'
 import {$L} from '@/i18n'
 import {dialog} from '@/ui/dialog'
-import {hasFolder} from '@/utils/upload'
+import {clipboardFiles, hasFolder, preferHtmlPaste} from '@/utils/upload'
 import {ChatMention, MENTION_CHARS} from './mention'
 import {chatSchema} from './schema'
 
@@ -109,7 +109,7 @@ export function createChatEditor(options: ChatEditorOptions): Editor {
                 ...(options.enterKeyHint ? {enterkeyhint: 'send'} : {}),
             },
             handlePaste(_view, event) {
-                const files = [...event.clipboardData?.files ?? []]
+                const files = clipboardFiles(event.clipboardData)
                 if (files.length === 0) {
                     return false
                 }
@@ -121,7 +121,7 @@ export function createChatEditor(options: ChatEditorOptions): Editor {
                     options.onPasteFiles?.(files)
                     return true
                 }
-                if (event.clipboardData?.getData('text/html')) {
+                if (preferHtmlPaste(event.clipboardData, files)) {
                     return false
                 }
                 void Promise.all(files.map(readImage)).then(sources => {
