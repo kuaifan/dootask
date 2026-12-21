@@ -19,6 +19,7 @@ import {dayjs} from '@/utils/dayjs'
 import {isAiRendered, markdownSegments, messageAi} from '../ai-run'
 import {useContentClick} from '../content-click'
 import {onImageError} from '../image-failed'
+import {normalizeCopiedText} from '../message-actions'
 import {emojiSize} from '../message-rows'
 import {formatTextMessage} from '../text-format'
 import type {DialogMessage} from '../types'
@@ -50,6 +51,20 @@ const emoji = computed(() => {
     const size = emojiSize(message)
     return size === 1 || size === 2 || size === 3 ? EMOJI_CLASS[size] : ''
 })
+
+function onCopy(event: ClipboardEvent) {
+    const selection = document.getSelection()
+    if (!selection || selection.isCollapsed || !event.clipboardData) {
+        return
+    }
+    const raw = selection.toString()
+    if (!raw) {
+        return
+    }
+    // 富文本气泡里的 <p> / <ol data-list> 以 HTML 粘贴到外部应用会产生多余空行与错误列表间距，改写为清洗后的纯文本
+    event.clipboardData.setData('text/plain', normalizeCopiedText(raw, false))
+    event.preventDefault()
+}
 </script>
 
 <template>
@@ -63,7 +78,7 @@ const emoji = computed(() => {
             </template>
         </div>
         <!-- eslint-disable-next-line vue/no-v-html -- 服务端存的富文本 -->
-        <div v-else data-message-text class="message-text p-0.5" :class="[emoji, {'is-self': self}]" @click="onClick" @error.capture="onImageError" v-html="html" />
+        <div v-else data-message-text class="message-text p-0.5" :class="[emoji, {'is-self': self}]" @click="onClick" @copy="onCopy" @error.capture="onImageError" v-html="html" />
         <MessageTranslation :message="message" :self="self" :markdown="markdown" />
     </div>
 </template>

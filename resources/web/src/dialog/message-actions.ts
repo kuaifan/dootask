@@ -12,10 +12,12 @@ import {get} from '@/api/client'
 import {toastApiError} from '@/api/feedback'
 import {$L} from '@/i18n'
 import {downloadUrl} from '@/app/open'
+import {canWriteClipboardImage, writeClipboardImage} from '@/platform/clipboard'
 import {isElectron} from '@/platform/env'
 import {electronSend} from '@/platform/electron'
 import {apiUrl} from '@/platform/url'
 import {dialog} from '@/ui/dialog'
+import {toast} from '@/ui/toast'
 import {textToParagraphs} from '@/utils/html'
 import {useDraftStore} from './drafts'
 import {MESSAGE_SPINNER_DELAY, withMessageBusy} from './message-busy'
@@ -55,13 +57,18 @@ export function editorContent(message: DialogMessage): string {
     return isMarkdown(message) ? textToParagraphs(text) : text.replaceAll('{{RemoteURL}}', apiUrl('../'))
 }
 
+/** 整理复制出的消息文字：统一换行符；非 Markdown 把段落/列表产生的双空行压成单换行，Markdown 压掉多余连续空行 */
+export function normalizeCopiedText(text: string, markdown: boolean): string {
+    const normalized = text.replace(/\r\n?/g, '\n')
+    return (markdown ? normalized.replace(/\n{3,}/g, '\n\n') : normalized.replace(/\n\n/g, '\n')).trim()
+}
+
 /** 气泡里显示的文字；没有内容元素时为 null */
 export function renderedText(content: HTMLElement | null, message: DialogMessage): string | null {
     if (!content) {
         return null
     }
-    const text = content.innerText
-    return isMarkdown(message) ? text : text.replace(/\n\n/g, '\n').trim()
+    return normalizeCopiedText(content.innerText, isMarkdown(message))
 }
 
 /** 撤回：先记下撤回的原文（重新编辑用），原消息移除时占位原地顶上 */
@@ -133,7 +140,7 @@ export function toggleTag(message: DialogMessage): void {
     }, MESSAGE_SPINNER_DELAY)
 }
 
-function imageBase64(src: string): Promise<string> {
+function loadImageCanvas(src: string): Promise<HTMLCanvasElement> {
     return new Promise((resolve, reject) => {
         const image = new Image()
         image.crossOrigin = 'anonymous'
@@ -142,17 +149,40 @@ function imageBase64(src: string): Promise<string> {
             canvas.width = image.naturalWidth
             canvas.height = image.naturalHeight
             canvas.getContext('2d')?.drawImage(image, 0, 0)
-            const format = /\.jpe?g$/i.test(src) ? 'jpeg' : /\.webp$/i.test(src) ? 'webp' : 'png'
-            resolve(canvas.toDataURL(`image/${format}`))
+            resolve(canvas)
         }
         image.onerror = reject
         image.src = src
     })
 }
 
-/** 客户端里复制图片 */
+function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+    return new Promise((resolve, reject) => {
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('toBlob failed')), 'image/png')
+    })
+}
+
+export function canCopyImage(): boolean {
+    return isElectron || canWriteClipboardImage()
+}
+
+/** 复制图片：客户端走壳，网页端走 ClipboardItem 写 PNG */
 export function copyImage(src: string): void {
-    imageBase64(src).then(base64 => electronSend('copyBase64Image', {base64})).catch(error => console.warn('[copy-image]', error))
+    if (isElectron) {
+        loadImageCanvas(src).then(canvas => {
+            const format = /\.jpe?g$/i.test(src) ? 'jpeg' : /\.webp$/i.test(src) ? 'webp' : 'png'
+            electronSend('copyBase64Image', {base64: canvas.toDataURL(`image/${format}`)})
+        }).catch(error => console.warn('[copy-image]', error))
+        return
+    }
+    loadImageCanvas(src)
+        .then(canvasToPngBlob)
+        .then(writeClipboardImage)
+        .then(() => toast.success($L('复制成功')))
+        .catch(error => {
+            console.warn('[copy-image]', error)
+            toast.error($L('复制失败'))
+        })
 }
 
 export function downloadImage(src: string): void {

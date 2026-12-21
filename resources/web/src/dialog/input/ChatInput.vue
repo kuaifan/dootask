@@ -162,6 +162,10 @@ const recordTip = computed(() => {
     return pressLimit.x ? $L('转文字') : $L('向上滑动取消')
 })
 
+if (!props.replyTo) {
+    drafts.flushDraft(draftKey.value)
+}
+
 const editor: Editor = createChatEditor({
     content: toEditorHtml(props.replyTo ? '' : drafts.draft(draftKey.value)?.content ?? ''),
     placeholder: () => $L('输入消息...'),
@@ -188,6 +192,7 @@ const editor: Editor = createChatEditor({
         }
         editor.chain().setContent(toEditorHtml(value), {emitUpdate: false}).focus('end').run()
         version.value++
+        saveDraft(currentHtml())
         return true
     },
     onPasteFiles: files => emit('pasteFiles', files),
@@ -264,18 +269,19 @@ onMounted(() => {
 onBeforeUnmount(() => {
     if (!props.replyTo) {
         cursors.set(draftKey.value, editor.state.selection.from)
-        saveDraft(currentHtml(), true)
+        drafts.flushDraft(draftKey.value)
     }
     editor.destroy()
 })
 
 watch(draftKey, (id, oldId) => {
     cursors.set(oldId, editor.state.selection.from)
-    drafts.saveDraft(oldId, currentHtml(), true)
+    drafts.flushDraft(oldId)
     closeMention()
     emojiOpen.value = false
     quickOpen.value = false
     fullscreen.value = false
+    drafts.flushDraft(id)
     setContent(drafts.draft(id)?.content ?? '', cursors.get(id))
 })
 

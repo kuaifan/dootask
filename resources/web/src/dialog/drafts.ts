@@ -144,9 +144,24 @@ export const useDraftStore = defineStore('dialogDrafts', () => {
         }, DRAFT_DELAY))
     }
 
-    useEventListener(window, 'pagehide', () => {
-        pendingDrafts.forEach((content, id) => saveDraft(id, content, true))
-    })
+    function flushDraft(id?: DraftKey) {
+        if (id !== undefined) {
+            const content = pendingDrafts.get(id)
+            if (content === undefined) {
+                return
+            }
+            clearTimeout(draftTimers.get(id))
+            draftTimers.delete(id)
+            pendingDrafts.delete(id)
+            writeDraft(id, content)
+            return
+        }
+        for (const key of [...pendingDrafts.keys()]) {
+            flushDraft(key)
+        }
+    }
+
+    useEventListener(window, 'pagehide', () => flushDraft())
 
     /** 关闭会话时更新「草稿」标签 */
     function tagDraft(id: DraftKey) {
@@ -229,7 +244,7 @@ export const useDraftStore = defineStore('dialogDrafts', () => {
 
     return {
         drafts, quotes, withdraws,
-        draft, hasDraftTag, saveDraft, tagDraft,
+        draft, hasDraftTag, saveDraft, flushDraft, tagDraft,
         quote, saveQuote, removeQuote,
         saveWithdraw, removeWithdraw, restore,
     }

@@ -33,3 +33,16 @@ export async function writeClipboard(text: string): Promise<void> {
     }
     legacyCopy(text)
 }
+
+/** 浏览器是否支持直接把图片写入剪贴板（安全上下文 + ClipboardItem） */
+export function canWriteClipboardImage(): boolean {
+    return !isApp && window.isSecureContext && !!navigator.clipboard?.write && typeof ClipboardItem !== 'undefined'
+}
+
+/** 将图片 Blob 写入浏览器剪贴板（需为 image/png） */
+export async function writeClipboardImage(blob: Blob): Promise<void> {
+    if (!canWriteClipboardImage()) {
+        throw new Error('clipboard image unsupported')
+    }
+    await navigator.clipboard.write([new ClipboardItem({[blob.type || 'image/png']: blob})])
+}

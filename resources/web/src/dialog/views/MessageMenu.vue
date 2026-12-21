@@ -21,7 +21,6 @@ import {alertApiError} from '@/api/feedback'
 import {copyText} from '@/app/copy'
 import {checkFavorite, toggleFavorite} from '@/app/favorite'
 import {$L} from '@/i18n'
-import {isElectron} from '@/platform/env'
 import {keyboard} from '@/platform/keyboard'
 import {isLocalHost} from '@/platform/location'
 import {runCommand} from '@/shell/commands'
@@ -34,7 +33,7 @@ import {lastAiTurn, questionText} from '../ai-run'
 import {DooCopyImage, DooLocate, DooSpeechToText} from '../icons'
 import EmojiPanel from '../input/EmojiPanel.vue'
 import {
-    canEdit, canTranslate, canVoice2Text, copyImage, downloadImage, hasCopyText, isMarkdown, renderedText, toggleEmoji, toggleTag, voice2text, withdrawMessage,
+    canCopyImage, canEdit, canTranslate, canVoice2Text, copyImage, downloadImage, hasCopyText, isMarkdown, normalizeCopiedText, renderedText, toggleEmoji, toggleTag, voice2text, withdrawMessage,
 } from '../message-actions'
 import {dialogImages, downloadMessageFile, viewMessageFile} from '../message-file'
 import {isSelectable} from '../message-rows'
@@ -95,6 +94,8 @@ const popover = useTemplateRef<InstanceType<typeof DooPopover>>('popover')
 const current = shallowRef<DialogMessage | null>(null)
 const copies = shallowRef<MenuItem[]>([])
 let bubble: HTMLElement | null = null
+/** 打开菜单时气泡内已划选的文字（点「复制」时优先复制选中片段） */
+let selectedText = ''
 /** 右键位置（相对气泡左上角，滚动时跟着气泡走）；长按时只用 x */
 const point = {x: 0, y: 0}
 /** 鼠标右键：弹在右键位置；长按：摆在气泡上方 / 下方 */
@@ -187,7 +188,7 @@ function copyItems(message: DialogMessage, target: Element): MenuItem[] {
     const list: MenuItem[] = []
     if (target instanceof HTMLImageElement) {
         const src = originalImage(target.currentSrc)
-        if (isElectron) {
+        if (canCopyImage()) {
             list.push({label: $L('复制图片'), icon: DooCopyImage, run: () => copyImage(src)})
         }
         if (message.type !== 'file' && !isLocalHost(src)) {
@@ -249,7 +250,20 @@ function top(message: DialogMessage, topped: boolean) {
     }
 }
 
+function bubbleSelectedText(element: HTMLElement): string {
+    const selection = document.getSelection()
+    if (!selection || selection.isCollapsed) {
+        return ''
+    }
+    const text = selection.toString()
+    return text && element.contains(selection.anchorNode) && element.contains(selection.focusNode) ? text : ''
+}
+
 function copyMessageText(message: DialogMessage, select: boolean) {
+    if (!select && selectedText) {
+        void copyText(normalizeCopiedText(selectedText, isMarkdown(message)))
+        return
+    }
     const text = renderedText(bubble?.querySelector<HTMLElement>('[data-message-text]') ?? null, message)
     if (text === null) {
         toast.warning($L('不可复制的内容'))
@@ -283,6 +297,7 @@ function place() {
 
 function show(message: DialogMessage, element: HTMLElement, at: {x: number, y: number}, target: Element, byPointer: boolean) {
     current.value = message
+    selectedText = bubbleSelectedText(element)
     copies.value = message.created_at ? copyItems(message, target) : []
     bubble = element
     const rect = element.getBoundingClientRect()

@@ -4,12 +4,14 @@
  * - 引用、代码块、图片（点开预览）、@ 提及（@我 主色底）
  * - 自己的气泡：正文、@ 提及改用 on-accent
  */
-.message-text {
-    font-size: 14px;
-    line-height: 20px;
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
-    word-break: break-word;
+@layer components {
+    .message-text {
+        font-size: 14px;
+        line-height: 20px;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        word-break: break-word;
+    }
 }
 
 .message-text a {

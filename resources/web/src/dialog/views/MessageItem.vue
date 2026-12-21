@@ -12,6 +12,7 @@
  */
 import {computed, useTemplateRef} from 'vue'
 import {Circle, CircleCheck} from 'lucide-vue-next'
+import {alertApiError} from '@/api/feedback'
 import {$L} from '@/i18n'
 import {suppressLongPressSelect} from '@/platform/app'
 import {keyboard} from '@/platform/keyboard'
@@ -20,6 +21,7 @@ import {useUserStore} from '@/user/store'
 import UserAvatar from '@/user/UserAvatar.vue'
 import UserName from '@/user/UserName.vue'
 import {emojiSize, isSelectable, isSystemMessage} from '../message-rows'
+import {openDialogUser} from '../open'
 import {clearDot} from '../read'
 import type {DialogMessage} from '../types'
 import {useMessageListContext} from './context'
@@ -112,9 +114,25 @@ function onContextMenu(event: MouseEvent) {
 }
 
 // 长按位置下的元素才是按到的图片、链接（currentTarget 是气泡本身）
-// 头像：右键（触屏长按）@ 对方，AI 助手不能 @
+// 头像：群聊左键点击发起私聊（自己与 AI 助手除外）；右键 / 长按 @ 对方（AI 助手除外）
+const chatable = computed(() => context.dialog?.type === 'group' && !selecting && message.userid > 0 && !self.value)
 const mentionable = computed(() => !!context.mention && !selecting && message.userid !== -1)
 const avatarPress = createLongPress(() => context.mention?.(message.userid))
+let openingChat = false
+
+async function onAvatarClick() {
+    if (!chatable.value || openingChat) {
+        return
+    }
+    openingChat = true
+    try {
+        await openDialogUser(message.userid)
+    } catch (error) {
+        alertApiError(error)
+    } finally {
+        openingChat = false
+    }
+}
 
 function onAvatarPointerDown(event: PointerEvent) {
     pointerType = event.pointerType
@@ -166,6 +184,8 @@ const press = createLongPress(point => {
                 :userid="message.userid"
                 :size="30"
                 class="mb-5 touch:[-webkit-touch-callout:none]"
+                :class="{'cursor-pointer': chatable}"
+                @click.stop="onAvatarClick"
                 @pointerdown="onAvatarPointerDown"
                 @pointermove="avatarPress.cancel"
                 @pointerup="avatarPress.cancel"
@@ -199,7 +219,7 @@ const press = createLongPress(point => {
                     <div v-if="forwardUser" class="relative mb-1 h-5 pl-[9px] text-[13px] leading-5 font-medium before:absolute before:inset-y-0 before:left-0 before:w-[2.4px] before:rounded-sm" :class="self ? 'before:bg-on-accent' : 'text-primary before:bg-primary/70'">
                         <UserName :userid="forwardUser" />
                     </div>
-                    <MessageContent :message="message" :self="self" class="pointer-fine:select-text" />
+                    <MessageContent :message="message" :self="self" class="any-pointer-fine:select-text" />
                     <EmojiBar v-if="message.emoji?.length" :message="message" :self="self" />
                 </div>
                 <MessageFoot :message="message" :self="self" />

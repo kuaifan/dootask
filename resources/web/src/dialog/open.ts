@@ -24,6 +24,7 @@ import {useBadgeStore} from '@/shell/badges'
 import {shellOpenNative} from '@/shared-webview/shell'
 import {registerCommand} from '@/shell/commands'
 import {closeMaskedLayers} from '@/ui/layer/stack'
+import {useDraftStore} from './drafts'
 import {messengerKeywords} from './messenger-search'
 import {dialogNum, dialogUnread} from './rules'
 import {useDialogStore} from './store'
@@ -127,6 +128,7 @@ export async function switchDialogWindow(dialogId: number): Promise<void> {
 
 /** 关闭横屏的当前会话（弹窗先关，等关闭动画开始后再清当前会话，避免重渲染卡住动画首帧） */
 export function closeDialog(): void {
+    useDraftStore().flushDraft()
     dialogModalOpen.value = false
     const seq = ++closeSeq
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -139,6 +141,7 @@ export function closeDialog(): void {
 
 /** 关闭会话弹窗并跳到消息页打开该会话（顺便收起下方遮住页面的弹窗 / 抽屉、清空旧搜索词） */
 export function openDialogInMessenger(dialogId: number): void {
+    useDraftStore().flushDraft()
     closeSeq++
     dialogModalOpen.value = false
     if (currentDialog.id !== dialogId) {
@@ -215,6 +218,7 @@ export function useDialogShell(): void {
     // 带着无遮罩聊天浮窗主动切到消息页时，自动收起浮窗并保留当前会话给消息页右侧承接
     watch(() => router.currentRoute.value.name === 'manage-messenger', inMessenger => {
         if (inMessenger && dialogModalOpen.value) {
+            useDraftStore().flushDraft()
             closeSeq++
             dialogModalOpen.value = false
         }
