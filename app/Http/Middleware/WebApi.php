@@ -42,7 +42,7 @@ class WebApi
         // 个人访问令牌：以令牌主人的身份继续（帐号安全相关接口除外）
         $accessToken = AccessToken::fromRequest($request);
         if ($accessToken !== '' && $request->is('api/*')) {
-            AccessToken::authorize($accessToken, $request->path());
+            AccessToken::authorize($accessToken, $request->path(), $request);
         }
 
         // 加载Doo类

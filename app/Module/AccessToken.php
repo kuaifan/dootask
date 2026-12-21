@@ -48,6 +48,9 @@ class AccessToken
         'users/device/*',
     ];
 
+    /** 应用商店内部代理换票（dtp_ -> dta_）时携带的校验头，值为 md5(config('app.key')) */
+    public const INTERNAL_APPSTORE_HEADER = 'X-Appstore-Key';
+
     /** 背后登录 token 的缓存时长（秒） */
     private const SESSION_TTL = 3600;
 
@@ -108,9 +111,10 @@ class AccessToken
      *
      * @param string $token
      * @param string $path 请求路径（如 api/project/lists）
+     * @param Request|null $request 当前请求（用于校验应用商店内部代理换票头）
      * @return void
      */
-    public static function authorize(string $token, string $path): void
+    public static function authorize(string $token, string $path, ?Request $request = null): void
     {
         $row = UserAccessToken::whereTokenHash(UserAccessToken::hashToken($token))->first();
         $user = $row && !$row->isExpired() ? User::whereUserid($row->userid)->first() : null;
@@ -118,9 +122,12 @@ class AccessToken
             throw new ApiException('访问令牌无效或已过期', [], self::RET_INVALID);
         }
         $path = trim(preg_replace('/^api\//', '', trim($path, '/')), '/');
-        foreach (self::FORBIDDEN as $pattern) {
-            if (AppToken::matches($pattern, $path)) {
-                throw new ApiException('访问令牌不能调用此接口', ['path' => $path], self::RET_DENIED, false);
+        $allowAppstoreTokenExchange = $path === 'apps/token' && self::isTrustedAppstoreRequest($request);
+        if (!$allowAppstoreTokenExchange) {
+            foreach (self::FORBIDDEN as $pattern) {
+                if (AppToken::matches($pattern, $path)) {
+                    throw new ApiException('访问令牌不能调用此接口', ['path' => $path], self::RET_DENIED, false);
+                }
             }
         }
         self::touch($row);
@@ -131,6 +138,28 @@ class AccessToken
             'user_token' => $userToken,
         ]);
         Doo::load($userToken);
+    }
+
+    /**
+     * 校验请求是否来自受信任的内部应用商店服务（校验 X-Appstore-Key == md5(APP_KEY)）
+     *
+     * @param Request|null $request
+     * @return bool
+     */
+    private static function isTrustedAppstoreRequest(?Request $request): bool
+    {
+        if ($request === null) {
+            return false;
+        }
+        $appKey = (string)config('app.key', '');
+        if ($appKey === '') {
+            return false;
+        }
+        $provided = trim((string)$request->header(self::INTERNAL_APPSTORE_HEADER, ''));
+        if ($provided === '') {
+            return false;
+        }
+        return hash_equals(md5($appKey), $provided);
     }
 
     /**
