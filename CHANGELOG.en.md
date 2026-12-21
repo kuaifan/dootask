@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.13.0]
+
+### Features
+
+- Added configurable **App Push Content Modes**: choose between **Full Content**, **Privacy Mode** (hides message plaintext and translates notifications into each recipient's language), or **Custom Format** (with quick variable insertion, separate group chat templates, and live preview for both direct and group chats).
+- Integrated **FCM (Firebase Cloud Messaging)** push support in the Mobile App and fixed an issue where tapping a push notification failed to launch the app, improving notification delivery reliability.
+- Enabled **AI Audio Transcription for Plugins**: installed plugins (such as Meeting Room) can now reuse the main app's speech model to transcribe audio seamlessly.
+- Added **MCP Installed App Invocation** and upgraded the bundled **App Store to 0.10.0**: AI clients connected via Personal Access Tokens can now safely discover and invoke installed apps (such as Approve, Meeting Room, OKR, Asset Hub, and KPI) with the same permissions as the signed-in user.
+
+### Bug Fixes
+
+- Fixed an issue where pasting images copied from web pages into chat, document, or task editors could link to broken external URLs instead of uploading the image.
+- Fixed an issue where max-height scroll containers (such as the client update dialog) failed to scroll properly, and adjusted the update modal height.
+- Fixed a vertical alignment issue on numeric notification badges.
+
 ## [1.12.0]
 
 ### Features

@@ -1,7 +1,7 @@
 {
     "name": "DooTask",
-    "version": "1.12.0",
-    "codeVerson": 249,
+    "version": "1.13.0",
+    "codeVerson": 250,
     "description": "DooTask is task management system.",
     "scripts": {
         "start": "./cmd dev",

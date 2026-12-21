@@ -54370,5 +54370,65 @@
         "fr": "Le contenu push de groupe ne peut pas être vide",
         "id": "Konten push obrolan grup tidak boleh kosong",
         "ru": "Содержимое уведомления для группового чата не может быть пустым"
+    },
+    {
+        "key": "请上传有效的音频文件",
+        "zh": "",
+        "zh-CHT": "請上傳有效的音訊檔案",
+        "en": "Please upload a valid audio file",
+        "ko": "유효한 오디오 파일을 업로드해 주세요",
+        "ja": "有効な音声ファイルをアップロードしてください",
+        "de": "Bitte laden Sie eine gültige Audiodatei hoch",
+        "fr": "Veuillez téléverser un fichier audio valide",
+        "id": "Silakan unggah file audio yang valid",
+        "ru": "Пожалуйста, загрузите действительный аудиофайл"
+    },
+    {
+        "key": "音频文件内容为空",
+        "zh": "",
+        "zh-CHT": "音訊檔案內容為空",
+        "en": "Audio file is empty",
+        "ko": "오디오 파일 내용이 비어 있습니다",
+        "ja": "音声ファイルが空です",
+        "de": "Die Audiodatei ist leer",
+        "fr": "Le fichier audio est vide",
+        "id": "File audio kosong",
+        "ru": "Аудиофайл пуст"
+    },
+    {
+        "key": "单次转写音频不能超过 25MB",
+        "zh": "",
+        "zh-CHT": "單次轉寫音訊不能超過 25MB",
+        "en": "Audio file for a single transcription cannot exceed 25MB",
+        "ko": "한 번에 전사할 수 있는 오디오는 25MB를 초과할 수 없습니다",
+        "ja": "1回の文字起こしで使用できる音声は25MBまでです",
+        "de": "Audiodateien für eine einzelne Transkription dürfen 25 MB nicht überschreiten",
+        "fr": "Le fichier audio pour une transcription ne peut pas dépasser 25 Mo",
+        "id": "File audio untuk satu kali transkripsi tidak boleh melebihi 25MB",
+        "ru": "Размер аудиофайла для одной расшифровки не может превышать 25 МБ"
+    },
+    {
+        "key": "不支持的音频格式",
+        "zh": "",
+        "zh-CHT": "不支援的音訊格式",
+        "en": "Unsupported audio format",
+        "ko": "지원되지 않는 오디오 형식입니다",
+        "ja": "サポートされていない音声形式です",
+        "de": "Nicht unterstütztes Audioformat",
+        "fr": "Format audio non pris en charge",
+        "id": "Format audio tidak didukung",
+        "ru": "Неподдерживаемый формат аудио"
+    },
+    {
+        "key": "音频临时文件保存失败",
+        "zh": "",
+        "zh-CHT": "音訊暫存檔案儲存失敗",
+        "en": "Failed to save temporary audio file",
+        "ko": "임시 오디오 파일 저장에 실패했습니다",
+        "ja": "一時音声ファイルの保存に失敗しました",
+        "de": "Temporäre Audiodatei konnte nicht gespeichert werden",
+        "fr": "Échec de l'enregistrement du fichier audio temporaire",
+        "id": "Gagal menyimpan file audio sementara",
+        "ru": "Не удалось сохранить временный аудиофайл"
     }
 ]
