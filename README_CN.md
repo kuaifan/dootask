@@ -4,6 +4,8 @@
 
 - [在线演示](https://demo.dootask.com) · [官方网站](https://www.dootask.com/) · [截图预览](./README_PREVIEW.md) · [Gitee 镜像](https://gitee.com/aipaw/dootask)
 
+<a href="https://hellogithub.com/repository/kuaifan/dootask" target="_blank"><img src="https://api.hellogithub.com/v1/widgets/recommend.svg?rid=b9d20a0efcb14edab8b841c7c2330eb8&claim_uid=sgtkoJVQTNdWORZ" alt="Featured｜HelloGitHub" style="width: 250px; height: 54px;" width="250" height="54" /></a>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./resources/screenshots/hero-cn-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="./resources/screenshots/hero-cn.png">
