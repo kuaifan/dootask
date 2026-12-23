@@ -1,9 +1,8 @@
-# DooTask - Open Source Task Management System
+# DooTask - Open Source Team Workspace & AI Employees
 
 English | **[中文文档](./README_CN.md)**
 
-- [Screenshot Preview](./README_PREVIEW.md)
-- [Demo Site](https://www.dootask.com/)
+- [Live Demo](https://demo.dootask.com) · [Website](https://www.dootask.com/) · [Screenshots](./README_PREVIEW.md) · [Gitee Mirror](https://gitee.com/aipaw/dootask)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./resources/screenshots/hero-en-dark.png">
@@ -11,9 +10,21 @@ English | **[中文文档](./README_CN.md)**
   <img alt="DooTask Workspace Overview" src="./resources/screenshots/hero-en.png">
 </picture>
 
-**QQ Group**
+DooTask is an open-source, self-hosted team workspace (AGPL-3.0) built with Laravel 13 (Swoole / PHP 8.4), Vue 3 (TypeScript / Tailwind CSS v4), and Electron. It keeps tasks, chat, docs, and AI employees in one place:
 
-- Group Number: `546574618`
+- **Projects & Tasks**: Kanban boards, Gantt timelines, custom fields, subtasks, attachments, task threads, and calendars.
+- **Team Chat**: Direct messages, group chats, floating chat windows, asymmetric message encryption, and one-click message-to-task conversion.
+- **Docs & Files**: Collaborative rich text (Tiptap), Markdown, mind maps, flowcharts, cloud storage, and OnlyOffice support.
+- **Permission-Isolated AI Employees**: Scoped by member or department while strictly inheriting the requester's data permissions; includes personal memory, scheduled routines (morning briefs, weekly drafts, overdue follow-ups), and inline diff review for AI document edits.
+- **MCP & Extensions**: Personal access tokens (`dtp_`) and MCP support for calling installed apps from the built-in App Store.
+
+> Core features are open source and free to self-host with Docker. Enterprise support and desktop/mobile clients are available on the [official website](https://www.dootask.com/).
+
+## Community
+
+- **QQ Group**: `546574618`
+- **WeChat Official Account**: `DooTask` (reply `部署` / `体验` / `文档` / `AI`)
+- **WeChat Channels**: `小海豚的DooTask`
 
 ## Installation Requirements
 
