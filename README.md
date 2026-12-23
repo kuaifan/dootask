@@ -22,6 +22,19 @@ DooTask is an open-source, self-hosted team workspace (AGPL-3.0) built with Lara
 
 > Core features are open source and free to self-host with Docker. Enterprise support and desktop/mobile clients are available on the [official website](https://www.dootask.com/).
 
+## One Workspace vs. Stitching 4 Tools
+
+| Dimension | Stitching 4 Separate Tools (Kanban + Chat + Docs/Mindmap + AI/MCP Bridge) | Single DooTask Deployment |
+| --- | --- | --- |
+| Deployment | 4+ stacks, separate databases, reverse proxies, and upgrades | 1 Docker Compose stack (5 containers: `php`, `nginx`, `redis`, `mariadb`, `appstore`), starting from 2 vCPU / 4 GB RAM |
+| Accounts & Permissions | Separate user lists, SSO wiring, and duplicated access rules | Unified accounts, departments, and project permissions |
+| Context & Workflows | Copy-paste between chat threads, tasks, and documents | Messages convert to tasks in one click; docs and files attach directly to tasks |
+| AI & MCP | Separate bots/plugins that often require manual permission mirroring | Permission-isolated AI employees inherit the requester's access; MCP uses personal access tokens (`dtp_`) |
+
+## Contributing
+
+Bug reports, feature ideas, docs improvements, and pull requests are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md) for local setup (`./cmd dev`) and PR guidelines, and check [Releases](https://github.com/kuaifan/dootask/releases) for recent version notes.
+
 ## Community
 
 - **QQ Group**: `546574618`
