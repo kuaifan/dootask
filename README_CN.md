@@ -1,9 +1,8 @@
-# DooTask - 开源任务管理系统
+# DooTask - 开源团队协作与 AI 员工工作台
 
 **[English](./README.md)** | 中文文档
 
-- [截图预览](./README_PREVIEW.md)
-- [演示站点](https://www.dootask.com/)
+- [在线演示](https://demo.dootask.com) · [官方网站](https://www.dootask.com/) · [截图预览](./README_PREVIEW.md) · [Gitee 镜像](https://gitee.com/aipaw/dootask)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./resources/screenshots/hero-cn-dark.png">
@@ -11,9 +10,21 @@
   <img alt="DooTask 产品全景预览" src="./resources/screenshots/hero-cn.png">
 </picture>
 
-**QQ交流群**
+DooTask 是一套可以自己用 Docker 部署的开源团队协作工具（AGPL-3.0），基于 Laravel 13（Swoole / PHP 8.4）+ Vue 3（TypeScript / Tailwind CSS v4）+ Electron 开发，把项目任务、聊天、文档和 AI 员工放在同一个工作台里：
 
-- QQ群号: `546574618`
+- **项目与任务**：看板、甘特图、自定义字段、子任务、附件、任务讨论流、团队日历。
+- **团队聊天**：单聊、群聊、浮窗会话，支持消息非对称加密，群聊消息可直接转成任务。
+- **文档与云盘**：在线富文本（Tiptap）、Markdown、思维导图、流程图、云盘文件，支持接入 OnlyOffice。
+- **AI 员工（权限隔离）**：可按成员/部门配置使用范围，数据权限严格跟随发起人；支持个人习惯记忆、晨报/周报/逾期跟进等定时任务，以及文档内直接改稿与红绿对比审阅。
+- **MCP 与扩展**：支持个人访问令牌（`dtp_`）与 MCP 调用已安装的应用能力，内置应用商店。
+
+> 核心代码开源免费，支持 Docker 一键私有化部署；如需企业商业支持或桌面/移动端下载，可访问[官方网站](https://www.dootask.com/)。
+
+## 交流反馈
+
+- **QQ 交流群**：`546574618`
+- **微信服务号**：`DooTask`（回复 `部署` / `体验` / `文档` / `AI` 查看常用指引）
+- **微信视频号**：`小海豚的DooTask`
 
 ## 安装程序
 
