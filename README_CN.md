@@ -22,6 +22,19 @@ DooTask 是一套可以自己用 Docker 部署的开源团队协作工具（AGPL
 
 > 核心代码开源免费，支持 Docker 一键私有化部署；如需企业商业支持或桌面/移动端下载，可访问[官方网站](https://www.dootask.com/)。
 
+## 一套工作台 vs 拼装 4 套工具
+
+| 对比项 | 拼装 4 套工具（看板 + 团队聊天 + 文档/脑图 + AI/MCP 桥接） | 单独部署一个 DooTask |
+| --- | --- | --- |
+| 部署与维护 | 多套服务、多个数据库与反代配置，升级排查链路长 | 一份 Docker Compose（5 个容器：`php`、`nginx`、`redis`、`mariadb`、`appstore`），2 核 4G 起步 |
+| 账号与权限 | 需要分别维护成员账号、SSO 或多套权限规则 | 统一账号、部门与项目权限模型 |
+| 协作衔接 | 聊天、任务、文档分散，跨工具搬运上下文成本高 | 聊天消息一键转任务，文档与文件直接挂载在任务中 |
+| AI 与 MCP | 需额外桥接插件并手动对齐数据可见范围 | 权限隔离 AI 员工严格继承发起人数据权限；MCP 复用个人访问令牌（`dtp_`） |
+
+## 参与贡献
+
+欢迎提交 Issue、改进文档或发起 PR。本地启动（`./cmd dev`）与 PR 规范请查看 [CONTRIBUTING.md](./CONTRIBUTING.md)，近期版本改动见 [Releases](https://github.com/kuaifan/dootask/releases)。
+
 ## 交流反馈
 
 - **QQ 交流群**：`546574618`
