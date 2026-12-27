@@ -50,7 +50,14 @@ export function onMicroAppsChanged(handler: ChangeHandler): () => void {
 /** 主程序自带的应用商店（只给管理员） */
 export const APPSTORE_APP_ID = 'appstore'
 
-function appstoreApp(): InstalledApp {
+/** 拼装应用商店入口地址；后端返回构建指纹时追加 _v 参数，强制穿透历史浏览器坏缓存 */
+export function buildAppstoreUrl(build?: string): string {
+    const base = 'appstore/internal?language={system_lang}&theme={system_theme}&hide_apps={store_hidden_app_ids}'
+    const version = build?.trim()
+    return version ? `${base}&_v=${encodeURIComponent(version)}` : base
+}
+
+function appstoreApp(build?: string): InstalledApp {
     return {
         id: APPSTORE_APP_ID,
         version: '1.0.0',
@@ -59,22 +66,27 @@ function appstoreApp(): InstalledApp {
             location: 'application/admin',
             label: $L('应用商店'),
             icon: apiUrl('../images/application/appstore.svg'),
-            url: 'appstore/internal?language={system_lang}&theme={system_theme}&hide_apps={store_hidden_app_ids}',
+            url: buildAppstoreUrl(build),
             chrome: 'immersive',
         }],
     }
 }
 
-/** 应用商店的已安装列表；商店不可用（返回码不是 200）时为 null */
-async function fetchInstalled(token: string): Promise<InstalledApp[] | null> {
+/** 应用商店的已安装列表与前端构建指纹；商店不可用（返回码不是 200）时为 null */
+async function fetchInstalled(token: string): Promise<{apps: InstalledApp[], build: string} | null> {
     const response = await fetch(apiUrl('../appstore/api/v1/internal/installed'), {
+        cache: 'no-cache',
         headers: {Token: token, Language: languageName},
     })
     const body = await response.json() as {code?: number, data?: unknown}
     if (body.code !== 200) {
         return null
     }
-    return Array.isArray(body.data) ? body.data as InstalledApp[] : []
+    const build = response.headers.get('X-Appstore-Build')?.trim() ?? ''
+    return {
+        apps: Array.isArray(body.data) ? body.data as InstalledApp[] : [],
+        build,
+    }
 }
 
 /** 管理员自定义的菜单，没有图标的用默认图标；加载失败当作没有 */
@@ -176,8 +188,8 @@ export const useMicroAppStore = defineStore('microApps', () => {
             return
         }
         useFunctionsStore().load().catch(error => console.warn('[functions]', error))
-        const apps = await fetchInstalled(user.token)
-        if (!apps) {
+        const installedResult = await fetchInstalled(user.token)
+        if (!installedResult) {
             return
         }
         const [custom, min] = await Promise.all([fetchCustomApps(), fetchMinVersions()])
@@ -185,7 +197,7 @@ export const useMicroAppStore = defineStore('microApps', () => {
             minVersions.value = min
             await idbSet('microAppsMinVersions', min)
         }
-        await apply([...user.isAdmin ? [appstoreApp()] : [], ...apps, ...custom])
+        await apply([...user.isAdmin ? [appstoreApp(installedResult.build)] : [], ...installedResult.apps, ...custom])
         await Promise.all([useAppBadgeStore().load(), loadAssistant()])
     }
 
