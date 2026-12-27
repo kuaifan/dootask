@@ -443,19 +443,18 @@ class Base
         if (is_array($data)) {
             return $data ?: $default;
         }
-        $data = trim($data);
-        if ($data == '') return $default;
-        if (str_starts_with(strtolower($data), 'array') && strtolower($data) !== 'array') {
-            @ini_set('display_errors', 'on');
-            @eval("\$array = $data;");
-            @ini_set('display_errors', 'off');
-        } else {
-            if (str_starts_with($data, '{\\')) {
-                $data = stripslashes($data);
-            }
-            $array = json_decode($data, true);
+        if (!is_string($data)) {
+            return $default;
         }
-        return isset($array) && is_array($array) && $data ? $array : $default;
+        $data = trim($data);
+        if ($data === '') {
+            return $default;
+        }
+        if (str_starts_with($data, '{\\')) {
+            $data = stripslashes($data);
+        }
+        $array = json_decode($data, true);
+        return is_array($array) ? $array : $default;
     }
 
     /**
@@ -1624,7 +1623,9 @@ class Base
     }
 
     /**
-     * 获取IP地址
+     * 获取客户端 IP 地址。
+     * 仅在直连对端（REMOTE_ADDR）为内网代理（如容器内 nginx）时采信其覆盖写入的 X-Real-IP，
+     * 忽略客户端可伪造的 HTTP_CLIENT_IP 与 HTTP_X_FORWARDED_FOR。
      * @return string
      */
     public static function getIp()
@@ -1632,25 +1633,24 @@ class Base
         if (RequestContext::has("static_ip")) {
             return RequestContext::get("static_ip");
         }
-        if (getenv('HTTP_CLIENT_IP') and strcasecmp(getenv('HTTP_CLIENT_IP'), 'unknown')) {
-            $onlineip = getenv('HTTP_CLIENT_IP');
-        } elseif (isset($_SERVER['HTTP_CLIENT_IP']) and $_SERVER['HTTP_CLIENT_IP'] and strcasecmp($_SERVER['HTTP_CLIENT_IP'], 'unknown')) {
-            $onlineip = $_SERVER['HTTP_CLIENT_IP'];
-        } elseif (getenv('HTTP_X_FORWARDED_FOR') and strcasecmp(getenv('HTTP_X_FORWARDED_FOR'), 'unknown')) {
-            $onlineip = getenv('HTTP_X_FORWARDED_FOR');
-        } elseif (isset($_SERVER['HTTP_X_FORWARDED_FOR']) and $_SERVER['HTTP_X_FORWARDED_FOR'] and strcasecmp($_SERVER['HTTP_X_FORWARDED_FOR'], 'unknown')) {
-            $onlineip = $_SERVER['HTTP_X_FORWARDED_FOR'];
-        } elseif (getenv('REMOTE_ADDR') and strcasecmp(getenv('REMOTE_ADDR'), 'unknown')) {
-            $onlineip = getenv('REMOTE_ADDR');
-        } elseif (isset($_SERVER['REMOTE_ADDR']) and $_SERVER['REMOTE_ADDR'] and strcasecmp($_SERVER['REMOTE_ADDR'], 'unknown')) {
-            $onlineip = $_SERVER['REMOTE_ADDR'];
-        } elseif (Request::header('X-Real-IP')) {
-            $onlineip = Request::header('X-Real-IP');
-        } else {
-            $onlineip = '0,0,0,0';
+        $remoteAddr = trim((string) (Request::server('REMOTE_ADDR') ?: ($_SERVER['REMOTE_ADDR'] ?? '')));
+        $realIp = trim((string) (Request::header('X-Real-IP') ?: ($_SERVER['HTTP_X_REAL_IP'] ?? '')));
+
+        $remoteForCheck = str_starts_with(strtolower($remoteAddr), '::ffff:')
+            ? substr($remoteAddr, 7)
+            : $remoteAddr;
+
+        $onlineip = $remoteAddr;
+        if ($realIp !== '' && ($remoteForCheck === '' || $remoteForCheck === '::1' || self::is_internal_ip($remoteForCheck))) {
+            $onlineip = $realIp;
+        }
+
+        if (filter_var($onlineip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            return RequestContext::save("static_ip", $onlineip);
         }
         preg_match("/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/", $onlineip, $match);
-        return RequestContext::save("static_ip", $match ? ($match[0] ?: 'unknown') : '');
+        $ip = ($match && filter_var($match[0], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) ? $match[0] : '';
+        return RequestContext::save("static_ip", $ip);
     }
 
     /**

@@ -114,7 +114,8 @@ class ImageSecurityTest extends TestCase
         $imagePath = $this->tempDir . DIRECTORY_SEPARATOR . $maliciousName;
         $this->createTestPng($imagePath);
 
-        $this->assertGreaterThan(5 * 1024, filesize($imagePath));
+        $beforeSize = filesize($imagePath);
+        $this->assertGreaterThan(5 * 1024, $beforeSize);
 
         $origCwd = getcwd();
         chdir($this->tempDir);
@@ -128,6 +129,7 @@ class ImageSecurityTest extends TestCase
 
         $this->assertTrue($result);
         $this->assertFileDoesNotExist($markerPath);
+        $this->assertLessThan($beforeSize, filesize($imagePath));
         $this->assertStringStartsWith("\x89PNG\r\n\x1a\n", (string) file_get_contents($imagePath));
     }
 

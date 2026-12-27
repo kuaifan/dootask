@@ -24,8 +24,8 @@ class InvokeController extends BaseController
         if ($action) {
             $app .= "__" . $action;
         }
-        // 接口不存在（仅 public 方法可作为端点，protected/private 为内部方法，不暴露为路由）
-        if (!method_exists($this, $app) || !(new \ReflectionMethod($this, $app))->isPublic()) {
+        // 接口不存在（仅当前控制器自身声明的非魔术 public 方法可作为端点，避免暴露内部或父类方法）
+        if (!$this->isRoutableMethod($app)) {
             $msg = "404 not found (" . str_replace("__", "/", $app) . ").";
             return Base::ajaxError($msg);
         }
@@ -36,6 +36,18 @@ class InvokeController extends BaseController
         } else {
             return is_array($res) ? $res : Base::ajaxError($res);
         }
+    }
+
+    /**
+     * 判断方法是否允许作为路由端点调用
+     */
+    protected function isRoutableMethod(string $method): bool
+    {
+        if ($method === '' || str_starts_with($method, '__') || !method_exists($this, $method)) {
+            return false;
+        }
+        $ref = new \ReflectionMethod($this, $method);
+        return $ref->isPublic() && $ref->getDeclaringClass()->getName() === static::class;
     }
 
     /**

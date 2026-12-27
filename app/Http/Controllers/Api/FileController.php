@@ -832,10 +832,87 @@ class FileController extends AbstractController
         if (!is_array($config)) {
             return Base::retError('参数错误');
         }
-        $token = \Firebase\JWT\JWT::encode($config, config('app.key') ,'HS256');
+        $allowedTopKeys = ['document', 'editorConfig', 'documentType', 'type', 'width', 'height', 'events'];
+        if (array_diff(array_keys($config), $allowedTopKeys) !== []) {
+            return Base::retError('参数错误');
+        }
+
+        $docUrl = $config['document']['url'] ?? null;
+        if (!is_string($docUrl) || $docUrl === '') {
+            return Base::retError('参数错误');
+        }
+        $parsedDoc = $this->parseInternalOfficeUrl($docUrl, [
+            '/api/file/content',
+            '/api/project/task/filedown',
+            '/api/dialog/msg/download',
+        ]);
+        if ($parsedDoc === null) {
+            return Base::retError('参数错误');
+        }
+
+        $callbackUrl = $config['editorConfig']['callbackUrl'] ?? null;
+        $hasCallback = $callbackUrl !== null && $callbackUrl !== '';
+        if ($hasCallback) {
+            if (!is_string($callbackUrl) || $this->parseInternalOfficeUrl($callbackUrl, ['/api/file/content/office']) === null) {
+                return Base::retError('参数错误');
+            }
+        }
+
+        // 未登录仅允许对有效分享链接（FileLink）以只读查看模式签发 token
+        if (User::userid() === 0) {
+            $mode = $config['editorConfig']['mode'] ?? 'view';
+            parse_str($parsedDoc['query'], $docQuery);
+            $shareCode = isset($docQuery['id']) && is_string($docQuery['id']) ? trim($docQuery['id']) : '';
+            $isValidShareLink = !$hasCallback
+                && $mode === 'view'
+                && $parsedDoc['path'] === '/api/file/content'
+                && $shareCode !== ''
+                && !Base::isNumber($shareCode)
+                && FileLink::whereCode($shareCode)->exists();
+            if (!$isValidShareLink) {
+                User::auth();
+            }
+        }
+
+        $token = \Firebase\JWT\JWT::encode($config, config('app.key'), 'HS256');
         return Base::retSuccess('成功', [
             'token' => $token
         ]);
+    }
+
+    /**
+     * 校验 OnlyOffice 配置中的内部回调/下载地址，防止通过签名接口触发 SSRF。
+     *
+     * @param string $url
+     * @param array<int, string> $allowedPaths
+     * @return array{path: string, query: string}|null
+     */
+    protected function parseInternalOfficeUrl(string $url, array $allowedPaths): ?array
+    {
+        if (str_contains($url, "\0") || str_contains($url, '..')) {
+            return null;
+        }
+        $parsed = parse_url($url);
+        if (!is_array($parsed)) {
+            return null;
+        }
+        $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
+        $host = strtolower((string) ($parsed['host'] ?? ''));
+        $port = $parsed['port'] ?? null;
+        if ($scheme !== 'http' || $host !== 'nginx' || ($port !== null && $port !== 80)) {
+            return null;
+        }
+        if (isset($parsed['user']) || isset($parsed['pass'])) {
+            return null;
+        }
+        $path = rtrim((string) ($parsed['path'] ?? ''), '/');
+        if (!in_array($path, $allowedPaths, true)) {
+            return null;
+        }
+        return [
+            'path' => $path,
+            'query' => (string) ($parsed['query'] ?? ''),
+        ];
     }
 
     /**
@@ -866,8 +943,16 @@ class FileController extends AbstractController
         $file = File::permissionFind($id, $user, 1);
         //
         if ($status === 2) {
-            $parse = parse_url($url);
-            $from = 'http://nginx' . $parse['path'] . '?' . $parse['query'];
+            if (!is_string($key) || !preg_match('/^[A-Za-z0-9._-]+$/', $key) || str_contains($key, '..')) {
+                return Base::retError('参数错误');
+            }
+            $parse = is_string($url) ? parse_url($url) : false;
+            $remotePath = is_array($parse) ? (string) ($parse['path'] ?? '') : '';
+            if ($remotePath === '' || !str_starts_with($remotePath, '/') || str_starts_with($remotePath, '//') || str_contains($remotePath, '..')) {
+                return Base::retError('参数错误');
+            }
+            $remoteQuery = is_array($parse) && isset($parse['query']) && $parse['query'] !== '' ? '?' . $parse['query'] : '';
+            $from = 'http://nginx' . $remotePath . $remoteQuery;
             $path = 'uploads/file/' . $file->type . '/' . date("Ym") . '/' . $file->id . '/' . $key;
             $save = public_path($path);
             Base::makeDir(dirname($save));

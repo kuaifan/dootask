@@ -58,8 +58,8 @@ class IndexController extends InvokeController
         if ($app == 'default') {
             return '';
         }
-        if (!method_exists($this, $app)) {
-            $app = method_exists($this, $method) ? $method : 'main';
+        if (!$this->isRoutableMethod($app)) {
+            $app = $this->isRoutableMethod((string) $method) ? $method : 'main';
         }
         return $this->$app($child);
     }
@@ -144,9 +144,17 @@ class IndexController extends InvokeController
         } else {
             $name = Request::input('name', 'D');
         }
-        $size = Request::input('size', 128);
-        $color = Request::input('color');
-        $background = Request::input('background');
+        $name = mb_substr((string) $name, 0, 128);
+        $rawSize = intval(Request::input('size', 128));
+        $size = $rawSize > 0 ? min(max($rawSize, 16), 512) : 128;
+        $color = trim((string) Request::input('color', ''));
+        if ($color !== '' && !preg_match('/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/', $color)) {
+            $color = '';
+        }
+        $background = trim((string) Request::input('background', ''));
+        if ($background !== '' && !preg_match('/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/', $background)) {
+            $background = '';
+        }
         // 移除各种括号及其内容
         $pattern = '/[(（\[【{［<＜『「](.*?)[)）\]】}］>＞』」]/u';
         $name = preg_replace($pattern, '', $name) ?: preg_replace($pattern, '$1', $name);
@@ -221,6 +229,8 @@ class IndexController extends InvokeController
         }
         if (empty($color)) {
             $color = '#ffffff';
+        }
+        if (empty($background)) {
             $cacheKey = "avatarBackgroundColor::" . md5($name);
             $background = Cache::rememberForever($cacheKey, function () {
                 return RandomColor::one(['luminosity' => 'dark']);
