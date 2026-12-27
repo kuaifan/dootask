@@ -109,9 +109,10 @@ class FileContent extends AbstractModel
      * @param $file
      * @param $content
      * @param $download
+     * @param int $versionId 与内容一同读取的历史记录 ID
      * @return array|StreamedResponse
      */
-    public static function formatContent($file, $content, $download = false)
+    public static function formatContent($file, $content, $download = false, int $versionId = 0)
     {
         $name = $file->ext ? "{$file->name}.{$file->ext}" : null;
         $content = Base::json2array($content ?: []);
@@ -151,7 +152,7 @@ class FileContent extends AbstractModel
                 return Base::DownloadFileResponse($filePath, $name);
             }
         }
-        return Base::retSuccess('success', [ 'content' => $content ]);
+        return Base::retSuccess('success', ['content' => $content, 'version_id' => $versionId]);
     }
 
     /**
