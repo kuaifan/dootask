@@ -34,7 +34,7 @@ function leave() {
     void leaveMicroApp(app.name)
 }
 
-const {zIndex, raise, isTop, onEscape} = useLayer(open, () => ({mask: options.value.mask, onBack: () => backMicroApp(app.name)}))
+const {zIndex, raise, isTop, onEscape} = useLayer(open, () => ({mask: options.value.mask, onBack: () => backMicroApp(app.name), retainIframeFocus: true}))
 
 // ==================== 位置与尺寸 ====================
 

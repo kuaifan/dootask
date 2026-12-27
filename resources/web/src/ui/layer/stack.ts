@@ -11,6 +11,8 @@ export interface LayerOptions {
     mask?: boolean
     /** 返回手势（安卓返回键、侧滑返回、Cmd+W）落在这一层时调用；不传则这一层挡住返回但不关闭 */
     onBack?: () => void
+    /** 入栈 / 置顶时保留当前聚焦的 iframe（仅微应用窗口自身激活时传 true；其余主程序浮层盖在 iframe 上方时默认释放 iframe 焦点，避免 Esc 等键盘事件落进底层 iframe） */
+    retainIframeFocus?: boolean
 }
 
 interface Layer {
@@ -41,6 +43,10 @@ export const MASK_RESTORE = 'opacity 0.3s cubic-bezier(0.16, 1, 0.3, 1)'
 const pushListeners = new Set<() => void>()
 
 function push(options: LayerOptions): Layer {
+    // 主程序浮层盖到 iframe 上方时，释放底层 iframe 焦点，避免 Esc / 方向键等键盘事件被底层微应用截走
+    if (!options.retainIframeFocus && typeof document !== 'undefined' && document.activeElement instanceof HTMLIFrameElement) {
+        document.activeElement.blur()
+    }
     const layer: Layer = {id: ++seed, zIndex: ++topZIndex, mask: !!options.mask, onBack: options.onBack}
     layers.push(layer)
     pushListeners.forEach(listener => listener())

@@ -73,6 +73,24 @@ describe('useLayer', () => {
         await nextTick()
         expect(masked.value).toBe(false)
     })
+
+    it('主程序浮层入栈时释放底层 iframe 焦点；retainIframeFocus 为 true 时保留焦点', () => {
+        const iframe = document.createElement('iframe')
+        document.body.appendChild(iframe)
+        const blurSpy = vi.spyOn(iframe, 'blur')
+        Object.defineProperty(document, 'activeElement', {value: iframe, configurable: true})
+
+        try {
+            open({retainIframeFocus: true})
+            expect(blurSpy).not.toHaveBeenCalled()
+
+            open()
+            expect(blurSpy).toHaveBeenCalledOnce()
+        } finally {
+            delete (document as unknown as Record<string, unknown>).activeElement
+            iframe.remove()
+        }
+    })
 })
 
 describe('closeTopLayer', () => {
