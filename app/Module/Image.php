@@ -304,11 +304,27 @@ class Image
     private static function compressAuto(string $imagePath, string $savePath, int $quality = 100): bool
     {
         if (strtolower(pathinfo($imagePath, PATHINFO_EXTENSION)) === 'png') {
-            $minQuality = $quality - 20;
-            $compressedContent = shell_exec("pngquant --quality={$minQuality}-{$quality} --strip - < " . $imagePath);
-            if ($compressedContent) {
-                file_put_contents($savePath, $compressedContent);
-                return true;
+            $quality = min(max($quality, 1), 100);
+            $minQuality = max(0, $quality - 20);
+            // 通过 argv 数组 + 文件描述符重定向直接调用 pngquant，避免经由 shell 解析路径导致命令注入
+            $descriptors = [
+                0 => ['file', $imagePath, 'r'],
+                1 => ['pipe', 'w'],
+                2 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'],
+            ];
+            $process = @proc_open(
+                ['pngquant', "--quality={$minQuality}-{$quality}", '--strip', '-'],
+                $descriptors,
+                $pipes
+            );
+            if (is_resource($process)) {
+                $compressedContent = stream_get_contents($pipes[1]);
+                fclose($pipes[1]);
+                $exitCode = proc_close($process);
+                if ($exitCode === 0 && is_string($compressedContent) && $compressedContent !== '') {
+                    file_put_contents($savePath, $compressedContent);
+                    return true;
+                }
             }
         }
         try {
