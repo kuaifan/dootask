@@ -173,6 +173,40 @@ describe('sanitizeMarkdownHtml', () => {
         expect(sanitizeMarkdownHtml(forgedForeign)).not.toContain('<iframe')
     })
 
+    it('保留 KaTeX \\vec{v} 的带安全 style 的几何 SVG，并拦截/剥离 SVG 上的恶意 style', () => {
+        const katexVec = '<span class="katex-html" aria-hidden="true">'
+            + '<span class="overlay" style="height:0.714em;width:0.471em;">'
+            + '<svg xmlns="http://www.w3.org/2000/svg" width="0.471em" height="0.714em" style="width:0.471em" viewBox="0 0 471 714" preserveAspectRatio="xMinYMin">'
+            + '<path d="M377 20H213l-171-1"></path>'
+            + '</svg></span></span>'
+        const cleanVec = sanitizeMarkdownHtml(katexVec)
+        expect(cleanVec).toContain('<svg ')
+        expect(cleanVec).toContain('style="width:0.471em"')
+        expect(cleanVec).toContain('<path d="M377 20H213l-171-1">')
+
+        const mixedStyleSvg = '<span class="katex-html">'
+            + '<svg xmlns="http://www.w3.org/2000/svg" width="0.471em" height="0.714em" style="width:0.471em;position:fixed;background:url(javascript:alert(1));height:expression(alert(1))" viewBox="0 0 471 714">'
+            + '<path d="M0 0h10"></path>'
+            + '</svg></span>'
+        const cleanMixed = sanitizeMarkdownHtml(mixedStyleSvg)
+        expect(cleanMixed).toContain('<svg ')
+        expect(cleanMixed).toContain('style="width:0.471em"')
+        expect(cleanMixed).not.toContain('position:fixed')
+        expect(cleanMixed).not.toContain('url(')
+        expect(cleanMixed).not.toContain('expression')
+        expect(cleanMixed).not.toContain('javascript:')
+
+        const purelyMaliciousStyleSvg = '<span class="katex-html">'
+            + '<svg xmlns="http://www.w3.org/2000/svg" style="background:url(https://evil.com/x);position:fixed;width:expression(alert(1))">'
+            + '<path d="M0 0h10"></path>'
+            + '</svg></span>'
+        const cleanMalicious = sanitizeMarkdownHtml(purelyMaliciousStyleSvg)
+        expect(cleanMalicious).not.toContain('style=')
+        expect(cleanMalicious).not.toContain('url(')
+        expect(cleanMalicious).not.toContain('position:fixed')
+        expect(cleanMalicious).not.toContain('expression')
+    })
+
     it('图片自动包 .image-box，外链补 target/rel，dootask:// 链接保持站内打开并规范化协议大小写', () => {
         const clean = sanitizeMarkdownHtml(
             '<p><img src="https://a.com/1.png" alt="图">'

@@ -70,7 +70,7 @@ const MATHML_ATTRS = new Set([
 /** KaTeX 根号/拉伸符号内部纯几何 SVG 白名单 */
 const KATEX_SVG_TAGS = new Set(['svg', 'path', 'line', 'rect', 'g'])
 const KATEX_SVG_ATTRS = new Set([
-    'xmlns', 'width', 'height', 'viewbox', 'preserveaspectratio',
+    'xmlns', 'width', 'height', 'viewbox', 'preserveaspectratio', 'style',
     'd', 'x1', 'y1', 'x2', 'y2', 'x', 'y', 'stroke', 'stroke-width', 'fill',
 ])
 
@@ -230,6 +230,18 @@ function isSafeKatexSvg(svg: Element): boolean {
             }
             if (name === 'xmlns' && attr.value !== SVG_NS) {
                 return false
+            }
+            if (name === 'style') {
+                const cleaned = sanitizeStyle(attr.value)
+                if (cleaned) {
+                    if (attr.name !== 'style') {
+                        el.removeAttribute(attr.name)
+                    }
+                    el.setAttribute('style', cleaned)
+                } else {
+                    el.removeAttribute(attr.name)
+                }
+                continue
             }
             if ((name === 'fill' || name === 'stroke') && /url\s*\(|javascript:/i.test(attr.value)) {
                 return false

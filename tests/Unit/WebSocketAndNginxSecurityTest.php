@@ -252,4 +252,73 @@ class WebSocketAndNginxSecurityTest extends TestCase
         $service->onOpen($closedServer, $revokedReq);
         $this->assertFalse(WebSocket::whereFd(42)->whereUserid($user->userid)->exists());
     }
+
+    public function test_websocket_authenticate_rejects_disabled_user(): void
+    {
+        $encrypt = Base::generatePassword(6);
+        $email = 'ws_disable_' . bin2hex(random_bytes(5)) . '@example.test';
+        $user = User::createInstance([
+            'email' => $email,
+            'encrypt' => $encrypt,
+            'password' => Doo::md5s('TestPass123!', $encrypt),
+            'nickname' => 'WS Disabled Test',
+            'az' => 'W',
+            'bot' => 0,
+        ]);
+        $user->save();
+
+        $token = User::generateToken($user, true);
+        $this->cacheKeysToClean[] = UserDevice::ck(md5($token));
+
+        $service = new WebSocketService();
+        $authMethod = new ReflectionMethod($service, 'authenticateWebToken');
+        $authMethod->setAccessible(true);
+
+        // 1. 正常在职用户：允许通过校验
+        $this->assertSame($user->userid, $authMethod->invoke($service, $token, 'zh'));
+
+        // 2. 仅设置 disable_at（模拟离职停用）：即使旧 dtv2 token 未吊销也必须被拒绝
+        $user->refresh();
+        $user->disable_at = now();
+        $user->save();
+        $this->assertSame(0, $authMethod->invoke($service, $token, 'zh'));
+
+        // 3. setdisable 同时写入 identity=disable 与 disable_at：onOpen 拒绝并关闭连接
+        $user->identity = Base::arrayImplode(['disable']);
+        $user->save();
+        $this->assertSame(0, $authMethod->invoke($service, $token, 'zh'));
+
+        $closedServer = $this->createMock(\Swoole\WebSocket\Server::class);
+        $closedServer->expects($this->once())
+            ->method('push')
+            ->with(
+                43,
+                $this->callback(static function (string $payload): bool {
+                    $decoded = json_decode($payload, true);
+                    return is_array($decoded)
+                        && ($decoded['type'] ?? null) === 'error'
+                        && ($decoded['data']['error'] ?? null) === 'No member';
+                })
+            );
+        $closedServer->expects($this->once())
+            ->method('close')
+            ->with(43);
+
+        $disabledReq = new \Swoole\Http\Request();
+        $disabledReq->fd = 43;
+        $disabledReq->get = [
+            'action' => 'web',
+            'token' => $token,
+            'language' => 'zh',
+            'platform' => 'web',
+        ];
+        $service->onOpen($closedServer, $disabledReq);
+        $this->assertFalse(WebSocket::whereFd(43)->whereUserid($user->userid)->exists());
+
+        // 4. 取消停用（cleardisable）：恢复正常连接校验
+        $user->disable_at = null;
+        $user->identity = '';
+        $user->save();
+        $this->assertSame($user->userid, $authMethod->invoke($service, $token, 'zh'));
+    }
 }

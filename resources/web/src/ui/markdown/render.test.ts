@@ -42,14 +42,15 @@ describe('Markdown 渲染与安全净化', () => {
         expect(html).toContain('<div class="image-box"><img src="https://example.com/a.png" alt="示例图"></div>')
     })
 
-    it('保留 KaTeX 数学公式（含 MathML 与根号几何 SVG）', () => {
-        const html = renderMarkdown('行内 $a^2 + b^2 = c^2$ 与块级\n\n$$\\frac{a}{b} + \\sqrt{x^2 + y^2}$$')
+    it('保留 KaTeX 数学公式（含 MathML、根号及 \\vec{v} / \\vec{AB} 几何 SVG）', () => {
+        const html = renderMarkdown('行内 $a^2 + b^2 = c^2$、$\\vec{v}$ 与 $\\vec{AB}$ 及块级\n\n$$\\frac{a}{b} + \\sqrt{x^2 + y^2}$$')
         expect(html).toContain('class="katex"')
         expect(html).toContain('<math xmlns="http://www.w3.org/1998/Math/MathML"')
         expect(html).toContain('<mfrac>')
         expect(html).toContain('<msqrt>')
         expect(html).toContain('<annotation encoding="application/x-tex">')
         expect(html).toContain('<svg ')
+        expect(html).toContain('style="width:0.471em"')
         expect(html).toContain('<path ')
     })
 

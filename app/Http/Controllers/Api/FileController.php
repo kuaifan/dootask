@@ -679,6 +679,11 @@ class FileController extends AbstractController
                 }
                 return Base::retError($msg, $data);
             }
+
+            // 如果文件不允许游客访问，则需要登录
+            if (!$file->guest_access) {
+                User::auth();
+            }
         } else {
             return Base::retError('参数错误');
         }
@@ -858,20 +863,28 @@ class FileController extends AbstractController
             }
         }
 
-        // 未登录仅允许对有效分享链接（FileLink）以只读查看模式签发 token
+        // 未登录仅允许对已开启游客访问的有效分享链接（FileLink）以只读查看模式签发 token
         if (User::userid() === 0) {
             $mode = $config['editorConfig']['mode'] ?? 'view';
             parse_str($parsedDoc['query'], $docQuery);
             $shareCode = isset($docQuery['id']) && is_string($docQuery['id']) ? trim($docQuery['id']) : '';
-            $isValidShareLink = !$hasCallback
+            $isValidShareLink = false;
+            if (
+                !$hasCallback
                 && $mode === 'view'
                 && $parsedDoc['path'] === '/api/file/content'
                 && $shareCode !== ''
                 && !Base::isNumber($shareCode)
-                && FileLink::whereCode($shareCode)->exists();
+            ) {
+                $fileLink = FileLink::whereCode($shareCode)->first();
+                $file = $fileLink?->file;
+                $isValidShareLink = !empty($file) && !empty($file->guest_access);
+            }
             if (!$isValidShareLink) {
                 User::auth();
             }
+        } else {
+            User::auth();
         }
 
         $token = \Firebase\JWT\JWT::encode($config, config('app.key'), 'HS256');

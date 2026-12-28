@@ -104,11 +104,15 @@ class WebSocketService implements WebSocketHandlerInterface
         if (UserDevice::checkToken($token, $userid, $decoded['expired_at']) === null) {
             return 0;
         }
-        $exists = User::whereUserid($userid)
+        $user = User::whereUserid($userid)
             ->whereEmail($decoded['email'])
             ->whereEncrypt($decoded['encrypt'])
-            ->exists();
-        return $exists ? $userid : 0;
+            ->whereNull('disable_at')
+            ->first(['userid', 'identity', 'disable_at']);
+        if (!$user || $user->isDisable(true)) {
+            return 0;
+        }
+        return $userid;
     }
 
     /**

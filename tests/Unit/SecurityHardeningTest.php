@@ -175,10 +175,21 @@ class SecurityHardeningTest extends TestCase
         ])->assertOk();
         $this->assertNotSame(1, $unauth->json('ret'));
 
-        // 5. 有效分享链接（FileLink，含 base64 尾部的 '='）以只读模式（含旧版客户端 events 键）允许未登录签发合法 JWT
-        $shareCode = base64_encode('0,0,phpunit_' . bin2hex(random_bytes(5)));
+        // 5. 已开启游客访问（guest_access=1）的有效分享链接（FileLink，含 base64 尾部的 '='）以只读模式允许未登录签发合法 JWT
+        $guestFile = \App\Models\File::createInstance([
+            'pid' => 0,
+            'pids' => '',
+            'name' => 'demo_' . bin2hex(random_bytes(4)),
+            'type' => 'word',
+            'ext' => 'docx',
+            'userid' => 0,
+            'created_id' => 0,
+            'guest_access' => 1,
+        ]);
+        $guestFile->save();
+        $shareCode = base64_encode($guestFile->id . ',0,phpunit_' . bin2hex(random_bytes(5)));
         $link = \App\Models\FileLink::createInstance([
-            'file_id' => 0,
+            'file_id' => $guestFile->id,
             'code' => $shareCode,
             'userid' => 0,
         ]);
@@ -207,6 +218,7 @@ class SecurityHardeningTest extends TestCase
             $this->assertSame($shareConfig['document']['url'], $decoded->document->url);
         } finally {
             $link->forceDelete();
+            $guestFile->forceDelete();
         }
 
         // 6. parseInternalOfficeUrl 放行所有合法内部路径

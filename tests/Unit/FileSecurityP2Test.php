@@ -6,8 +6,10 @@ use App\Exceptions\ApiException;
 use App\Http\Controllers\Api\FileController;
 use App\Models\File;
 use App\Models\FileContent;
+use App\Models\FileLink;
 use App\Models\FileUser;
 use App\Models\User;
+use App\Models\UserDevice;
 use App\Module\Base;
 use App\Module\Doo;
 use App\Module\Interface\DooSo;
@@ -15,8 +17,10 @@ use App\Module\Manticore\ManticoreFile;
 use App\Services\RequestContext;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Facade;
 use Mockery;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Tests\TestCase;
 
 class FileSecurityP2Test extends TestCase
@@ -29,6 +33,9 @@ class FileSecurityP2Test extends TestCase
 
     /** @var array<int, string> */
     private array $cleanupDirs = [];
+
+    /** @var array<int, string> */
+    private array $cacheKeysToClean = [];
 
     protected function setUp(): void
     {
@@ -53,6 +60,10 @@ class FileSecurityP2Test extends TestCase
     {
         RequestContext::clean();
         Mockery::close();
+        foreach ($this->cacheKeysToClean as $key) {
+            Cache::forget($key);
+        }
+        $this->cacheKeysToClean = [];
         foreach ($this->cleanupDirs as $dir) {
             if (is_dir($dir)) {
                 Base::deleteDirAndFile($dir);
@@ -383,5 +394,156 @@ class FileSecurityP2Test extends TestCase
         $tamperedDrawioRes = ManticoreFile::extractFileContentPaginated($tamperedDrawioFile);
         $this->assertArrayHasKey('error', $tamperedDrawioRes);
         $this->assertArrayNotHasKey('content', $tamperedDrawioRes);
+    }
+
+    public function test_guest_access_disabled_blocks_anonymous_content_and_office_token_while_allowing_guest_enabled_and_authenticated_access(): void
+    {
+        $encrypt = Base::generatePassword(6);
+        $owner = User::createInstance([
+            'email' => uniqid('guest_owner_', true) . '@test.local',
+            'encrypt' => $encrypt,
+            'password' => Doo::md5s('TestPass123!', $encrypt),
+            'nickname' => 'guest_owner',
+            'identity' => ['normal'],
+            'bot' => 0,
+        ]);
+        $owner->save();
+
+        $ownerToken = User::generateToken($owner, true);
+        $this->cacheKeysToClean[] = UserDevice::ck(md5($ownerToken));
+        $owner->refresh();
+
+        // 准备真实落盘的私有文档与 Office 文件（均关闭 guest_access=0）
+        $docRelative = $this->uploadRelativeDir . '/private_doc.md';
+        file_put_contents(public_path($docRelative), '# Private Document');
+
+        $docFile = $this->makeSharedFile($owner, 0, 'document', 'md');
+        FileContent::createInstance([
+            'fid' => $docFile->id,
+            'content' => ['type' => 'md', 'url' => $docRelative],
+            'text' => 'Private Document',
+            'size' => filesize(public_path($docRelative)),
+            'userid' => $owner->userid,
+        ])->save();
+        $docLink = FileLink::generateLink($docFile->id, $owner->userid);
+        $docCode = $docLink['code'];
+
+        $officeRelative = $this->uploadRelativeDir . '/private_office.docx';
+        file_put_contents(public_path($officeRelative), 'PK-dummy-docx-stream');
+
+        $officeFile = $this->makeSharedFile($owner, 0, 'word', 'docx');
+        FileContent::createInstance([
+            'fid' => $officeFile->id,
+            'content' => ['url' => $officeRelative],
+            'text' => '',
+            'size' => filesize(public_path($officeRelative)),
+            'userid' => $owner->userid,
+        ])->save();
+        $officeLink = FileLink::generateLink($officeFile->id, $owner->userid);
+        $officeCode = $officeLink['code'];
+
+        // 1. guest_access=0 时，匿名游客直调 content（浏览/下载/only_update_at）全部被拒（ret=-1）
+        $this->get('/api/file/content?id=' . urlencode($docCode))
+            ->assertOk()
+            ->assertJsonPath('ret', -1);
+
+        $this->get('/api/file/content?id=' . urlencode($docCode) . '&down=yes')
+            ->assertOk()
+            ->assertJsonPath('ret', -1);
+
+        $this->get('/api/file/content?id=' . urlencode($officeCode) . '&only_update_at=yes')
+            ->assertOk()
+            ->assertJsonPath('ret', -1);
+
+        // 2. guest_access=0 时，匿名游客直调 office/token 企图获取只读 JWT 被拒（ret=-1）
+        $guestPrivateOfficeConfig = [
+            'document' => [
+                'fileType' => 'docx',
+                'title' => 'private.docx',
+                'key' => 'docx-' . $officeFile->id . '-1700000000',
+                'url' => 'http://nginx/api/file/content/?id=' . $officeCode . '&token=',
+            ],
+            'editorConfig' => [
+                'mode' => 'view',
+                'lang' => 'zh',
+                'callbackUrl' => null,
+            ],
+        ];
+        $this->postJson('/api/file/office/token', ['config' => $guestPrivateOfficeConfig])
+            ->assertOk()
+            ->assertJsonPath('ret', -1);
+
+        // 3. 登录且有权限的用户编辑/下载私有文件（guest_access=0）完全不受影响：
+        // 3a. 签发编辑态 Office JWT（含 callbackUrl）
+        $ownerEditConfig = [
+            'document' => [
+                'fileType' => 'docx',
+                'title' => 'private.docx',
+                'key' => 'docx-' . $officeFile->id . '-1700000001',
+                'url' => 'http://nginx/api/file/content/?id=' . $officeFile->id . '&token=' . rawurlencode($ownerToken),
+            ],
+            'editorConfig' => [
+                'mode' => 'edit',
+                'lang' => 'zh',
+                'callbackUrl' => 'http://nginx/api/file/content/office?id=' . $officeFile->id . '&dootask-token=' . rawurlencode($ownerToken),
+            ],
+        ];
+        $editTokenRes = $this->withHeaders(['token' => $ownerToken])
+            ->postJson('/api/file/office/token', ['config' => $ownerEditConfig])
+            ->assertOk()
+            ->assertJsonPath('ret', 1);
+        $this->assertNotEmpty($editTokenRes->json('data.token'));
+
+        // 3b. 模拟 OnlyOffice DocumentServer 携带 query token 回拉私有文件流（按数字 ID）
+        $officePull = $this->get('/api/file/content/?id=' . $officeFile->id . '&token=' . rawurlencode($ownerToken));
+        $officePull->assertOk();
+        $this->assertInstanceOf(BinaryFileResponse::class, $officePull->baseResponse);
+
+        // 3c. 已登录用户通过分享码访问私有文件 content 与签发 Office JWT 同样不受影响
+        $this->withHeaders(['token' => $ownerToken])
+            ->get('/api/file/content?id=' . urlencode($docCode))
+            ->assertOk()
+            ->assertJsonPath('ret', 1);
+
+        $codeDownload = $this->get('/api/file/content?id=' . urlencode($docCode) . '&down=yes&token=' . rawurlencode($ownerToken));
+        $codeDownload->assertOk();
+        $this->assertInstanceOf(BinaryFileResponse::class, $codeDownload->baseResponse);
+
+        $memberShareOfficeConfig = [
+            'document' => [
+                'fileType' => 'docx',
+                'title' => 'private.docx',
+                'key' => 'docx-' . $officeFile->id . '-1700000002',
+                'url' => 'http://nginx/api/file/content/?id=' . $officeCode . '&token=' . rawurlencode($ownerToken),
+            ],
+            'editorConfig' => [
+                'mode' => 'view',
+                'lang' => 'zh',
+                'callbackUrl' => null,
+            ],
+        ];
+        $this->withHeaders(['token' => $ownerToken])
+            ->postJson('/api/file/office/token', ['config' => $memberShareOfficeConfig])
+            ->assertOk()
+            ->assertJsonPath('ret', 1);
+
+        // 4. 开启 guest_access=1 后，匿名游客通过分享码预览/下载/获取只读 Office JWT 均正常放行
+        $docFile->guest_access = 1;
+        $docFile->save();
+        $officeFile->guest_access = 1;
+        $officeFile->save();
+
+        $this->get('/api/file/content?id=' . urlencode($docCode))
+            ->assertOk()
+            ->assertJsonPath('ret', 1);
+
+        $guestDownload = $this->get('/api/file/content?id=' . urlencode($docCode) . '&down=yes');
+        $guestDownload->assertOk();
+        $this->assertInstanceOf(BinaryFileResponse::class, $guestDownload->baseResponse);
+
+        $guestOfficeRes = $this->postJson('/api/file/office/token', ['config' => $guestPrivateOfficeConfig])
+            ->assertOk()
+            ->assertJsonPath('ret', 1);
+        $this->assertNotEmpty($guestOfficeRes->json('data.token'));
     }
 }
