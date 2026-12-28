@@ -130,59 +130,133 @@ class ManticoreTask
     /**
      * 获取任务的 allowed_users 列表
      *
-     * 根据 visibility 计算有权限查看此任务的用户列表：
-     * - visibility=1: 项目成员
-     * - visibility=2: 任务成员（负责人/协作人）
-     * - visibility=3: 任务成员 + 可见性指定成员
-     * - 子任务: 还需要继承父任务的成员
+     * 按与 ProjectTask::canBeViewedBy / scopeVisibleTo 一致的口径计算有权限查看此任务的用户列表：
+     * - 有效可见性遵循 effectiveVisibility()（子任务继承父任务私密可见性）
+     * - effectiveVisibility=1: 全部项目成员 + 任务成员
+     * - effectiveVisibility=2: 项目负责人/管理员 + 任务成员 + 任务/父任务创建人（须仍为项目成员）
+     * - effectiveVisibility=3: 在 visibility=2 基础上加上本任务及父任务的指定可见成员（须仍为项目成员）
+     * - 任务成员：主任务含其子任务成员；子任务含其父任务成员（不跨兄弟子任务泄漏）
      *
      * @param ProjectTask $task 任务模型
-     * @param int $depth 递归深度（防止无限递归）
-     * @param array $visited 已访问的任务ID（防止循环引用）
-     * @return array 有权限的用户ID数组
+     * @param int $depth 递归深度（保留签名兼容）
+     * @param array $visited 已访问的任务ID（保留签名兼容）
+     * @return array<int> 有权限的用户ID数组
      */
     public static function getAllowedUsers(ProjectTask $task, int $depth = 0, array $visited = []): array
     {
-        // 防止无限递归：深度超过10层或循环引用
         if ($depth > 10 || in_array($task->id, $visited)) {
             return [];
         }
-        $visited[] = $task->id;
 
-        $userids = [];
+        return self::computeAllowedUsers($task);
+    }
 
-        // 1. 根据 visibility 获取基础成员
-        if ($task->visibility == 1) {
-            // visibility=1: 项目成员
-            $userids = ProjectUser::where('project_id', $task->project_id)
-                ->pluck('userid')
-                ->toArray();
-        } else {
-            // visibility=2,3: 任务成员（负责人/协作人）
-            $userids = ProjectTaskUser::where('task_id', $task->id)
-                ->orWhere('task_pid', $task->id)
-                ->pluck('userid')
-                ->toArray();
+    /**
+     * 计算任务 allowed_users（支持复用预加载的项目成员与负责人列表）
+     *
+     * @param ProjectTask $task
+     * @param array<int>|null $projectMembers
+     * @param array<int>|null $projectOwners
+     * @return array<int>
+     */
+    private static function computeAllowedUsers(
+        ProjectTask $task,
+        ?array $projectMembers = null,
+        ?array $projectOwners = null
+    ): array {
+        $taskId = intval($task->id);
+        $projectId = intval($task->project_id);
+        $parentId = intval($task->parent_id);
 
-            // visibility=3: 加上可见性指定成员
-            if ($task->visibility == 3) {
-                $visUsers = ProjectTaskVisibilityUser::where('task_id', $task->id)
+        if ($projectMembers === null || $projectOwners === null) {
+            if ($projectId > 0) {
+                $projectUsers = ProjectUser::where('project_id', $projectId)->get(['userid', 'owner']);
+                $projectMembers = $projectUsers->pluck('userid')
+                    ->map(static fn($v) => intval($v))
+                    ->filter(static fn($v) => $v > 0)
+                    ->unique()
+                    ->values()
+                    ->all();
+                $projectOwners = $projectUsers
+                    ->filter(static fn($row) => in_array(intval($row->owner), [
+                        ProjectUser::OWNER_PRIMARY,
+                        ProjectUser::OWNER_DEPUTY,
+                    ], true))
                     ->pluck('userid')
-                    ->toArray();
+                    ->map(static fn($v) => intval($v))
+                    ->filter(static fn($v) => $v > 0)
+                    ->unique()
+                    ->values()
+                    ->all();
+            } else {
+                $projectMembers = [];
+                $projectOwners = [];
+            }
+        }
+
+        $projectMemberSet = array_flip($projectMembers);
+
+        // 任务成员（主任务含子任务成员；子任务含父任务成员，避免跨兄弟子任务泄漏）
+        $taskMembers = [];
+        if ($taskId > 0) {
+            $taskMemberQuery = ProjectTaskUser::query();
+            if ($parentId > 0) {
+                $taskMemberQuery->whereIn('task_id', [$taskId, $parentId]);
+            } else {
+                $taskMemberQuery->where(function ($query) use ($taskId) {
+                    $query->where('task_id', $taskId)
+                        ->orWhere('task_pid', $taskId);
+                });
+            }
+            $taskMembers = $taskMemberQuery->pluck('userid')
+                ->map(static fn($v) => intval($v))
+                ->filter(static fn($v) => $v > 0)
+                ->all();
+        }
+
+        // 有效可见性（子任务继承父任务私密可见性）
+        $parentTask = null;
+        $effectiveVisibility = $task->effectiveVisibility($parentTask);
+
+        if ($effectiveVisibility === 1) {
+            $userids = array_merge($projectMembers, $taskMembers);
+        } else {
+            // visibility=2/3：项目负责人/管理员 + 任务成员
+            $userids = array_merge($projectOwners, $taskMembers);
+
+            // 任务创建人（须仍为项目成员）
+            $creatorId = intval($task->userid);
+            if ($creatorId > 0 && isset($projectMemberSet[$creatorId])) {
+                $userids[] = $creatorId;
+            }
+
+            // 子任务的父任务创建人（须仍为项目成员）
+            if ($parentTask) {
+                $parentCreatorId = intval($parentTask->userid);
+                if ($parentCreatorId > 0 && isset($projectMemberSet[$parentCreatorId])) {
+                    $userids[] = $parentCreatorId;
+                }
+            }
+
+            // visibility=3：本任务及父任务的指定可见成员（须仍为项目成员）
+            if ($effectiveVisibility === 3 && $taskId > 0) {
+                $visibilityTaskIds = [$taskId];
+                if ($parentTask) {
+                    $visibilityTaskIds[] = intval($parentTask->id);
+                }
+                $visUsers = ProjectTaskVisibilityUser::whereIn('task_id', $visibilityTaskIds)
+                    ->pluck('userid')
+                    ->map(static fn($v) => intval($v))
+                    ->filter(static fn($v) => $v > 0 && isset($projectMemberSet[$v]))
+                    ->all();
                 $userids = array_merge($userids, $visUsers);
             }
         }
 
-        // 2. 如果是子任务，继承父任务成员
-        if ($task->parent_id > 0) {
-            $parentTask = ProjectTask::find($task->parent_id);
-            if ($parentTask) {
-                $parentUsers = self::getAllowedUsers($parentTask, $depth + 1, $visited);
-                $userids = array_merge($userids, $parentUsers);
-            }
-        }
-
-        return array_unique($userids);
+        return array_values(array_unique(array_filter(
+            array_map('intval', $userids),
+            static fn($id) => $id > 0
+        )));
     }
 
     // ==============================
@@ -237,7 +311,7 @@ class ManticoreTask
             'task_id' => $task->id,
             'project_id' => $task->project_id ?? 0,
             'userid' => $task->userid ?? 0,
-            'visibility' => $task->visibility ?? 1,
+            'visibility' => $task->effectiveVisibility(),
             'task_name' => $task->name ?? '',
             'task_desc' => $task->desc ?? '',
             'task_content' => $content,
@@ -410,6 +484,9 @@ class ManticoreTask
             if (!$task) {
                 return false;
             }
+            if ($task->archived_at || $task->deleted_at) {
+                return self::delete($taskId);
+            }
 
             $userids = self::getAllowedUsers($task);
             return ManticoreBase::updateTaskAllowedUsers($taskId, $userids);
@@ -420,8 +497,8 @@ class ManticoreTask
     }
 
     /**
-     * 级联更新项目下所有 visibility=1 任务的 allowed_users
-     * 当项目成员变更时调用
+     * 级联更新项目下所有未删除、未归档任务的 allowed_users（含公开与私密任务、子任务）
+     * 当项目成员增删或负责人/管理员角色变更时调用
      *
      * @param int $projectId 项目ID
      * @return int 更新的任务数量
@@ -433,29 +510,34 @@ class ManticoreTask
         }
 
         try {
-            // 获取项目成员
-            $projectUsers = ProjectUser::where('project_id', $projectId)
+            // 预加载项目全部成员与负责人/管理员，避免 chunk 内 N+1 查询
+            $projectUsers = ProjectUser::where('project_id', $projectId)->get(['userid', 'owner']);
+            $projectMembers = $projectUsers->pluck('userid')
+                ->map(static fn($v) => intval($v))
+                ->filter(static fn($v) => $v > 0)
+                ->unique()
+                ->values()
+                ->all();
+            $projectOwners = $projectUsers
+                ->filter(static fn($row) => in_array(intval($row->owner), [
+                    ProjectUser::OWNER_PRIMARY,
+                    ProjectUser::OWNER_DEPUTY,
+                ], true))
                 ->pluck('userid')
-                ->toArray();
+                ->map(static fn($v) => intval($v))
+                ->filter(static fn($v) => $v > 0)
+                ->unique()
+                ->values()
+                ->all();
 
-            // 分批更新该项目下所有 visibility=1 的任务
+            // 分批更新该项目下所有未删除、未归档的任务（含私密任务与子任务）
             $count = 0;
             ProjectTask::where('project_id', $projectId)
-                ->where('visibility', 1)
                 ->whereNull('deleted_at')
                 ->whereNull('archived_at')
-                ->chunk(100, function ($tasks) use ($projectUsers, &$count) {
+                ->chunkById(100, function ($tasks) use ($projectMembers, $projectOwners, &$count) {
                     foreach ($tasks as $task) {
-                        // 对于子任务，需要合并父任务成员
-                        $allowedUsers = $projectUsers;
-                        if ($task->parent_id > 0) {
-                            $parentTask = ProjectTask::find($task->parent_id);
-                            if ($parentTask) {
-                                $parentUsers = self::getAllowedUsers($parentTask);
-                                $allowedUsers = array_unique(array_merge($allowedUsers, $parentUsers));
-                            }
-                        }
-                        
+                        $allowedUsers = self::computeAllowedUsers($task, $projectMembers, $projectOwners);
                         ManticoreBase::updateTaskAllowedUsers($task->id, $allowedUsers);
                         $count++;
                     }

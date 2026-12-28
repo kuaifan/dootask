@@ -44,10 +44,10 @@ class ProjectTaskObserver extends AbstractObserver
         }
 
         // 检查是否有搜索相关字段变化或权限相关字段变化
-        // visibility 变化会影响 allowed_users 来源
-        // parent_id 变化会影响子任务继承
-        // project_id 变化会影响 visibility=1 的任务权限
-        $searchableFields = ['name', 'desc', 'archived_at', 'project_id', 'visibility', 'parent_id'];
+        // visibility / userid 变化会影响 allowed_users 计算
+        // parent_id 变化会影响子任务继承及原/新父任务权限
+        // project_id 变化会影响任务所属项目成员与负责人权限
+        $searchableFields = ['name', 'desc', 'archived_at', 'project_id', 'visibility', 'parent_id', 'userid'];
         $isDirty = false;
         foreach ($searchableFields as $field) {
             if ($projectTask->isDirty($field)) {
@@ -62,6 +62,32 @@ class ProjectTaskObserver extends AbstractObserver
             } else {
                 // 重新同步任务（会重新计算 allowed_users）
                 self::taskDeliver(new ManticoreSyncTask('task_sync', $projectTask->toArray()));
+
+                // 主任务可见性/项目/创建人变化时，额外触发权限级联刷新其全部子任务
+                if (
+                    intval($projectTask->parent_id) === 0
+                    && $projectTask->isDirty(['visibility', 'project_id', 'userid'])
+                ) {
+                    self::taskDeliver(new ManticoreSyncTask('update_task_allowed_users', [
+                        'task_id' => $projectTask->id,
+                    ]));
+                }
+            }
+        }
+
+        // parent_id 变更（如子任务升级为主任务）时，刷新原父任务与新父任务的 allowed_users
+        if ($projectTask->isDirty('parent_id')) {
+            $oldParentId = intval($projectTask->getOriginal('parent_id'));
+            $newParentId = intval($projectTask->parent_id);
+            if ($oldParentId > 0 && $oldParentId !== $newParentId) {
+                self::taskDeliver(new ManticoreSyncTask('update_task_allowed_users', [
+                    'task_id' => $oldParentId,
+                ]));
+            }
+            if ($newParentId > 0 && $newParentId !== $oldParentId) {
+                self::taskDeliver(new ManticoreSyncTask('update_task_allowed_users', [
+                    'task_id' => $newParentId,
+                ]));
             }
         }
     }

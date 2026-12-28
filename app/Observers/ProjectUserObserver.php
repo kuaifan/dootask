@@ -36,14 +36,24 @@ class ProjectUserObserver extends AbstractObserver
      */
     public function updated(ProjectUser $projectUser)
     {
-        // userid 变更时需要更新项目权限和级联任务权限（移交场景）
-        if ($projectUser->isDirty('userid')) {
-            self::taskDeliver(new ManticoreSyncTask('update_project_allowed_users', [
-                'project_id' => $projectUser->project_id,
-            ]));
-            self::taskDeliver(new ManticoreSyncTask('cascade_project_users', [
-                'project_id' => $projectUser->project_id,
-            ]));
+        // userid / owner / project_id 变更时需要同步项目及项目下任务权限
+        // （移交项目、任命/罢免项目管理员均会影响私密任务的 allowed_users）
+        if ($projectUser->isDirty(['userid', 'owner', 'project_id'])) {
+            $projectIds = array_values(array_unique(array_filter(array_map('intval', [
+                $projectUser->project_id,
+                $projectUser->getOriginal('project_id'),
+            ]), static fn($id) => $id > 0)));
+            $needProjectSync = $projectUser->isDirty(['userid', 'project_id']);
+            foreach ($projectIds as $projectId) {
+                if ($needProjectSync) {
+                    self::taskDeliver(new ManticoreSyncTask('update_project_allowed_users', [
+                        'project_id' => $projectId,
+                    ]));
+                }
+                self::taskDeliver(new ManticoreSyncTask('cascade_project_users', [
+                    'project_id' => $projectId,
+                ]));
+            }
         }
     }
 

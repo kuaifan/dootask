@@ -26,8 +26,8 @@ class ProjectTaskUserObserver extends AbstractObserver
         self::taskDeliver(new ManticoreSyncTask('update_task_allowed_users', [
             'task_id' => $projectTaskUser->task_id,
         ]));
-        // 如果是子任务，也更新父任务
-        if ($projectTaskUser->task_pid) {
+        // 如果是子任务，也更新父任务权限
+        if ($projectTaskUser->task_pid && intval($projectTaskUser->task_pid) !== intval($projectTaskUser->task_id)) {
             self::taskDeliver(new ManticoreSyncTask('update_task_allowed_users', [
                 'task_id' => $projectTaskUser->task_pid,
             ]));
@@ -42,15 +42,17 @@ class ProjectTaskUserObserver extends AbstractObserver
      */
     public function updated(ProjectTaskUser $projectTaskUser)
     {
-        // userid 变更时需要更新任务权限（移交场景）
-        if ($projectTaskUser->isDirty('userid')) {
-            self::taskDeliver(new ManticoreSyncTask('update_task_allowed_users', [
-                'task_id' => $projectTaskUser->task_id,
-            ]));
-            // 如果是子任务，也更新父任务
-            if ($projectTaskUser->task_pid) {
+        // userid / task_id / task_pid 变更时需要更新任务权限（移交/升级等场景）
+        if ($projectTaskUser->isDirty(['userid', 'task_id', 'task_pid'])) {
+            $affectedTaskIds = array_values(array_unique(array_filter(array_map('intval', [
+                $projectTaskUser->task_id,
+                $projectTaskUser->task_pid,
+                $projectTaskUser->getOriginal('task_id'),
+                $projectTaskUser->getOriginal('task_pid'),
+            ]), static fn($id) => $id > 0)));
+            foreach ($affectedTaskIds as $affectedTaskId) {
                 self::taskDeliver(new ManticoreSyncTask('update_task_allowed_users', [
-                    'task_id' => $projectTaskUser->task_pid,
+                    'task_id' => $affectedTaskId,
                 ]));
             }
         }
@@ -72,6 +74,12 @@ class ProjectTaskUserObserver extends AbstractObserver
         self::taskDeliver(new ManticoreSyncTask('update_task_allowed_users', [
             'task_id' => $projectTaskUser->task_id,
         ]));
+        // 如果是子任务，也更新父任务权限（移除该子任务成员对父任务的继承可见性）
+        if ($projectTaskUser->task_pid && intval($projectTaskUser->task_pid) !== intval($projectTaskUser->task_id)) {
+            self::taskDeliver(new ManticoreSyncTask('update_task_allowed_users', [
+                'task_id' => $projectTaskUser->task_pid,
+            ]));
+        }
     }
 
     /**

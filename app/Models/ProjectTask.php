@@ -78,6 +78,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @method static \Illuminate\Database\Eloquent\Builder|AbstractModel remove()
  * @method static \Illuminate\Database\Eloquent\Builder|AbstractModel saveOrIgnore()
  * @method static \Illuminate\Database\Eloquent\Builder|ProjectTask searchByKeyword(string $keyword)
+ * @method static \Illuminate\Database\Eloquent\Builder|ProjectTask publicEffectiveVisibility()
  * @method static \Illuminate\Database\Eloquent\Builder|ProjectTask visibleTo(\App\Models\User $user)
  * @method static \Illuminate\Database\Eloquent\Builder|ProjectTask whereArchivedAt($value)
  * @method static \Illuminate\Database\Eloquent\Builder|ProjectTask whereArchivedFollow($value)
@@ -2387,6 +2388,31 @@ class ProjectTask extends AbstractModel
         }
 
         return false;
+    }
+
+    /**
+     * 过滤有效可见性为公开（effectiveVisibility = 1）的任务（含子任务继承父任务可见性）
+     *
+     * @param \Illuminate\Database\Eloquent\Builder $query
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    public function scopePublicEffectiveVisibility($query)
+    {
+        return $query->where(function ($vq) {
+            $vq->where('project_tasks.visibility', 1)
+                ->orWhereNull('project_tasks.visibility')
+                ->orWhere('project_tasks.visibility', 0);
+        })->where(function ($pq) {
+            $pq->where('project_tasks.parent_id', 0)
+                ->orWhereNull('project_tasks.parent_id')
+                ->orWhereNotExists(function ($sub) {
+                    $sub->selectRaw('1')
+                        ->from('project_tasks as vis_parent_pub_eff')
+                        ->whereColumn('vis_parent_pub_eff.id', 'project_tasks.parent_id')
+                        ->whereNotNull('vis_parent_pub_eff.visibility')
+                        ->whereNotIn('vis_parent_pub_eff.visibility', [0, 1]);
+                });
+        });
     }
 
     /**

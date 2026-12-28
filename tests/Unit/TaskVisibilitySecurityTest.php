@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\SearchController;
 use App\Models\AiConversation;
 use App\Models\Project;
+use App\Models\ProjectColumn;
 use App\Models\ProjectField;
 use App\Models\ProjectLog;
 use App\Models\ProjectTask;
@@ -21,6 +22,8 @@ use App\Models\User;
 use App\Models\UserDepartment;
 use App\Models\UserDepartmentMember;
 use App\Module\AiAgent\AgentService;
+use App\Module\Base;
+use App\Module\Manticore\ManticoreTask;
 use App\Services\RequestContext;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -90,7 +93,7 @@ class TaskVisibilitySecurityTest extends TestCase
             'created_at' => $now,
             'updated_at' => $now,
         ], $attrs));
-        return ProjectTask::find($id);
+        return ProjectTask::withTrashed()->find($id);
     }
 
     private function addTaskMember(ProjectTask $task, User $user, int $owner = 1): void
@@ -738,5 +741,416 @@ class TaskVisibilitySecurityTest extends TestCase
         $creatorCtx = $enrichMethod->invoke(null, $creator, $conversation, ['task_id' => $privateV2->id]);
         $this->assertArrayHasKey('task_custom_fields', $creatorCtx ?? []);
         $this->assertSame('999万机密报价', $findFieldDisplay($creatorCtx, $fieldId));
+    }
+
+    public function test_project_log_lists_filters_private_tasks_for_members_and_department_readonly_while_preserving_public_deleted_and_archived(): void
+    {
+        $projectOwner = $this->makeUser('log_powner');
+        $projectDeputy = $this->makeUser('log_pdeputy');
+        $creator = $this->makeUser('log_creator');
+        $taskOwner = $this->makeUser('log_towner');
+        $designated = $this->makeUser('log_designated');
+        $ordinary = $this->makeUser('log_ordinary');
+        $deptOwner = $this->makeUser('log_dept_owner');
+
+        $project = $this->makeProject('Log Visibility Project', $projectOwner);
+        $this->addProjectMember($project->id, $projectDeputy, ProjectUser::OWNER_DEPUTY);
+        $this->addProjectMember($project->id, $creator);
+        $this->addProjectMember($project->id, $taskOwner);
+        $this->addProjectMember($project->id, $designated);
+        $this->addProjectMember($project->id, $ordinary);
+
+        // 部门只读非成员：deptOwner 管理 taskOwner，但不在 project_users 中
+        $dept = UserDepartment::createInstance([
+            'name' => 'LogDept_' . bin2hex(random_bytes(3)),
+            'owner_userid' => $deptOwner->userid,
+        ]);
+        $dept->save();
+        UserDepartmentMember::addMember((int)$dept->id, (int)$taskOwner->userid);
+
+        $now = Carbon::now();
+
+        // 1. 活跃公开任务
+        $publicTask = $this->makeTask($project, $taskOwner, ['name' => 'Log Public Active', 'visibility' => 1]);
+        $this->addTaskMember($publicTask, $taskOwner, 1);
+
+        // 2. 活跃私密任务 v2（纯创建人 creator 未入 ProjectTaskUser，stale visibility_users 给 designated）
+        $privateV2 = $this->makeTask($project, $creator, ['name' => 'Log Private V2', 'visibility' => 2]);
+        $this->addTaskMember($privateV2, $taskOwner, 1);
+        $this->addVisibilityUser($privateV2, $designated);
+
+        // 3. 活跃私密任务 v3（designated 可见）
+        $privateV3 = $this->makeTask($project, $taskOwner, ['name' => 'Log Private V3', 'visibility' => 3]);
+        $this->addTaskMember($privateV3, $taskOwner, 1);
+        $this->addVisibilityUser($privateV3, $designated);
+
+        // 4. 私密父任务(v2)下的子任务（库表残留 visibility=1）
+        $subOfPrivateV2 = $this->makeTask($project, $taskOwner, [
+            'parent_id' => $privateV2->id,
+            'name' => 'Log Sub Of V2',
+            'visibility' => 1,
+        ]);
+        $this->addTaskMember($subOfPrivateV2, $taskOwner, 1);
+
+        // 5. 软删公开任务 & 软删私密任务
+        $deletedPublic = $this->makeTask($project, $taskOwner, [
+            'name' => 'Log Deleted Public',
+            'visibility' => 1,
+            'deleted_at' => $now,
+        ]);
+        $deletedPrivate = $this->makeTask($project, $creator, [
+            'name' => 'Log Deleted Private',
+            'visibility' => 2,
+            'deleted_at' => $now,
+        ]);
+        $this->addTaskMember($deletedPrivate, $taskOwner, 1);
+
+        // 6. 归档公开任务 & 归档私密任务
+        $archivedPublic = $this->makeTask($project, $taskOwner, [
+            'name' => 'Log Archived Public',
+            'visibility' => 1,
+            'archived_at' => $now,
+        ]);
+        $archivedPrivate = $this->makeTask($project, $creator, [
+            'name' => 'Log Archived Private',
+            'visibility' => 2,
+            'archived_at' => $now,
+        ]);
+        $this->addTaskMember($archivedPrivate, $taskOwner, 1);
+
+        $insertLog = static function (int $projectId, int $taskId, int $userid, string $detail) use ($now): int {
+            return ProjectLog::insertGetId([
+                'project_id' => $projectId,
+                'column_id' => 0,
+                'task_id' => $taskId,
+                'task_only' => 0,
+                'userid' => $userid,
+                'detail' => $detail,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        };
+
+        $logProject = $insertLog($project->id, 0, $projectOwner->userid, 'PROJECT_SELF_LOG');
+        $logPublic = $insertLog($project->id, $publicTask->id, $taskOwner->userid, 'PUBLIC_TASK_LOG');
+        $logPrivateV2 = $insertLog($project->id, $privateV2->id, $creator->userid, 'PRIVATE_V2_LOG');
+        $logPrivateV3 = $insertLog($project->id, $privateV3->id, $taskOwner->userid, 'PRIVATE_V3_LOG');
+        $logSubV2 = $insertLog($project->id, $subOfPrivateV2->id, $taskOwner->userid, 'SUB_PRIVATE_V2_LOG');
+        $logDelPublic = $insertLog($project->id, $deletedPublic->id, $taskOwner->userid, 'DELETED_PUBLIC_LOG');
+        $logDelPrivate = $insertLog($project->id, $deletedPrivate->id, $creator->userid, 'DELETED_PRIVATE_LOG');
+        $logArchPublic = $insertLog($project->id, $archivedPublic->id, $taskOwner->userid, 'ARCHIVED_PUBLIC_LOG');
+        $logArchPrivate = $insertLog($project->id, $archivedPrivate->id, $creator->userid, 'ARCHIVED_PRIVATE_LOG');
+
+        $controller = new ProjectController();
+        $fetchLogIds = function (User $viewer) use ($controller, $project): array {
+            $this->actingAsUser($viewer, ['project_id' => $project->id, 'pagesize' => 100], '/api/project/log/lists');
+            $res = $controller->log__lists();
+            $this->assertSame(1, $res['ret']);
+            $items = $res['data']->toArray()['data'] ?? [];
+            return array_values(array_map(static fn($row) => intval($row['id']), $items));
+        };
+
+        // 普通项目成员：保留项目日志及公开任务（含软删/归档）日志，过滤所有私密任务与私密子任务日志
+        $ordinaryIds = $fetchLogIds($ordinary);
+        $this->assertContains($logProject, $ordinaryIds);
+        $this->assertContains($logPublic, $ordinaryIds);
+        $this->assertContains($logDelPublic, $ordinaryIds);
+        $this->assertContains($logArchPublic, $ordinaryIds);
+        $this->assertNotContains($logPrivateV2, $ordinaryIds);
+        $this->assertNotContains($logPrivateV3, $ordinaryIds);
+        $this->assertNotContains($logSubV2, $ordinaryIds);
+        $this->assertNotContains($logDelPrivate, $ordinaryIds);
+        $this->assertNotContains($logArchPrivate, $ordinaryIds);
+
+        // 部门只读非成员：同样仅见项目日志与有效公开任务日志，绝不泄漏私密任务
+        $deptIds = $fetchLogIds($deptOwner);
+        $this->assertContains($logProject, $deptIds);
+        $this->assertContains($logPublic, $deptIds);
+        $this->assertContains($logDelPublic, $deptIds);
+        $this->assertContains($logArchPublic, $deptIds);
+        $this->assertNotContains($logPrivateV2, $deptIds);
+        $this->assertNotContains($logPrivateV3, $deptIds);
+        $this->assertNotContains($logSubV2, $deptIds);
+        $this->assertNotContains($logDelPrivate, $deptIds);
+        $this->assertNotContains($logArchPrivate, $deptIds);
+
+        // visibility=3 指定成员：可见 v3，不可见 v2（含陈旧 visibility_users）及私密子任务
+        $designatedIds = $fetchLogIds($designated);
+        $this->assertContains($logProject, $designatedIds);
+        $this->assertContains($logPublic, $designatedIds);
+        $this->assertContains($logPrivateV3, $designatedIds);
+        $this->assertNotContains($logPrivateV2, $designatedIds);
+        $this->assertNotContains($logSubV2, $designatedIds);
+        $this->assertNotContains($logDelPrivate, $designatedIds);
+        $this->assertNotContains($logArchPrivate, $designatedIds);
+
+        // 纯创建人：可见自己创建的私密任务（含子任务、软删、归档），不可见他人的 v3
+        $creatorIds = $fetchLogIds($creator);
+        $this->assertContains($logProject, $creatorIds);
+        $this->assertContains($logPublic, $creatorIds);
+        $this->assertContains($logPrivateV2, $creatorIds);
+        $this->assertContains($logSubV2, $creatorIds);
+        $this->assertContains($logDelPrivate, $creatorIds);
+        $this->assertContains($logArchPrivate, $creatorIds);
+        $this->assertNotContains($logPrivateV3, $creatorIds);
+
+        // 项目负责人与项目管理员：可见全部日志
+        foreach ([$projectOwner, $projectDeputy] as $admin) {
+            $adminIds = $fetchLogIds($admin);
+            foreach ([
+                $logProject,
+                $logPublic,
+                $logPrivateV2,
+                $logPrivateV3,
+                $logSubV2,
+                $logDelPublic,
+                $logDelPrivate,
+                $logArchPublic,
+                $logArchPrivate,
+            ] as $expectedLogId) {
+                $this->assertContains($expectedLogId, $adminIds);
+            }
+        }
+    }
+
+    public function test_manticore_task_get_allowed_users_matches_visibility_policy(): void
+    {
+        $projectOwner = $this->makeUser('mc_powner');
+        $projectDeputy = $this->makeUser('mc_pdeputy');
+        $creator = $this->makeUser('mc_creator');
+        $subCreator = $this->makeUser('mc_subcreator');
+        $taskOwner = $this->makeUser('mc_towner');
+        $taskAssister = $this->makeUser('mc_tassist');
+        $subOwner = $this->makeUser('mc_subowner');
+        $siblingOwner = $this->makeUser('mc_sibowner');
+        $designated = $this->makeUser('mc_designated');
+        $ordinary = $this->makeUser('mc_ordinary');
+        $outsider = $this->makeUser('mc_outsider');
+
+        $project = $this->makeProject('Manticore Visibility Project', $projectOwner);
+        $this->addProjectMember($project->id, $projectDeputy, ProjectUser::OWNER_DEPUTY);
+        $this->addProjectMember($project->id, $creator);
+        $this->addProjectMember($project->id, $subCreator);
+        $this->addProjectMember($project->id, $taskOwner);
+        $this->addProjectMember($project->id, $taskAssister);
+        $this->addProjectMember($project->id, $subOwner);
+        $this->addProjectMember($project->id, $siblingOwner);
+        $this->addProjectMember($project->id, $designated);
+        $this->addProjectMember($project->id, $ordinary);
+
+        // 1. visibility=1 公开主任务
+        $publicTask = $this->makeTask($project, $creator, ['name' => 'MC Public', 'visibility' => 1]);
+        $this->addTaskMember($publicTask, $taskOwner, 1);
+
+        $publicAllowed = ManticoreTask::getAllowedUsers($publicTask);
+        $this->assertContains($projectOwner->userid, $publicAllowed);
+        $this->assertContains($ordinary->userid, $publicAllowed);
+        $this->assertNotContains($outsider->userid, $publicAllowed);
+
+        // 2. visibility=2 私密主任务（纯创建人未加负责人；陈旧 designated 不放行）
+        $privateV2 = $this->makeTask($project, $creator, ['name' => 'MC Private V2', 'visibility' => 2]);
+        $this->addTaskMember($privateV2, $taskOwner, 1);
+        $this->addTaskMember($privateV2, $taskAssister, 0);
+        $this->addVisibilityUser($privateV2, $designated);
+
+        // 私密父任务(v2)下的两个子任务：subOfV2 库表残留 visibility=1，siblingSub 由 siblingOwner 负责
+        $subOfV2 = $this->makeTask($project, $subCreator, [
+            'parent_id' => $privateV2->id,
+            'name' => 'MC Sub Of V2',
+            'visibility' => 1,
+        ]);
+        $this->addTaskMember($subOfV2, $subOwner, 1);
+
+        $siblingSub = $this->makeTask($project, $taskOwner, [
+            'parent_id' => $privateV2->id,
+            'name' => 'MC Sibling Sub',
+            'visibility' => 2,
+        ]);
+        $this->addTaskMember($siblingSub, $siblingOwner, 1);
+
+        $v2Allowed = ManticoreTask::getAllowedUsers($privateV2);
+        $this->assertContains($projectOwner->userid, $v2Allowed);
+        $this->assertContains($projectDeputy->userid, $v2Allowed);
+        $this->assertContains($creator->userid, $v2Allowed);
+        $this->assertContains($taskOwner->userid, $v2Allowed);
+        $this->assertContains($taskAssister->userid, $v2Allowed);
+        $this->assertContains($subOwner->userid, $v2Allowed);
+        $this->assertContains($siblingOwner->userid, $v2Allowed);
+        $this->assertNotContains($designated->userid, $v2Allowed);
+        $this->assertNotContains($ordinary->userid, $v2Allowed);
+        $this->assertNotContains($outsider->userid, $v2Allowed);
+
+        // 私密父任务下库表 visibility=1 的子任务：严禁放开给普通成员，也不得跨兄弟子任务泄漏
+        $subV2Allowed = ManticoreTask::getAllowedUsers($subOfV2);
+        $this->assertContains($projectOwner->userid, $subV2Allowed);
+        $this->assertContains($projectDeputy->userid, $subV2Allowed);
+        $this->assertContains($creator->userid, $subV2Allowed);
+        $this->assertContains($subCreator->userid, $subV2Allowed);
+        $this->assertContains($taskOwner->userid, $subV2Allowed);
+        $this->assertContains($taskAssister->userid, $subV2Allowed);
+        $this->assertContains($subOwner->userid, $subV2Allowed);
+        $this->assertNotContains($ordinary->userid, $subV2Allowed);
+        $this->assertNotContains($siblingOwner->userid, $subV2Allowed);
+        $this->assertNotContains($designated->userid, $subV2Allowed);
+        $this->assertNotContains($outsider->userid, $subV2Allowed);
+
+        // 3. visibility=3 指定成员任务 + 子任务继承父任务指定成员 + 脏数据非项目成员拦截
+        $privateV3 = $this->makeTask($project, $creator, ['name' => 'MC Private V3', 'visibility' => 3]);
+        $this->addTaskMember($privateV3, $taskOwner, 1);
+        $this->addVisibilityUser($privateV3, $designated);
+        $this->addVisibilityUser($privateV3, $outsider);
+
+        $subOfV3 = $this->makeTask($project, $taskOwner, [
+            'parent_id' => $privateV3->id,
+            'name' => 'MC Sub Of V3',
+            'visibility' => 1,
+        ]);
+        $this->addTaskMember($subOfV3, $subOwner, 1);
+
+        $v3Allowed = ManticoreTask::getAllowedUsers($privateV3);
+        $this->assertContains($projectOwner->userid, $v3Allowed);
+        $this->assertContains($projectDeputy->userid, $v3Allowed);
+        $this->assertContains($creator->userid, $v3Allowed);
+        $this->assertContains($taskOwner->userid, $v3Allowed);
+        $this->assertContains($designated->userid, $v3Allowed);
+        $this->assertNotContains($ordinary->userid, $v3Allowed);
+        $this->assertNotContains($outsider->userid, $v3Allowed);
+
+        $subV3Allowed = ManticoreTask::getAllowedUsers($subOfV3);
+        $this->assertContains($designated->userid, $subV3Allowed);
+        $this->assertContains($creator->userid, $subV3Allowed);
+        $this->assertContains($subOwner->userid, $subV3Allowed);
+        $this->assertNotContains($ordinary->userid, $subV3Allowed);
+        $this->assertNotContains($outsider->userid, $subV3Allowed);
+
+        // 4. 公开父任务下的私密子任务（parent visibility=1, child visibility=2）：不得泄漏给普通成员
+        $privateSubOfPublic = $this->makeTask($project, $subCreator, [
+            'parent_id' => $publicTask->id,
+            'name' => 'MC Private Sub Of Public',
+            'visibility' => 2,
+        ]);
+        $this->addTaskMember($privateSubOfPublic, $subOwner, 1);
+
+        $privSubAllowed = ManticoreTask::getAllowedUsers($privateSubOfPublic);
+        $this->assertContains($projectOwner->userid, $privSubAllowed);
+        $this->assertContains($projectDeputy->userid, $privSubAllowed);
+        $this->assertContains($creator->userid, $privSubAllowed);
+        $this->assertContains($subCreator->userid, $privSubAllowed);
+        $this->assertContains($taskOwner->userid, $privSubAllowed);
+        $this->assertContains($subOwner->userid, $privSubAllowed);
+        $this->assertNotContains($ordinary->userid, $privSubAllowed);
+
+        // 5. 创建人与指定可见成员被移出项目后立即丧失 allowed_users 资格
+        ProjectUser::whereProjectId($project->id)->whereUserid($creator->userid)->delete();
+        ProjectUser::whereProjectId($project->id)->whereUserid($designated->userid)->delete();
+
+        $this->assertNotContains($creator->userid, ManticoreTask::getAllowedUsers($privateV2));
+        $this->assertNotContains($creator->userid, ManticoreTask::getAllowedUsers($subOfV2));
+        $this->assertNotContains($designated->userid, ManticoreTask::getAllowedUsers($privateV3));
+        $this->assertNotContains($designated->userid, ManticoreTask::getAllowedUsers($subOfV3));
+    }
+
+    public function test_task_add_returns_is_visible_1_for_pure_creator_and_authorized_roles(): void
+    {
+        $projectOwner = $this->makeUser('add_powner');
+        $projectDeputy = $this->makeUser('add_pdeputy');
+        $creator = $this->makeUser('add_creator');
+        $assignee = $this->makeUser('add_assignee');
+        $designated = $this->makeUser('add_designated');
+
+        $project = $this->makeProject('Task Add Visibility Project', $projectOwner);
+        $this->addProjectMember($project->id, $projectDeputy, ProjectUser::OWNER_DEPUTY);
+        $this->addProjectMember($project->id, $creator);
+        $this->addProjectMember($project->id, $assignee);
+        $this->addProjectMember($project->id, $designated);
+
+        $now = Carbon::now();
+        $columnId = ProjectColumn::insertGetId([
+            'project_id' => $project->id,
+            'name' => 'Todo',
+            'sort' => 1,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $controller = new ProjectController();
+        $basePayload = [
+            'project_id' => $project->id,
+            'column_id' => $columnId,
+            'content' => '',
+            'times' => '',
+            'assist' => [],
+            'subtasks' => [],
+            'p_level' => 0,
+            'p_name' => '',
+            'p_color' => '',
+            'top' => 0,
+            'visibility_appointor' => [],
+        ];
+
+        $origSystemSetting = Base::setting('system', false, true);
+        $sysSetting = is_array($origSystemSetting) ? $origSystemSetting : [];
+        $sysSetting['user_private_chat_mute'] = $sysSetting['user_private_chat_mute'] ?? 'open';
+        Base::setting('system', $sysSetting);
+
+        try {
+            // 1. 普通成员创建无负责人私密任务（visibility=2, owner=[], add_assist=0）-> is_visible 必须为 1
+            $this->actingAsUser($creator, array_merge($basePayload, [
+                'name' => 'Pure Creator Private V2',
+                'visibility' => 2,
+                'owner' => [],
+                'add_assist' => 0,
+            ]), '/api/project/task/add', 'POST');
+            $resV2 = $controller->task__add();
+            $this->assertSame(1, $resV2['ret']);
+            $this->assertSame(1, intval($resV2['data']['is_visible']));
+
+            // 2. 普通成员创建指派给他人的私密任务（visibility=2, owner=[assignee], add_assist=0）-> 纯创建人 is_visible 必须为 1
+            $this->actingAsUser($creator, array_merge($basePayload, [
+                'name' => 'Creator Assigned Other V2',
+                'visibility' => 2,
+                'owner' => [$assignee->userid],
+                'add_assist' => 0,
+            ]), '/api/project/task/add', 'POST');
+            $resV2Assigned = $controller->task__add();
+            $this->assertSame(1, $resV2Assigned['ret']);
+            $this->assertSame(1, intval($resV2Assigned['data']['is_visible']));
+
+            // 3. 普通成员创建 visibility=3 任务（无负责人，指定 designated）-> 纯创建人 is_visible 必须为 1
+            $this->actingAsUser($creator, array_merge($basePayload, [
+                'name' => 'Pure Creator Private V3',
+                'visibility' => 3,
+                'owner' => [],
+                'add_assist' => 0,
+                'visibility_appointor' => [$designated->userid],
+            ]), '/api/project/task/add', 'POST');
+            $resV3 = $controller->task__add();
+            $this->assertSame(1, $resV3['ret']);
+            $this->assertSame(1, intval($resV3['data']['is_visible']));
+
+            // 4. 项目管理员创建指派给他人的私密任务 -> is_visible 为 1
+            $this->actingAsUser($projectDeputy, array_merge($basePayload, [
+                'name' => 'Deputy Private V2',
+                'visibility' => 2,
+                'owner' => [$assignee->userid],
+                'add_assist' => 0,
+            ]), '/api/project/task/add', 'POST');
+            $resDeputy = $controller->task__add();
+            $this->assertSame(1, $resDeputy['ret']);
+            $this->assertSame(1, intval($resDeputy['data']['is_visible']));
+
+            // 5. 公开任务（visibility=1）-> is_visible 为 1
+            $this->actingAsUser($creator, array_merge($basePayload, [
+                'name' => 'Public V1',
+                'visibility' => 1,
+                'owner' => [],
+                'add_assist' => 0,
+            ]), '/api/project/task/add', 'POST');
+            $resV1 = $controller->task__add();
+            $this->assertSame(1, $resV1['ret']);
+            $this->assertSame(1, intval($resV1['data']['is_visible']));
+        } finally {
+            Base::setting('system', is_array($origSystemSetting) ? $origSystemSetting : []);
+        }
     }
 }

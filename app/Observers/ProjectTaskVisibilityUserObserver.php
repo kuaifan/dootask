@@ -34,10 +34,16 @@ class ProjectTaskVisibilityUserObserver extends AbstractObserver
      */
     public function updated(ProjectTaskVisibilityUser $visibilityUser)
     {
-        // 更新任务权限
-        self::taskDeliver(new ManticoreSyncTask('update_task_allowed_users', [
-            'task_id' => $visibilityUser->task_id,
-        ]));
+        // 更新任务权限（若 task_id 变更则同时刷新原任务）
+        $taskIds = array_values(array_unique(array_filter(array_map('intval', [
+            $visibilityUser->task_id,
+            $visibilityUser->getOriginal('task_id'),
+        ]), static fn($id) => $id > 0)));
+        foreach ($taskIds as $taskId) {
+            self::taskDeliver(new ManticoreSyncTask('update_task_allowed_users', [
+                'task_id' => $taskId,
+            ]));
+        }
     }
 
     /**

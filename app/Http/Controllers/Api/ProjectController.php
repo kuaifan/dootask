@@ -2847,16 +2847,7 @@ class ProjectController extends AbstractController
         }
 
 
-        if ($data['visibility'] == 1) {
-            $data['is_visible'] = 1;
-        } else {
-            $projectOwner = ProjectUser::whereProjectId($task->project_id)
-                ->whereIn('owner', [ProjectUser::OWNER_PRIMARY, ProjectUser::OWNER_DEPUTY])
-                ->pluck('userid')->toArray();  // 项目负责人（含项目管理员）
-            $taskOwnerAndAssists = ProjectTaskUser::select(['userid', 'owner'])->whereTaskId($data['id'])->pluck('userid')->toArray();
-            $visibleIds = array_merge($projectOwner, $taskOwnerAndAssists);
-            $data['is_visible'] = in_array($user->userid, $visibleIds) ? 1 : 0;
-        }
+        $data['is_visible'] = $task->canBeViewedBy($user, $project) ? 1 : 0;
 
         $task->pushMsg('add', $data);
         $task->taskPush(null, 0);
@@ -3829,7 +3820,7 @@ class ProjectController extends AbstractController
      */
     public function log__lists()
     {
-        User::auth();
+        $user = User::auth();
         //
         $project_id = intval(Request::input('project_id'));
         $task_id = intval(Request::input('task_id'));
@@ -3840,7 +3831,23 @@ class ProjectController extends AbstractController
             $builder->whereTaskId($task->id);
         } else {
             $project = Project::findForDepartmentView($project_id);
-            $builder->with(['projectTask:id,parent_id,name'])->whereProjectId($project->id)->whereTaskOnly(0);
+            $departmentView = UserDepartment::ownerViewContext($user, true);
+            $isDeptReadonly = UserDepartment::isDepartmentReadonlyProject($departmentView, intval($project->id));
+            $builder->with(['projectTask:id,parent_id,name'])
+                ->whereProjectId($project->id)
+                ->whereTaskOnly(0)
+                ->where(function ($query) use ($user, $isDeptReadonly) {
+                    $query->where('project_logs.task_id', 0)
+                        ->orWhereNull('project_logs.task_id')
+                        ->orWhereHas('projectTask', function ($taskQuery) use ($user, $isDeptReadonly) {
+                            $taskQuery->withTrashed();
+                            if ($isDeptReadonly) {
+                                $taskQuery->publicEffectiveVisibility();
+                            } else {
+                                $taskQuery->visibleTo($user);
+                            }
+                        });
+                });
         }
         //
         $list = $builder->orderByDesc('created_at')->orderByDesc('id')->paginate(Base::getPaginate(100, 20));
