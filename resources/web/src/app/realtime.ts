@@ -8,12 +8,13 @@
 import {watch} from 'vue'
 import {watchDebounced} from '@vueuse/core'
 import {get} from '@/api/client'
-import {closeSocket, connectSocket, requestSocket, sendSocket, socketState} from '@/realtime/socket'
+import {closeSocket, configureSocket, connectSocket, requestSocket, sendSocket, socketState} from '@/realtime/socket'
 import {appWindowHibernated} from '@/platform/app-window'
 import {windowActive} from '@/platform/window-active'
 import {useUserStore} from '@/user/store'
 import {loadBasicData} from './basic-data'
 import {router} from './router'
+import {notifyAuthExpired} from './status'
 
 const PATH_REPORT_DELAY = 1000
 const ACTIVE_CHECK_DELAY = 600
@@ -37,6 +38,12 @@ async function checkConnection() {
 
 export function startRealtime(): void {
     const user = useUserStore()
+
+    configureSocket({
+        authExpired() {
+            notifyAuthExpired()
+        },
+    })
 
     // App 应用窗口休眠时断开，唤醒后重连（openCount > 1 会重新拉数据）
     watch(() => user.userId > 0 && !appWindowHibernated.value && user.token, token => {

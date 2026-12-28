@@ -8,11 +8,15 @@ import {watch} from 'vue'
 import {useEventListener, useIntervalFn} from '@vueuse/core'
 import {useRoute} from 'vue-router'
 import {$L} from '@/i18n'
+import {hasAppNativeDialog} from '@/platform/app'
+import {focusMainWindow} from '@/platform/electron'
 import {env} from '@/platform/env'
 import {reloadPage} from '@/platform/page'
 import {hasServer} from '@/platform/url'
+import {idbGet} from '@/storage/idb'
 import {useSystemStore} from '@/system/settings'
 import {dialog} from '@/ui/dialog'
+import {useUserStore} from '@/user/store'
 import {signOut} from './session'
 import {appStatus} from './status'
 import {windowState} from './window-state'
@@ -35,26 +39,52 @@ export function checkNetwork(): Promise<void> {
     return checking
 }
 
-function showAuthExpired(message: string, signal: AbortSignal) {
-    if (env.isSubWindow) {
-        void dialog.confirm({
-            type: 'error',
+function createAuthExpiredOpener() {
+    let nativeOpen = false
+    return (message: string, signal: AbortSignal) => {
+        if (env.isSubWindow) {
+            void dialog.confirm({
+                type: 'error',
+                content: message,
+                persistent: true,
+                signal,
+                cancelText: $L('关闭窗口'),
+                okText: $L('刷新'),
+                onCancel: () => window.close(),
+                onOk: async () => {
+                    const saved = await idbGet('userInfo')
+                    const nextToken = saved && Number(saved.userid) > 0 ? String(saved.token ?? '') : ''
+                    if (!nextToken || nextToken === useUserStore().expiredToken) {
+                        focusMainWindow()
+                        throw message
+                    }
+                    reloadPage()
+                },
+            })
+            return
+        }
+        // App 原生弹窗可浮在聊天 / 任务 / 微应用等原生页之上，不传 signal 以避免退回被遮挡的网页弹窗
+        if (hasAppNativeDialog()) {
+            if (nativeOpen) {
+                return
+            }
+            nativeOpen = true
+            void dialog.error({
+                content: message,
+                persistent: true,
+                onOk: () => void signOut(),
+            }).finally(() => {
+                nativeOpen = false
+            })
+            return
+        }
+        void dialog.error({
             content: message,
             persistent: true,
             signal,
-            cancelText: $L('关闭窗口'),
-            okText: $L('刷新'),
-            onCancel: () => window.close(),
-            onOk: () => reloadPage(),
+            onOk: () => void signOut(),
         })
-        return
     }
-    void dialog.error({
-        content: message,
-        persistent: true,
-        signal,
-        onOk: () => void signOut(),
-    })
 }
 
 function showNetworkError(message: string, signal: AbortSignal) {
@@ -88,7 +118,7 @@ function watchDialog(source: () => string | false, open: (message: string, signa
 export function useAppExceptions(): void {
     const route = useRoute()
 
-    watchDialog(() => route.name !== 'login' && appStatus.authExpired, showAuthExpired)
+    watchDialog(() => route.name !== 'login' && appStatus.authExpired, createAuthExpiredOpener())
     watchDialog(() => windowState.landscape && appStatus.networkError, showNetworkError)
 
     const autoCheck = () => checkNetwork().catch(() => {})

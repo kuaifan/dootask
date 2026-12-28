@@ -7,7 +7,7 @@ vi.mock('./env', () => ({
     },
 }))
 
-const {electronInvoke, electronListen, electronRequest, electronSend} = await import('./electron')
+const {destroyChildWindows, electronInvoke, electronListen, electronRequest, electronSend, focusMainWindow} = await import('./electron')
 
 afterEach(() => {
     delete window.electron
@@ -42,11 +42,17 @@ describe('Electron 桥', () => {
         const callback = vi.fn()
         electronListen('dispatch', callback)
         expect(bridge.listener).toHaveBeenCalledWith('dispatch', expect.any(Function))
+        destroyChildWindows()
+        expect(bridge.sendMessage).toHaveBeenCalledWith('childWindowDestroyAll', undefined)
+        focusMainWindow()
+        expect(bridge.sendMessage).toHaveBeenCalledWith('mainWindowActive', undefined)
     })
 
     it('不在 Electron 里全部空操作', async () => {
         state.electron = false
         expect(() => electronSend('windowMax')).not.toThrow()
+        expect(() => destroyChildWindows()).not.toThrow()
+        expect(() => focusMainWindow()).not.toThrow()
         await expect(electronInvoke('getStore')).resolves.toBeUndefined()
         await expect(electronRequest({action: 'readFile'})).resolves.toBeUndefined()
         expect(electronListen('dispatch', () => {})).toBeTypeOf('function')

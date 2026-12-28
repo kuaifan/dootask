@@ -57,7 +57,7 @@ afterEach(() => {
     closeSocket()
     vi.useRealTimers()
     vi.unstubAllGlobals()
-    configureSocket({opened: () => {}, decode: message => message})
+    configureSocket({opened: () => {}, decode: message => message, authExpired: () => {}})
 })
 
 describe('连接', () => {
@@ -93,6 +93,60 @@ describe('连接', () => {
         connectSocket('tk')
         latest().open()
         expect(opened).toHaveBeenCalledOnce()
+    })
+
+    it('收到 No member 立即停止重连并通知 authExpired，后续 onclose 不再重连', () => {
+        vi.useFakeTimers()
+        const authExpired = vi.fn()
+        const all = vi.fn()
+        configureSocket({authExpired})
+        const off = onSocketMessage(all)
+
+        connectSocket('old-3des')
+        const ws = latest()
+        ws.open()
+        ws.receive({type: 'error', data: {error: 'No member'}})
+        ws.drop()
+        vi.advanceTimersByTime(30_000)
+
+        expect(socketState.connected).toBe(false)
+        expect(ws.readyState).toBe(3)
+        expect(FakeSocket.instances).toHaveLength(1)
+        expect(authExpired).toHaveBeenCalledOnce()
+        expect(all).not.toHaveBeenCalled()
+
+        // 3 秒内再次连接收到 No member 不被去重窗口吞掉
+        connectSocket('old-3des-2')
+        latest().open()
+        latest().receive({type: 'error', data: {error: 'No member'}})
+        vi.advanceTimersByTime(30_000)
+        expect(FakeSocket.instances).toHaveLength(2)
+        expect(authExpired).toHaveBeenCalledTimes(2)
+        off()
+    })
+
+    it('普通 error 消息不误杀连接，断线仍正常重连', async () => {
+        vi.useFakeTimers()
+        const authExpired = vi.fn()
+        const all = vi.fn()
+        configureSocket({authExpired})
+        const off = onSocketMessage(all)
+
+        connectSocket('tk')
+        const ws = latest()
+        ws.open()
+        ws.receive({type: 'error', data: {error: 'Rate limit'}})
+        await Promise.resolve()
+        await Promise.resolve()
+
+        expect(authExpired).not.toHaveBeenCalled()
+        expect(socketState.connected).toBe(true)
+        expect(all).toHaveBeenCalledWith({type: 'error', data: {error: 'Rate limit'}})
+
+        ws.drop()
+        vi.advanceTimersByTime(3000)
+        expect(FakeSocket.instances).toHaveLength(2)
+        off()
     })
 })
 

@@ -3,6 +3,8 @@
  */
 import {launchUser} from './launch'
 import './cache-readers'
+import {destroyChildWindows} from '@/platform/electron'
+import {isSecondaryPage} from '@/platform/page'
 import {idbGet, idbSet} from '@/storage/idb'
 import {useSystemStore} from '@/system/settings'
 import {fetchUserInfo, logoutRequest} from '@/user/api'
@@ -18,10 +20,14 @@ import {appStatus} from './status'
  * 返回 true 表示这次启动清了缓存（用户手动清除），界面提示"清除成功"
  */
 export async function initSession(scopes?: readonly CacheScope[]): Promise<boolean> {
-    if (launchUser) {
+    const secondary = isSecondaryPage()
+    if (launchUser && !secondary) {
         await idbSet('userInfo', {...await idbGet('userInfo'), ...launchUser})
     }
     const [cleared] = await Promise.all([loadCache(scopes), getClientId()])
+    if (launchUser && secondary) {
+        await useUserStore().save({...useUserStore().info, ...launchUser})
+    }
     useSystemStore().load().catch(error => console.warn('[system]', error))
     loadBasicData()
     return cleared
@@ -54,6 +60,9 @@ export async function signOut(returnHere = true): Promise<void> {
     await logoutRequest().catch(error => console.warn('[logout]', error))
     await clearCache({userid: 0, token: ''})
     appStatus.authExpired = ''
+    if (!isSecondaryPage()) {
+        destroyChildWindows()
+    }
     const from = returnHere && !['/', '/login'].includes(router.currentRoute.value.path) ? window.location.href : ''
     goForward({name: 'login', query: from ? {from} : {}}, true)
 }

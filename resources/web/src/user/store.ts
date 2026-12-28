@@ -47,13 +47,18 @@ function normalize(value: Partial<UserInfo>): UserInfo {
 
 export const useUserStore = defineStore('user', () => {
     const info = ref<UserInfo>(GUEST)
+    /** 最近一次失效的旧 token（Electron 子窗口点击刷新时据此避免反复读回同一旧 token） */
+    const expiredToken = ref('')
 
     const userId = computed(() => info.value.userid)
     const token = computed(() => info.value.token)
     const isAdmin = computed(() => info.value.identity?.includes('admin') ?? false)
 
-    // 告诉 App 原生分享、上传用的地址（带 token）
+    // 告诉 App 原生分享、上传用的地址（带 token）；二级页只读不写，避免旧 token 覆盖主页面配置
     function notifyApp() {
+        if (isSecondaryPage()) {
+            return
+        }
         const query = `?token=${encodeURIComponent(token.value)}`
         appSend('userChatList', {
             language: appLanguage(),
@@ -70,6 +75,9 @@ export const useUserStore = defineStore('user', () => {
      */
     async function save(value: Partial<UserInfo>): Promise<void> {
         info.value = normalize({...value, token: value.token || token.value})
+        if (info.value.token) {
+            expiredToken.value = ''
+        }
         if (!isSecondaryPage()) {
             await idbSet('userInfo', info.value)
         }
@@ -81,15 +89,25 @@ export const useUserStore = defineStore('user', () => {
      */
     async function restore(): Promise<void> {
         info.value = normalize(await idbGet('userInfo') ?? GUEST)
+        if (info.value.token && info.value.token !== expiredToken.value) {
+            expiredToken.value = ''
+        }
         notifyApp()
     }
 
     /**
-     * 身份失效：只在内存里退出（本地保留，刷新后由接口再次判断）
+     * 身份失效：清空内存态；主页面同步清空共享 IDB 凭据并通知 App，避免重启或子窗口刷新反复读回旧 Token
      */
     function expire(): void {
+        if (info.value.token) {
+            expiredToken.value = info.value.token
+        }
         info.value = {...info.value, userid: 0, token: ''}
+        if (!isSecondaryPage()) {
+            void Promise.resolve(idbSet('userInfo', info.value)).catch(error => console.warn('[user]', error))
+        }
+        notifyApp()
     }
 
-    return {info, userId, token, isAdmin, save, restore, expire}
+    return {info, userId, token, expiredToken, isAdmin, save, restore, expire}
 })

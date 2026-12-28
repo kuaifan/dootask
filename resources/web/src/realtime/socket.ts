@@ -38,11 +38,14 @@ export interface SocketHooks {
     opened(): void | Promise<void>
     /** 解析后的原始消息先经过这里（端到端加密：解密 type=encrypt 的消息） */
     decode(message: RawSocketMessage): RawSocketMessage | Promise<RawSocketMessage>
+    /** 服务端拒绝连接鉴权（如 No member），已停止重连 */
+    authExpired(): void
 }
 
 const hooks: SocketHooks = {
     opened: () => {},
     decode: message => message,
+    authExpired: () => {},
 }
 
 export function configureSocket(partial: Partial<SocketHooks>): void {
@@ -134,15 +137,22 @@ function dispatch(message: RawSocketMessage) {
     }
 }
 
-async function handleData(raw: string) {
-    // 服务端偶尔会在短时间内重复推送同一条消息
-    const now = Date.now()
-    if (raw === lastData && now - lastTime < REPEAT_WINDOW) {
-        return
+function isAuthExpiredMessage(message: RawSocketMessage): boolean {
+    if (message.type !== 'error') {
+        return false
     }
-    lastData = raw
-    lastTime = now
+    const data = message['data']
+    return data !== null && typeof data === 'object' && (data as {error?: unknown}).error === 'No member'
+}
 
+function stopForAuthExpired(): void {
+    lastData = ''
+    lastTime = 0
+    closeSocket()
+    hooks.authExpired()
+}
+
+async function handleData(raw: string, current: number) {
     let parsed: unknown
     try {
         parsed = JSON.parse(raw)
@@ -152,8 +162,28 @@ async function handleData(raw: string) {
     if (parsed === null || typeof parsed !== 'object' || typeof (parsed as RawSocketMessage).type !== 'string') {
         return
     }
+    if (isAuthExpiredMessage(parsed as RawSocketMessage)) {
+        stopForAuthExpired()
+        return
+    }
+
+    // 服务端偶尔会在短时间内重复推送同一条消息
+    const now = Date.now()
+    if (raw === lastData && now - lastTime < REPEAT_WINDOW) {
+        return
+    }
+    lastData = raw
+    lastTime = now
+
     const decoded = await hooks.decode(parsed as RawSocketMessage)
+    if (current !== generation) {
+        return
+    }
     const message = replaceRemoteUrl(decoded, apiUrl('../')) as RawSocketMessage
+    if (isAuthExpiredMessage(message)) {
+        stopForAuthExpired()
+        return
+    }
 
     if (message.type === 'open') {
         fd = String((message as SocketMessage<'open'>).data.fd)
@@ -198,7 +228,7 @@ export function connectSocket(token: string): void {
     }
     ws.onmessage = event => {
         if (current === generation && typeof event.data === 'string') {
-            handleData(event.data).catch(error => console.warn('[socket]', error))
+            handleData(event.data, current).catch(error => console.warn('[socket]', error))
         }
     }
     const lost = () => {

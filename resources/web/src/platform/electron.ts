@@ -39,6 +39,16 @@ export function electronBroadcast(channel: string, payload?: unknown): void {
     electronSend('broadcastCommand', {channel, payload})
 }
 
+/** 销毁所有子窗口（主窗口退出登录时调用，避免卡在子窗口 beforeunload 拦截） */
+export function destroyChildWindows(): void {
+    electronSend('childWindowDestroyAll')
+}
+
+/** 激活并聚焦主窗口 */
+export function focusMainWindow(): void {
+    electronSend('mainWindowActive')
+}
+
 /** 调用主进程并等待返回值；不在 Electron 里返回 undefined */
 export async function electronInvoke<T = unknown>(action: string, args?: unknown): Promise<T | undefined> {
     if (!isElectron) {

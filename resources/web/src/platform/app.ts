@@ -242,6 +242,11 @@ export function isAppFirstPage(): boolean {
     return appModule('eeui')?.getPageInfo()?.pageName === 'firstPage'
 }
 
+/** 是否可用 App 原生对话框（eeui 桥已注入，能盖在原生聊天 / 任务 / 微应用页上方） */
+export function hasAppNativeDialog(): boolean {
+    return !!appModule('eeui')
+}
+
 /** 设置壳调用的全局函数，返回撤销函数 */
 export function setAppCallback<K extends keyof AppCallbacks>(name: K, handler: AppCallbacks[K]): () => void {
     const callbacks: Partial<AppCallbacks> = window

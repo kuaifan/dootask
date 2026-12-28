@@ -26,7 +26,7 @@ import {useTaskStore} from '@/task/store'
 import {dialog} from '@/ui/dialog'
 import {editUserData, fetchUserInfo} from '@/user/api'
 import {useUserStore} from '@/user/store'
-import {appStatus, hideSpinner, showSpinner} from './status'
+import {appStatus, hideSpinner, notifyAuthExpired, showSpinner} from './status'
 
 interface SessionSlot {
     apiUrl: string
@@ -217,10 +217,7 @@ export function setupApi(): void {
             }
         },
         authExpired(msg, notify) {
-            user.expire()
-            if (notify) {
-                appStatus.authExpired = msg
-            }
+            notifyAuthExpired(msg, notify)
         },
         completeProfile,
         resourceGone,
