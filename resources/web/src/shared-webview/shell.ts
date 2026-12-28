@@ -137,8 +137,14 @@ async function request(id: string, method: string, params?: Record<string, unkno
         const data = await handler(params ?? {})
         post({type: 'response', id, ok: true, data: data ?? null})
     } catch (error) {
-        const {msg, message} = (error ?? {}) as {msg?: string, message?: string}
-        post({type: 'response', id, ok: false, error: msg || message || String(error)})
+        const {msg, message, handled} = (error ?? {}) as {msg?: string, message?: string, handled?: boolean}
+        post({
+            type: 'response',
+            id,
+            ok: false,
+            error: msg || message || String(error),
+            ...handled ? {handled: true} : {},
+        })
     }
 }
 

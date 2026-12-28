@@ -1,6 +1,7 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {reactive} from 'vue'
 import {createRouter, createWebHistory, type Router} from 'vue-router'
+import {ApiError} from '@/api/client'
 
 const state = vi.hoisted(() => ({
     router: null as unknown as Router,
@@ -127,6 +128,16 @@ describe('__shellRequest', () => {
         expect(last('response')).toEqual({type: 'response', id: '2', ok: false, error: '没有权限'})
         await window.__shellRequest!('3', 'nope')
         expect(last('response')).toMatchObject({id: '3', ok: false, error: 'Unknown shell method: nope'})
+    })
+
+    it('出错对象带 handled: true 时（如登录失效 ApiError），响应体透传 handled: true', async () => {
+        await boot()
+        shell.registerShellHandler('expired', () => Promise.reject(new ApiError(-1, '请登录后继续...', {}, true)))
+        shell.registerShellHandler('unhandled', () => Promise.reject(new ApiError(0, '参数错误', {}, false)))
+        await window.__shellRequest!('4', 'expired')
+        expect(last('response')).toEqual({type: 'response', id: '4', ok: false, error: '请登录后继续...', handled: true})
+        await window.__shellRequest!('5', 'unhandled')
+        expect(last('response')).toEqual({type: 'response', id: '5', ok: false, error: '参数错误'})
     })
 })
 

@@ -268,6 +268,9 @@ async function fetchTask(id: number): Promise<Task> {
     try {
         return await useTaskStore().loadOne(id, {archived: 'all'})
     } catch (error) {
+        if (error instanceof ApiError && error.handled) {
+            throw error
+        }
         throw new Error(error instanceof ApiError && error.message ? error.message : $L('任务不存在'))
     }
 }

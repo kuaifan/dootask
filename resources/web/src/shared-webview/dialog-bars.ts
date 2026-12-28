@@ -3,7 +3,7 @@
  * - 条状区域的数据并入 toNativeDialog，随会话推送
  * - 定位签到不占着请求：选点不限时，发出的消息经 dialog.update 推送，出错经 dialog.notice 提示（网页弹窗在原生页下面看不到）
  */
-import {get} from '@/api/client'
+import {ApiError, get} from '@/api/client'
 import {pickCheckinPlace} from '@/checkin/map-picker'
 import {openDialogUser} from '@/dialog/open'
 import {checkinPoint, quickMsgHtml, quickMsgs} from '@/dialog/quick-msgs'
@@ -117,7 +117,9 @@ async function checkin(session: string, dialogId: number, config: Parameters<typ
     try {
         saveSent(await postLocation(dialogId, point.type, place), false)
     } catch (error) {
-        notice(session, error instanceof Error && error.message ? error.message : $L('发送失败'))
+        if (!(error instanceof ApiError && error.handled)) {
+            notice(session, error instanceof Error && error.message ? error.message : $L('发送失败'))
+        }
     }
 }
 
