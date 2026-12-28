@@ -2,6 +2,7 @@
 
 namespace App\Tasks;
 
+use App\Exceptions\ApiException;
 use App\Models\User;
 use App\Models\UserBot;
 use App\Models\WebSocketDialog;
@@ -10,6 +11,7 @@ use App\Module\AiEmployee\EmployeeReply;
 use App\Module\AiTask\TaskWork;
 use App\Module\Base;
 use App\Module\Doo;
+use App\Module\WebhookUrlGuard;
 use Carbon\Carbon;
 use Exception;
 use DB;
@@ -328,19 +330,31 @@ class BotReceiveMsgTask extends AbstractTask
                  */
                 case '/webhook':
                     $botId = $isManager ? $array[1] : $botUser->userid;
-                    $webhookUrl = $isManager ? $array[2] : $array[1];
+                    $webhookUrl = trim((string) ($isManager ? $array[2] : $array[1]));
                     $data = $this->getBotInfo($botId, $msg->userid);
                     if (strlen($webhookUrl) > 255) {
                         $content = "webhook地址最长仅支持255个字符。";
                     } elseif ($data) {
                         $userBot = UserBot::whereBotId($botId)->whereUserid($msg->userid)->first();
                         if ($userBot) {
-                            $userBot->webhook_url = $webhookUrl ?: "";
-                            $userBot->webhook_num = 0;
-                            $userBot->save();
+                            try {
+                                if ($webhookUrl !== '') {
+                                    $webhookCheck = WebhookUrlGuard::validate($webhookUrl);
+                                    if (Base::isError($webhookCheck)) {
+                                        $content = $webhookCheck['msg'];
+                                        break;
+                                    }
+                                }
+                                $userBot->webhook_url = $webhookUrl;
+                                $userBot->webhook_num = 0;
+                                $userBot->save();
+                            } catch (ApiException $e) {
+                                $content = $e->getMessage();
+                                break;
+                            }
                         }
-                        $data->webhook_url = $userBot->webhook_url ?: '-';
-                        $data->webhook_num = $userBot->webhook_num;   // 这两个参数只是作为输出，所以不保存
+                        $data->webhook_url = $userBot ? ($userBot->webhook_url ?: '-') : '-';
+                        $data->webhook_num = $userBot ? $userBot->webhook_num : 0;   // 这两个参数只是作为输出，所以不保存
                     } else {
                         $content = "机器人不存在。";
                     }
@@ -439,7 +453,8 @@ class BotReceiveMsgTask extends AbstractTask
                 return;
             }
             $userBot = UserBot::whereBotId($botUser->userid)->first();
-            if (!$userBot || !$userBot->shouldDispatchWebhook(UserBot::WEBHOOK_EVENT_MESSAGE)) {
+            $webhookTarget = $userBot?->prepareWebhookDispatch(UserBot::WEBHOOK_EVENT_MESSAGE);
+            if (!$webhookTarget) {
                 return;
             }
         } catch (\Exception $e) {
@@ -480,7 +495,7 @@ class BotReceiveMsgTask extends AbstractTask
             ];
         }
 
-        $result = $userBot->dispatchWebhook(UserBot::WEBHOOK_EVENT_MESSAGE, $data);
+        $result = $userBot->dispatchWebhook(UserBot::WEBHOOK_EVENT_MESSAGE, $data, 30, null, $webhookTarget);
 
         if ($result && isset($result['data'])) {
             $responseData = Base::json2array($result['data']);

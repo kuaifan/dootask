@@ -10,16 +10,27 @@ class Doo
 {
     private const DOO_INSTANCE = 'doo_instance';
     private const DOO_LANGUAGE = 'doo_language';
+    private const DOO_TOKEN = 'doo_token';
 
     /**
-     * 加载Doo实例
-     * - 如果已经存在，则直接返回
-     * - 否则，创建一个新的FFI实例，并初始化
+     * 加载Doo实例与当前请求Token上下文
+     * - 沿用首次加载语义；若 RequestContext::clean() 后重新调用，则会重新加载新 Token 与实例
      * @param $token
      * @param $language
      * @return DooSo
      */
     public static function load($token = null, $language = null): DooSo
+    {
+        self::loadTokenContext($token);
+        return self::loadSo($language);
+    }
+
+    /**
+     * 加载并缓存 doo.so FFI 实例（仅用于 License / userCreate / translate / md5s / macs / dooSN / dooVersion）
+     * @param mixed $language
+     * @return DooSo
+     */
+    private static function loadSo($language = null): DooSo
     {
         if (RequestContext::has(self::DOO_INSTANCE)) {
             return RequestContext::get(self::DOO_INSTANCE);
@@ -27,10 +38,9 @@ class Doo
 
         $request = request();
         if ($request && method_exists($request, 'header')) {
-            $token = $token ?: Base::token();
             $language = $language ?: Base::headerOrInput('language');
         }
-        $instance = new DooSo($token, $language);
+        $instance = new DooSo($language);
 
         RequestContext::set(self::DOO_INSTANCE, $instance);
         RequestContext::set(self::DOO_LANGUAGE, $language);
@@ -39,12 +49,53 @@ class Doo
     }
 
     /**
+     * 加载并缓存当前请求的 Token 上下文（PHP 侧 XChaCha20-Poly1305 解码，不与 doo.so 耦合）
+     * @param mixed $token
+     * @return array{userid: int, email: string, encrypt: string, expired_at: ?string, token: string}
+     */
+    private static function loadTokenContext(mixed $token = null): array
+    {
+        if (RequestContext::has(self::DOO_TOKEN)) {
+            return RequestContext::get(self::DOO_TOKEN);
+        }
+
+        if ($token === null || $token === '') {
+            $request = request();
+            if ($request && method_exists($request, 'header')) {
+                $token = Base::token();
+            }
+        }
+
+        $decoded = is_string($token) && $token !== '' ? AuthToken::decode($token) : null;
+        if ($decoded !== null) {
+            $context = [
+                'userid' => $decoded['userid'],
+                'email' => $decoded['email'],
+                'encrypt' => $decoded['encrypt'],
+                'expired_at' => $decoded['expired_at'],
+                'token' => $token,
+            ];
+        } else {
+            $context = [
+                'userid' => 0,
+                'email' => '',
+                'encrypt' => '',
+                'expired_at' => null,
+                'token' => '',
+            ];
+        }
+
+        RequestContext::set(self::DOO_TOKEN, $context);
+        return $context;
+    }
+
+    /**
      * License
      * @return array
      */
     public static function license(): array
     {
-        return self::load()->license();
+        return self::loadSo()->license();
     }
 
     /**
@@ -78,7 +129,7 @@ class Doo
      */
     public static function licenseSave($license): void
     {
-        self::load()->licenseSave($license);
+        self::loadSo()->licenseSave($license);
     }
 
     /**
@@ -88,7 +139,7 @@ class Doo
      */
     public static function licenseDecode($license): array
     {
-        return self::load()->licenseDecode($license);
+        return self::loadSo()->licenseDecode($license);
     }
 
     /**
@@ -120,7 +171,7 @@ class Doo
      */
     public static function userId(): int
     {
-        return self::load()->userId();
+        return self::loadTokenContext()['userid'];
     }
 
     /**
@@ -129,7 +180,7 @@ class Doo
      */
     public static function userExpired(): bool
     {
-        return self::load()->userExpired();
+        return AuthToken::isExpired(self::loadTokenContext()['expired_at']);
     }
 
     /**
@@ -138,7 +189,7 @@ class Doo
      */
     public static function userExpiredAt(): ?string
     {
-        return self::load()->userExpiredAt();
+        return self::loadTokenContext()['expired_at'];
     }
 
     /**
@@ -147,7 +198,7 @@ class Doo
      */
     public static function userEmail(): string
     {
-        return self::load()->userEmail();
+        return self::loadTokenContext()['email'];
     }
 
     /**
@@ -156,7 +207,7 @@ class Doo
      */
     public static function userEncrypt(): string
     {
-        return self::load()->userEncrypt();
+        return self::loadTokenContext()['encrypt'];
     }
 
     /**
@@ -165,7 +216,7 @@ class Doo
      */
     public static function userToken(): string
     {
-        return self::load()->userToken();
+        return self::loadTokenContext()['token'];
     }
 
     /**
@@ -176,7 +227,7 @@ class Doo
      */
     public static function userCreate($email, $password): User|null
     {
-        return self::load()->userCreate($email, $password);
+        return self::loadSo()->userCreate($email, $password);
     }
 
     /**
@@ -189,7 +240,7 @@ class Doo
      */
     public static function tokenEncode($userid, $email, $encrypt, int $days = 15): string
     {
-        return self::load()->tokenEncode($userid, $email, $encrypt, $days);
+        return AuthToken::encode((int)$userid, (string)$email, (string)$encrypt, $days);
     }
 
     /**
@@ -199,7 +250,7 @@ class Doo
      */
     public static function tokenDecode($token): array
     {
-        return self::load()->tokenDecode($token);
+        return AuthToken::decode($token) ?? [];
     }
 
     /**
@@ -213,7 +264,7 @@ class Doo
         if (empty($lang)) {
             $lang = RequestContext::get(self::DOO_LANGUAGE);
         }
-        return self::load()->translate($text, $lang);
+        return self::loadSo()->translate($text, $lang);
     }
 
     /**
@@ -271,7 +322,7 @@ class Doo
      */
     public static function md5s($text, string $password = ""): string
     {
-        return self::load()->md5s($text, $password);
+        return self::loadSo()->md5s($text, $password);
     }
 
     /**
@@ -280,7 +331,7 @@ class Doo
      */
     public static function macs(): array
     {
-        return self::load()->macs();
+        return self::loadSo()->macs();
     }
 
     /**
@@ -289,7 +340,7 @@ class Doo
      */
     public static function dooSN(): string
     {
-        return self::load()->dooSN();
+        return self::loadSo()->dooSN();
     }
 
     /**
@@ -298,6 +349,6 @@ class Doo
      */
     public static function dooVersion(): string
     {
-        return self::load()->dooVersion();
+        return self::loadSo()->dooVersion();
     }
 }

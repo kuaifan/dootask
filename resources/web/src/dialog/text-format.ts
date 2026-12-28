@@ -8,6 +8,7 @@
  */
 import {apiUrl} from '@/platform/url'
 import {fitImage} from '@/media/fit-image'
+import {isSafeUrl, sanitizeHtml} from '@/utils/sanitize'
 import {FAILED_IMAGE_SRC, isImageFailed} from './image-failed'
 
 const IMAGE_SIZE = 220
@@ -23,13 +24,14 @@ export function formatTextMessage(text: string, userId: number): string {
     let html = text.trim()
         .replace(/(\n\x20*){3,}/g, '\n\n')
         .replaceAll('&nbsp;', ' ')
-        .replaceAll('<p></p>', '<p><br/></p>')
+        .replaceAll('<p></p>', '<p><br></p>')
         .replaceAll('{{RemoteURL}}', remote)
         .replaceAll(`<span class="mention user" data-id="${userId}">`, `<span class="mention me" data-id="${userId}">`)
     if (/https?:\/\//.test(html)) {
         html = linkify(html)
     }
-    return html.replace(/<img\s+[^>]*?>/g, tag => sizeImage(tag, remote))
+    html = html.replace(/<img\s+[^>]*?>/gi, tag => sizeImage(tag, remote))
+    return sanitizeHtml(html)
 }
 
 /** 标签外、且不在 <a> 里的地址变成链接 */
@@ -44,7 +46,7 @@ function linkify(html: string): string {
             }
             return part
         }
-        return inLink ? part : part.replace(LINK, '$1<a href="$2" target="_blank">$2</a>')
+        return inLink ? part : part.replace(LINK, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>')
     }).join('')
 }
 
@@ -54,9 +56,12 @@ function attr(tag: string, name: string): string | null {
 
 function sizeImage(tag: string, remote: string): string {
     const src = attr(tag, 'src')
+    if (!src || !isSafeUrl(src, {allowDataImage: true})) {
+        return tag
+    }
     const width = Number(attr(tag, 'width')) || 0
     const height = Number(attr(tag, 'height')) || 0
-    if (!src || !width || !height) {
+    if (!width || !height) {
         return `<div class="no-size-image">${tag}</div>`
     }
     const size = fitImage(src, width, height, {max: tag.includes('emoticon') ? EMOTICON_SIZE : IMAGE_SIZE, remote})

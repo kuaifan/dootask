@@ -421,20 +421,6 @@ class ManticoreFile
      */
     private static function extractFileContentFromPath(string $pathOrUrl): string|array
     {
-        // 从 URL 中提取相对路径
-        if (str_starts_with($pathOrUrl, 'http://') || str_starts_with($pathOrUrl, 'https://')) {
-            $parsed = parse_url($pathOrUrl);
-            $pathOrUrl = ltrim($parsed['path'] ?? '', '/');
-        }
-        if (preg_match('/^.*?(uploads\/.*)$/', $pathOrUrl, $matches)) {
-            $pathOrUrl = $matches[1];
-        }
-
-        // 安全检查：只允许 uploads 目录
-        if (!str_starts_with($pathOrUrl, 'uploads/')) {
-            return ['error' => '不支持的文件路径'];
-        }
-
         return self::extractFromPath($pathOrUrl);
     }
 
@@ -466,16 +452,20 @@ class ManticoreFile
 
             // 2.2 通过路径提取（思维导图与流程图走结构化纯文本提取）
             $filePath = $contentData['url'] ?? null;
-            if ($filePath && str_starts_with($filePath, 'uploads/')) {
+            if (is_string($filePath) && $filePath !== '') {
+                $resolved = self::resolveSafeUploadPath($filePath);
+                if (!isset($resolved['path'])) {
+                    return '';
+                }
                 if ($file->type === 'mind') {
-                    $raw = @file_get_contents(public_path($filePath));
+                    $raw = @file_get_contents($resolved['path']);
                     return is_string($raw) ? MindAdapter::extractPlainText($raw) : '';
                 }
                 if ($file->type === 'drawio') {
-                    $raw = @file_get_contents(public_path($filePath));
+                    $raw = @file_get_contents($resolved['path']);
                     return is_string($raw) ? DrawioAdapter::extractPlainText($raw) : '';
                 }
-                $result = self::extractFromPath($filePath);
+                $result = self::extractFromResolvedPath($resolved['path']);
                 if (is_string($result)) {
                     return $result;
                 }
@@ -486,16 +476,93 @@ class ManticoreFile
     }
 
     /**
+     * 规范化并校验 uploads 相对路径，返回位于 public/uploads 内的真实绝对路径。
+     * 拒绝空字节、目录穿越（. / ..）、非普通文件以及指向 uploads 目录外的符号链接。
+     *
+     * @param string $pathOrUrl 相对路径或 URL
+     * @return array{path: string}|array{error: string}
+     */
+    private static function resolveSafeUploadPath(string $pathOrUrl): array
+    {
+        $trimmed = trim($pathOrUrl);
+        if ($trimmed === '' || str_contains($trimmed, "\0")) {
+            return ['error' => '不支持的文件路径'];
+        }
+
+        if (str_starts_with($trimmed, 'http://') || str_starts_with($trimmed, 'https://')) {
+            $parsed = parse_url($trimmed, PHP_URL_PATH);
+            $trimmed = is_string($parsed) ? $parsed : '';
+        }
+
+        $decoded = rawurldecode($trimmed);
+        if (str_contains($decoded, "\0")) {
+            return ['error' => '不支持的文件路径'];
+        }
+
+        $rawNormalized = str_replace('\\', '/', $trimmed);
+        foreach (explode('/', $rawNormalized) as $segment) {
+            if ($segment === '..') {
+                return ['error' => '不支持的文件路径'];
+            }
+        }
+
+        $normalized = str_replace('\\', '/', $decoded);
+        foreach (explode('/', $normalized) as $segment) {
+            if ($segment === '..') {
+                return ['error' => '不支持的文件路径'];
+            }
+        }
+
+        if (!preg_match('/^.*?(uploads\/.+)$/', $normalized, $matches)) {
+            return ['error' => '不支持的文件路径'];
+        }
+        $relative = $matches[1];
+
+        foreach (explode('/', $relative) as $segment) {
+            if ($segment === '.' || $segment === '..') {
+                return ['error' => '不支持的文件路径'];
+            }
+        }
+
+        $uploadsRoot = realpath(public_path('uploads'));
+        if ($uploadsRoot === false || !is_dir($uploadsRoot)) {
+            return ['error' => '文件不存在'];
+        }
+
+        $candidate = public_path($relative);
+        if (!file_exists($candidate)) {
+            return ['error' => '文件不存在'];
+        }
+
+        $fullPath = realpath($candidate);
+        $prefix = rtrim($uploadsRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        if ($fullPath === false || !str_starts_with($fullPath, $prefix) || !is_file($fullPath)) {
+            return ['error' => '不支持的文件路径'];
+        }
+
+        return ['path' => $fullPath];
+    }
+
+    /**
      * 从文件路径提取内容（核心方法）
      * @return string|array 内容字符串，或错误数组
      */
     private static function extractFromPath(string $relativePath): string|array
     {
-        $fullPath = public_path($relativePath);
-        if (!file_exists($fullPath)) {
-            return ['error' => '文件不存在'];
+        $resolved = self::resolveSafeUploadPath($relativePath);
+        if (!isset($resolved['path'])) {
+            return $resolved;
         }
 
+        return self::extractFromResolvedPath($resolved['path']);
+    }
+
+    /**
+     * 从已通过目录边界校验的真实绝对路径提取文本
+     * @return string|array 内容字符串，或错误数组
+     */
+    private static function extractFromResolvedPath(string $fullPath): string|array
+    {
         $ext = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
         $maxFileSize = self::getMaxFileSizeByExt($ext);
 

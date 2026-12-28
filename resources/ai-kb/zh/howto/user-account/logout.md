@@ -18,8 +18,9 @@ prerequisites: []
 negative:
   - 退出登录只清除当前设备的 token / 设备记录，不影响其它设备
   - 退出登录不是注销账号；账号还在，下次还能登录（注销见 [[user-account.delete.howto]]）
+  - 退出登录后当前设备的 HTTP 凭证失效，且无法使用旧凭证新建或重连 WebSocket 实时通道
   - 退出后未发送/草稿消息不会保留
-last_verified: v1.7.90
+last_verified: v1.13.0
 ---
 
 # 退出登录
@@ -36,7 +37,7 @@ last_verified: v1.7.90
 
 ## 退出后做了什么
 - 当前设备的 `UserDevice` 记录被删除（device hash 失效）
-- 当前 token 不再可用；继续用旧 token 调接口会返回 401
+- 当前 token 不再可用；继续用旧 token 调接口会返回 401，也无法用旧凭证新建或重连 WebSocket 实时通道
 - 其它设备的登录不受影响（要全设备登出请用 [[user-account.device.howto]] 逐个登出）
 
 ## 切换账号

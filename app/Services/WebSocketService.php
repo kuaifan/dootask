@@ -5,9 +5,10 @@ namespace App\Services;
 @error_reporting(E_ALL & ~E_NOTICE & ~E_WARNING);
 
 use App\Models\User;
+use App\Models\UserDevice;
 use App\Models\WebSocket;
+use App\Module\AuthToken;
 use App\Module\Base;
-use App\Module\Doo;
 use App\Module\E2E;
 use App\Module\Table\OnlineData;
 use App\Tasks\PushTask;
@@ -41,21 +42,19 @@ class WebSocketService implements WebSocketHandlerInterface
     {
         $fd = $request->fd;
         $get = Base::newTrim($request->get);
+        $action = is_array($get) ? ($get['action'] ?? '') : '';
         E2E::unbindWs($fd);
-        switch ($get['action']) {
+        switch ($action) {
             /**
              * 网页访问
              */
             case 'web':
                 {
-                    Doo::load($get['token'], $get['language']);
-                    //
-                    $count = 0;
-                    $userid = Doo::userId();
-                    if ($userid > 0 && !Doo::userExpired()) {
-                        $count = User::whereUserid($userid)->whereEmail(Doo::userEmail())->whereEncrypt(Doo::userEncrypt())->count();
-                    }
-                    if ($count) {
+                    $userid = $this->authenticateWebToken(
+                        (string)($get['token'] ?? ''),
+                        (string)($get['language'] ?? '')
+                    );
+                    if ($userid > 0) {
                         // 用户正常
                         $server->push($fd, Base::array2json([
                             'type' => 'open',
@@ -64,7 +63,7 @@ class WebSocketService implements WebSocketHandlerInterface
                                 'ud' => $userid,
                             ],
                         ]));
-                        $this->userOn($fd, $userid, $get['platform']);
+                        $this->userOn($fd, $userid, $get['platform'] ?? 'web');
                     } else {
                         // 用户不存在
                         $server->push($fd, Base::array2json([
@@ -81,6 +80,35 @@ class WebSocketService implements WebSocketHandlerInterface
             default:
                 break;
         }
+    }
+
+    /**
+     * 校验 web 通道连接 token（纯局部变量校验，不读写 Doo / RequestContext，避免 Swoole 并发协程串扰）
+     * @param string $token
+     * @param string $language
+     * @return int 校验通过返回 userid，失败返回 0
+     */
+    protected function authenticateWebToken(string $token, string $language = ''): int
+    {
+        if ($token === '') {
+            return 0;
+        }
+        $decoded = AuthToken::decode($token);
+        if ($decoded === null) {
+            return 0;
+        }
+        $userid = $decoded['userid'];
+        if ($userid <= 0 || AuthToken::isExpired($decoded['expired_at'])) {
+            return 0;
+        }
+        if (UserDevice::checkToken($token, $userid, $decoded['expired_at']) === null) {
+            return 0;
+        }
+        $exists = User::whereUserid($userid)
+            ->whereEmail($decoded['email'])
+            ->whereEncrypt($decoded['encrypt'])
+            ->exists();
+        return $exists ? $userid : 0;
     }
 
     /**

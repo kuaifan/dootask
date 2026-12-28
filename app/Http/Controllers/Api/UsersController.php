@@ -44,6 +44,7 @@ use App\Module\AgoraIO\AgoraTokenGenerator;
 use Swoole\Coroutine;
 use App\Module\UserImport;
 use App\Module\UserImportTemplate;
+use App\Module\WebhookUrlGuard;
 use Maatwebsite\Excel\Facades\Excel;
 
 /**
@@ -210,7 +211,7 @@ class UsersController extends AbstractController
             return Base::retSuccess("扫码成功");
         }
         //
-        $userid = intval(Cache::get($key));
+        $userid = intval(Cache::pull($key));
         if ($userid > 0 && $user = User::whereUserid($userid)->first()) {
             $array = [
                 'login_num' => $user->login_num + 1,
@@ -1317,7 +1318,12 @@ class UsersController extends AbstractController
                     $userInfo->updateInstance($upArray);
                     $userInfo->save();
                 }
-                LdapUser::userUpdate($userInfo->email, $upLdap);
+                if (!empty($upLdap)) {
+                    $ldapEmail = (string)$userInfo->email;
+                    DB::afterCommit(static function () use ($ldapEmail, $upLdap) {
+                        LdapUser::userUpdate($ldapEmail, $upLdap);
+                    });
+                }
                 if ($targetDepartmentIds !== null) {
                     $diff = UserDepartmentMember::setUserDepartments((int)$userInfo->userid, $targetDepartmentIds);
                     $exitIds = $diff['exited'];
@@ -1350,9 +1356,11 @@ class UsersController extends AbstractController
                         'new_userid' => $transferUser->userid,
                     ]);
                     $userTransfer->save();
-                    go(function () use ($userTransfer) {
-                        Coroutine::sleep(0.1);
-                        $userTransfer->start();
+                    DB::afterCommit(static function () use ($userTransfer) {
+                        go(function () use ($userTransfer) {
+                            Coroutine::sleep(0.1);
+                            $userTransfer->start();
+                        });
                     });
                 } elseif ($type === 'cleardisable') {
                     // 取消离职重新加入全员群组
@@ -2679,6 +2687,19 @@ class UsersController extends AbstractController
         $botId = intval(Request::input('id'));
         $session = intval(Request::input('session'));
         if (empty($botId)) {
+            $rawWebhookUrl = Request::input('webhook_url');
+            if ($rawWebhookUrl !== null) {
+                $webhookUrl = trim((string) $rawWebhookUrl);
+                if ($webhookUrl !== '') {
+                    if (strlen($webhookUrl) > 255) {
+                        return Base::retError('webhook地址最长仅支持255个字符。');
+                    }
+                    $webhookCheck = WebhookUrlGuard::validate($webhookUrl);
+                    if (Base::isError($webhookCheck)) {
+                        return Base::retError($webhookCheck['msg']);
+                    }
+                }
+            }
             $res = UserBot::newBot($user->userid, trim(Request::input('name')), (bool)$session);
             if (Base::isError($res)) {
                 return $res;
@@ -2723,7 +2744,17 @@ class UsersController extends AbstractController
             $upBot['clear_day'] = min(max(intval($data['clear_day']), 1), 999);
         }
         if (Arr::exists($data, 'webhook_url')) {
-            $upBot['webhook_url'] = trim($data['webhook_url']);
+            $webhookUrl = trim((string) $data['webhook_url']);
+            if ($webhookUrl !== '') {
+                if (strlen($webhookUrl) > 255) {
+                    return Base::retError('webhook地址最长仅支持255个字符。');
+                }
+                $webhookCheck = WebhookUrlGuard::validate($webhookUrl);
+                if (Base::isError($webhookCheck)) {
+                    return Base::retError($webhookCheck['msg']);
+                }
+            }
+            $upBot['webhook_url'] = $webhookUrl;
         }
         if (Arr::exists($data, 'webhook_events')) {
             $upBot['webhook_events'] = UserBot::normalizeWebhookEvents($data['webhook_events'], false);

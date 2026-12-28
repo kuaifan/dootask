@@ -5,7 +5,6 @@ namespace App\Module\Interface;
 use App\Exceptions\ApiException;
 use App\Module\Base;
 use App\Models\User;
-use Carbon\Carbon;
 use DB;
 use FFI;
 use FFI\CData;
@@ -16,47 +15,22 @@ class DooSo
 {
     private mixed $so;
 
-    public function __construct($token = null, $language = null)
+    public function __construct($language = null)
     {
         $this->so = FFI::cdef(<<<EOF
                 void initialize(char* work, char* token, char* lang);
                 char* license();
                 char* licenseDecode(char* license);
                 char* licenseSave(char* license);
-                int userId();
-                char* userExpiredAt();
-                char* userEmail();
-                char* userEncrypt();
-                char* userToken();
                 char* userCreate(char* email, char* password);
-                char* tokenEncode(int userid, char* email, char* encrypt, int days);
-                char* tokenDecode(char* val);
                 char* translate(char* val, char* val);
                 char* md5s(char* text, char* password);
                 char* macs();
                 char* dooSN();
                 char* version();
             EOF, "/usr/lib/doo/doo.so");
-        $this->so->initialize("/var/www", self::validToken($token), $language);
+        $this->so->initialize("/var/www", null, $language);
         return $this->so;
-    }
-
-    /**
-     * 令牌格式不对时返回 null（当作未登录）
-     * - doo.so 解码令牌时，base64url 解出的长度不是 8 的倍数会 panic，整个 worker 进程随之退出；任何人带个非法令牌就能打崩，所以调用前先校验
-     * @param mixed $token
-     * @return string|null
-     */
-    private static function validToken(mixed $token): ?string
-    {
-        if (!is_string($token) || !preg_match('/^[A-Za-z0-9_-]+$/', $token)) {
-            return null;
-        }
-        $bytes = base64_decode(strtr($token, '-_', '+/'), true);
-        if ($bytes === false || $bytes === '' || strlen($bytes) % 8 !== 0) {
-            return null;
-        }
-        return $token;
     }
 
     /**
@@ -143,62 +117,6 @@ class DooSo
     }
 
     /**
-     * 当前会员ID（来自请求的token）
-     * @return int
-     */
-    public function userId(): int
-    {
-        return intval($this->so->userId());
-    }
-
-    /**
-     * token是否过期（来自请求的token）
-     * @return bool
-     */
-    public function userExpired(): bool
-    {
-        $expiredAt = $this->userExpiredAt();
-        return $expiredAt && Carbon::parse($expiredAt)->isBefore(Carbon::now());
-    }
-
-    /**
-     * token过期时间（来自请求的token）
-     * @return string|null
-     */
-    public function userExpiredAt(): ?string
-    {
-        $expiredAt = self::string($this->so->userExpiredAt());
-        return $expiredAt === 'forever' ? null : $expiredAt;
-    }
-
-    /**
-     * 当前会员邮箱地址（来自请求的token）
-     * @return string
-     */
-    public function userEmail(): string
-    {
-        return self::string($this->so->userEmail());
-    }
-
-    /**
-     * 当前会员Encrypt（来自请求的token）
-     * @return string
-     */
-    public function userEncrypt(): string
-    {
-        return self::string($this->so->userEncrypt());
-    }
-
-    /**
-     * 当前会员token（来自请求的token）
-     * @return string
-     */
-    public function userToken(): string
-    {
-        return self::string($this->so->userToken());
-    }
-
-    /**
      * 创建帐号
      * @param $email
      * @param $password
@@ -223,33 +141,6 @@ class DooSo
             throw new ApiException('注册失败');
         }
         return $user;
-    }
-
-    /**
-     * 生成token（编码token）
-     * @param $userid
-     * @param $email
-     * @param $encrypt
-     * @param int $days 有效时间（天）
-     * @return string
-     */
-    public function tokenEncode($userid, $email, $encrypt, int $days = 15): string
-    {
-        return self::string($this->so->tokenEncode($userid, $email, $encrypt, $days));
-    }
-
-    /**
-     * 解码token
-     * @param $token
-     * @return array
-     */
-    public function tokenDecode($token): array
-    {
-        $token = self::validToken($token);
-        $array = $token === null ? [] : Base::json2array(self::string($this->so->tokenDecode($token)));
-        $expiredAt = $array['expired_at'] ?? null;
-        $array['expired_at'] = $expiredAt === 'forever' ? null : $expiredAt;
-        return $array;
     }
 
     /**

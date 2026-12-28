@@ -31,7 +31,8 @@ class Ihttp
         ], 'before_' . $url);
         if (function_exists('curl_init') && function_exists('curl_exec')) {
             $ch = curl_init();
-            curl_setopt($ch, CURLOPT_URL, $urlset['scheme']. '://' .$urlset['host'].($urlset['port'] == '80' ? '' : ':'.$urlset['port']).$urlset['path'].$urlset['query']);
+            $defaultPort = $urlset['scheme'] == 'https' ? '443' : '80';
+            curl_setopt($ch, CURLOPT_URL, $urlset['scheme']. '://' .$urlset['host'].($urlset['port'] == $defaultPort ? '' : ':'.$urlset['port']).$urlset['path'].$urlset['query']);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
             curl_setopt($ch, CURLOPT_HEADER, 1);
             if($post) {
@@ -56,27 +57,13 @@ class Ihttp
             }
             curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, $timeout);
             curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-            curl_setopt($ch, CURLOPT_SSLVERSION, 1);
-            if (defined('CURL_SSLVERSION_TLSv1')) {
-                curl_setopt($ch, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1);
-            }
             curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 6.1; WOW64; rv:9.0.1) Gecko/20100101 Firefox/9.0.1');
-            if (!empty($extra) && is_array($extra)) {
-                $headers = array();
-                foreach ($extra as $opt => $value) {
-                    if (Base::strExists($opt, 'CURLOPT_')) {
-                        curl_setopt($ch, constant($opt), $value);
-                    } elseif (is_numeric($opt)) {
-                        curl_setopt($ch, $opt, $value);
-                    } else {
-                        $headers[] = "{$opt}: {$value}";
-                    }
-                }
-                if(!empty($headers)) {
-                    curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-                }
+            $built = self::buildCurlOptions(is_array($extra) ? $extra : []);
+            foreach ($built['curl_opts'] as $opt => $value) {
+                curl_setopt($ch, $opt, $value);
+            }
+            if (!empty($built['headers'])) {
+                curl_setopt($ch, CURLOPT_HTTPHEADER, $built['headers']);
             }
             $data = curl_exec($ch);
             //$status = curl_getinfo($ch);
@@ -167,12 +154,52 @@ class Ihttp
         }
     }
 
+    /**
+     * 构建出站 cURL 的 TLS 安全选项与附加选项（支持全局配置及 $extra 逐调用覆写）
+     *
+     * @param array $extra
+     * @return array{curl_opts: array<int, mixed>, headers: array<int, string>}
+     */
+    public static function buildCurlOptions(array $extra = []): array
+    {
+        $sslVerify = filter_var(config('dootask.http_ssl_verify', true), FILTER_VALIDATE_BOOLEAN);
+        $curlOpts = [
+            CURLOPT_SSL_VERIFYPEER => $sslVerify,
+            CURLOPT_SSL_VERIFYHOST => $sslVerify ? 2 : 0,
+        ];
+
+        $caBundle = trim((string) config('dootask.http_ca_bundle', ''));
+        if ($caBundle !== '' && is_file($caBundle) && is_readable($caBundle)) {
+            $curlOpts[CURLOPT_CAINFO] = $caBundle;
+        }
+
+        $headers = [];
+        foreach ($extra as $opt => $value) {
+            if (is_string($opt) && str_starts_with($opt, 'CURLOPT_')) {
+                if (defined($opt)) {
+                    $curlOpts[constant($opt)] = $value;
+                }
+                continue;
+            }
+            if (is_int($opt) || (is_string($opt) && is_numeric($opt))) {
+                $curlOpts[(int) $opt] = $value;
+            } else {
+                $headers[] = "{$opt}: {$value}";
+            }
+        }
+
+        return [
+            'curl_opts' => $curlOpts,
+            'headers' => $headers,
+        ];
+    }
+
     public static function ihttp_get($url) {
         return self::ihttp_request($url);
     }
 
-    public static function ihttp_post($url, $data, $timeout = 60) {
-        $headers = array('Content-Type' => 'application/x-www-form-urlencoded');
+    public static function ihttp_post($url, $data, $timeout = 60, $extra = []) {
+        $headers = array_merge(['Content-Type' => 'application/x-www-form-urlencoded'], is_array($extra) ? $extra : []);
         return self::ihttp_request($url, $data, $headers, $timeout);
     }
 

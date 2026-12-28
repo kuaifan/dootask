@@ -7,6 +7,8 @@ use Carbon\Carbon;
 use App\Module\Base;
 use App\Module\Doo;
 use App\Module\Image;
+use App\Module\MsgTool;
+use App\Module\RemoteImageFetcher;
 use App\Tasks\PushTask;
 use App\Models\ProjectTaskRelation;
 use App\Exceptions\ApiException;
@@ -541,6 +543,19 @@ class WebSocketDialogMsg extends AbstractModel
     private static function collectTargetDialogs($userids, $dialogids, $user)
     {
         $dialogs = [];
+        if ($dialogids) {
+            if (!is_array($dialogids)) {
+                $dialogids = [$dialogids];
+            }
+            foreach ($dialogids as $dialogid) {
+                $dialogid = intval($dialogid);
+                if (isset($dialogs[$dialogid])) {
+                    continue;
+                }
+                $dialog = WebSocketDialog::checkDialog($dialogid);
+                $dialogs[$dialog->id] = $dialog;
+            }
+        }
         if ($userids) {
             if (!is_array($userids)) {
                 $userids = [$userids];
@@ -550,21 +565,7 @@ class WebSocketDialogMsg extends AbstractModel
                     continue;
                 }
                 $dialog = WebSocketDialog::checkUserDialog($user, $userid);
-                if ($dialog) {
-                    $dialogs[$dialog->id] = $dialog;
-                }
-            }
-        }
-        if ($dialogids) {
-            if (!is_array($dialogids)) {
-                $dialogids = [$dialogids];
-            }
-            foreach ($dialogids as $dialogid) {
-                if (isset($dialogs[$dialogid])) {
-                    continue;
-                }
-                $dialog = WebSocketDialog::find($dialogid);
-                if ($dialog) {
+                if ($dialog && !isset($dialogs[$dialog->id])) {
                     $dialogs[$dialog->id] = $dialog;
                 }
             }
@@ -583,11 +584,12 @@ class WebSocketDialogMsg extends AbstractModel
             if (in_array($this->type, self::$unforwardableTypes)) {
                 throw new ApiException('此类型消息不支持转发');
             }
+            $safeLeaveMessage = MsgTool::formatLeaveMessage($leaveMessage);
             $msgData = Base::json2array($this->getRawOriginal('msg'));
-            $forwardData = is_array($msgData['forward_data']) ? $msgData['forward_data'] : [];
-            $forwardId = $forwardData['id'] ?: $this->id;
-            $forwardUserid = $forwardData['userid'] ?: $this->userid;
-            if ($forwardData['show'] === 0) {
+            $forwardData = is_array($msgData['forward_data'] ?? null) ? $msgData['forward_data'] : [];
+            $forwardId = ($forwardData['id'] ?? 0) ?: $this->id;
+            $forwardUserid = ($forwardData['userid'] ?? 0) ?: $this->userid;
+            if (($forwardData['show'] ?? null) === 0) {
                 // 如果上一条消息不显示原发送者信息，则转发的消息原始数据为当前消息
                 $forwardId = $this->id;
                 $forwardUserid = $this->userid;
@@ -598,7 +600,7 @@ class WebSocketDialogMsg extends AbstractModel
                 'parent_id' => $this->id,           // 转发的消息ID
                 'parent_userid' => $this->userid,   // 转发的消息会员ID
                 'show' => $showSource,              // 是否显示原发送者信息
-                'leave' => $leaveMessage ? 1 : 0,   // 是否留言（用于判断是否发给AI）
+                'leave' => $safeLeaveMessage !== '' ? 1 : 0,   // 是否留言（用于判断是否发给AI）
             ];
             $msgs = [];
             $dialogs = self::collectTargetDialogs($userids, $dialogids, $user);
@@ -607,9 +609,9 @@ class WebSocketDialogMsg extends AbstractModel
                 if (Base::isSuccess($res)) {
                     $msgs[] = $res['data'];
                 }
-                if ($leaveMessage) {
-                    $action = $dialog->isAiDialog() ? "reply-{$res['data']['id']}" : null;
-                    $res = self::sendMsg($action, $dialog->id, 'text', ['text' => $leaveMessage], $user->userid);
+                if ($safeLeaveMessage !== '') {
+                    $action = ($dialog->isAiDialog() && !empty($res['data']['id'])) ? "reply-{$res['data']['id']}" : null;
+                    $res = self::sendMsg($action, $dialog->id, 'text', ['text' => $safeLeaveMessage], $user->userid);
                     if (Base::isSuccess($res)) {
                         $msgs[] = $res['data'];
                     }
@@ -655,6 +657,7 @@ class WebSocketDialogMsg extends AbstractModel
             if ($msgs->isEmpty()) {
                 throw new ApiException('所选消息均不支持转发');
             }
+            $safeLeaveMessage = MsgTool::formatLeaveMessage($leaveMessage);
             // 收集发送者信息
             $senderIds = $msgs->pluck('userid')->unique()->values()->toArray();
             $senderNames = array_values(User::nicknameMap(array_slice($senderIds, 0, 2)));
@@ -677,7 +680,7 @@ class WebSocketDialogMsg extends AbstractModel
                 'count' => count($msgIds),
                 'forward_data' => [
                     'show' => $showSource,
-                    'leave' => $leaveMessage ? 1 : 0,
+                    'leave' => $safeLeaveMessage !== '' ? 1 : 0,
                 ],
             ];
             $dialogs = self::collectTargetDialogs($userids, $dialogids, $user);
@@ -688,8 +691,8 @@ class WebSocketDialogMsg extends AbstractModel
                 if (Base::isSuccess($res)) {
                     $result[] = $res['data'];
                 }
-                if ($leaveMessage) {
-                    $res = self::sendMsg(null, $dialog->id, 'text', ['text' => $leaveMessage], $user->userid);
+                if ($safeLeaveMessage !== '') {
+                    $res = self::sendMsg(null, $dialog->id, 'text', ['text' => $safeLeaveMessage], $user->userid);
                     if (Base::isSuccess($res)) {
                         $result[] = $res['data'];
                     }
@@ -1019,7 +1022,7 @@ class WebSocketDialogMsg extends AbstractModel
                         break;
                     }
                     $key = $this->msg['text'];
-                    if ($this->msg['type'] === 'md') {
+                    if (($this->msg['type'] ?? '') === 'md') {
                         $key = preg_replace("/:::\s*reasoning[\s\S]*?:::/", "", $key);
                         $key = Base::markdown2html($key);
                     }
@@ -1159,29 +1162,50 @@ class WebSocketDialogMsg extends AbstractModel
         return $result;
     }
 
+    /** 单条消息允许远程抓取图片的最大次数，防止塞入大量外链图片占满 Worker */
+    public const MAX_REMOTE_IMAGE_FETCH_PER_MSG = 10;
+
     /**
      * 处理文本消息内容，用于发送前
      * @param $text
      * @param $dialog_id
+     * @param callable|null $remoteFetcher 可选远程抓取回调（测试注入用）：fn(string $url): ?array
      * @return mixed|string|string[]
      */
-    public static function formatMsg($text, $dialog_id)
+    public static function formatMsg($text, $dialog_id, ?callable $remoteFetcher = null)
     {
         @ini_set("pcre.backtrack_limit", 999999999);
+        $safeDialogId = intval($dialog_id);
+        $remoteFetchCount = 0;
+        $fetchRemoteImage = static function (string $url) use (&$remoteFetchCount, $remoteFetcher): ?array {
+            if ($remoteFetchCount >= self::MAX_REMOTE_IMAGE_FETCH_PER_MSG) {
+                return null;
+            }
+            $remoteFetchCount++;
+            return $remoteFetcher !== null ? $remoteFetcher($url) : RemoteImageFetcher::fetch($url);
+        };
         // 基础处理
         $text = preg_replace("/<(\/[a-zA-Z]+)\s*>/s", "<$1>", $text);
         // 图片 [:IMAGE:className:width:height:src:alt:]
         preg_match_all("/<img\s+src=\"data:image\/(png|jpg|jpeg|webp|gif);base64,(.*?)\"(.*?)>(<\/img>)*/s", $text, $matchs);
         foreach ($matchs[2] as $key => $base64) {
-            $imagePath = "uploads/chat/" . date("Ym") . "/" . $dialog_id . "/";
+            $decoded = base64_decode($base64, true);
+            $meta = is_string($decoded) ? RemoteImageFetcher::validateImageContent($decoded) : null;
+            if ($meta === null) {
+                $text = str_replace($matchs[0][$key], "[:IMAGE:browse:90:90:images/other/imgerr.jpg::]", $text);
+                continue;
+            }
+            $imagePath = "uploads/chat/" . date("Ym") . "/" . $safeDialogId . "/";
             Base::makeDir(public_path($imagePath));
-            $imagePath .= md5s($base64) . "." . $matchs[1][$key];
-            if (Base::saveContentImage(public_path($imagePath), base64_decode($base64))) {
-                $imageSize = getimagesize(public_path($imagePath));
+            $imagePath .= md5s($base64) . "." . $meta['extension'];
+            if (Base::saveContentImage(public_path($imagePath), $decoded)) {
+                $imageSize = RemoteImageFetcher::getLocalImageDimensions($imagePath) ?? [$meta['width'], $meta['height']];
                 if ($extension = Image::thumbImage(public_path($imagePath), public_path($imagePath) . "_thumb.{*}", 320, 0, 80)) {
                     $imagePath .= "_thumb.{$extension}";
                 }
                 $text = str_replace($matchs[0][$key], "[:IMAGE:browse:{$imageSize[0]}:{$imageSize[1]}:{$imagePath}::]", $text);
+            } else {
+                $text = str_replace($matchs[0][$key], "[:IMAGE:browse:90:90:images/other/imgerr.jpg::]", $text);
             }
         }
         // 表情图片
@@ -1189,39 +1213,43 @@ class WebSocketDialogMsg extends AbstractModel
         foreach ($matchs[1] as $key => $str) {
             preg_match("/data-asset=\"(.*?)\"/", $str, $matchAsset);
             preg_match("/data-name=\"(.*?)\"/", $str, $matchName);
+            $asset = $matchAsset[1] ?? '';
             $imageSize = null;
             $imagePath = "";
             $imageName = "";
-            if ($matchAsset[1] === "emosearch") {
+            if ($asset === "emosearch") {
                 preg_match("/src=\"(.*?)\"/", $str, $matchSrc);
-                if ($matchSrc) {
-                    $srcMd5 = md5($matchSrc[1]);
-                    $imagePath = "uploads/emosearch/" . substr($srcMd5, 0, 2) . "/" . substr($srcMd5, 32 - 2) . "/";
-                    Base::makeDir(public_path($imagePath));
-                    $imagePath .= md5s($matchSrc[1]);
-                    if (file_exists(public_path($imagePath))) {
-                        $imageSize = getimagesize(public_path($imagePath));
+                if (!empty($matchSrc[1])) {
+                    $srcUrl = html_entity_decode($matchSrc[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                    $srcMd5 = md5($srcUrl);
+                    $imageDir = "uploads/emosearch/" . substr($srcMd5, 0, 2) . "/" . substr($srcMd5, 32 - 2) . "/";
+                    $basePath = $imageDir . md5s($srcUrl);
+                    $cached = RemoteImageFetcher::findCachedLocalImage($basePath);
+                    if ($cached !== null) {
+                        $imagePath = $cached['path'];
+                        $imageSize = [$cached['width'], $cached['height']];
                     } else {
-                        $image = file_get_contents($matchSrc[1]);
-                        if ($image && file_put_contents(public_path($imagePath), $image)) {
-                            $imageSize = getimagesize(public_path($imagePath));
-                            // 添加后缀
-                            if ($imageSize && !str_contains($imagePath, '.')) {
-                                preg_match("/^image\/(png|jpg|jpeg|webp|gif)$/", $imageSize['mime'], $matchMine);
-                                if ($matchMine) {
-                                    $imageNewPath = $imagePath . "." . $matchMine[1];
-                                    if (rename(public_path($imagePath), public_path($imageNewPath))) {
-                                        $imagePath = $imageNewPath;
-                                    }
-                                }
+                        $fetched = $fetchRemoteImage($srcUrl);
+                        if ($fetched !== null) {
+                            Base::makeDir(public_path($imageDir));
+                            $targetPath = $basePath . "." . $fetched['extension'];
+                            if (file_put_contents(public_path($targetPath), $fetched['content']) !== false) {
+                                $imagePath = $targetPath;
+                                $imageSize = RemoteImageFetcher::getLocalImageDimensions($targetPath) ?? [$fetched['width'], $fetched['height']];
                             }
                         }
                     }
                 }
-            } elseif (file_exists(public_path($matchAsset[1]))) {
-                $imagePath = $matchAsset[1];
-                $imageName = $matchName[1];
-                $imageSize = getimagesize(public_path($matchAsset[1]));
+            } elseif ($asset !== '') {
+                $safeAsset = RemoteImageFetcher::resolveSafeLocalImagePath($asset, true);
+                if ($safeAsset !== null) {
+                    $dims = RemoteImageFetcher::getLocalImageDimensions($safeAsset);
+                    if ($dims !== null) {
+                        $imagePath = $safeAsset;
+                        $imageName = str_replace([':', '"', "'", '<', '>'], '', $matchName[1] ?? '');
+                        $imageSize = $dims;
+                    }
+                }
             }
             if ($imageSize) {
                 $text = str_replace($matchs[0][$key], "[:IMAGE:emoticon:{$imageSize[0]}:{$imageSize[1]}:{$imagePath}:{$imageName}:]", $text);
@@ -1233,47 +1261,64 @@ class WebSocketDialogMsg extends AbstractModel
         $imageSaveLocal = Base::settingFind("system", "image_save_local");
         preg_match_all("/<img[^>]*?src=([\"'])(.*?(png|jpg|jpeg|webp|gif).*?)\\1[^>]*?>/is", $text, $matchs);
         foreach ($matchs[2] as $key => $str) {
-            $parsed = parse_url($str);
-            if (str_starts_with($parsed['path'], "/uploads/")) {
-                $relativePath = ltrim($parsed['path'], "/");
-                $relativePath = Base::thumbRestore($relativePath);
-                if (file_exists(public_path($relativePath))) {
-                    $str = "{{RemoteURL}}{$relativePath}";
-                }
-            }
+            $rawSrc = html_entity_decode($str, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $localRelativePath = RemoteImageFetcher::resolveSafeLocalImagePath($rawSrc, str_starts_with($rawSrc, '{{RemoteURL}}'));
             if ($imageSaveLocal === 'close') {
-                $imageSize = @getimagesize($str);
-                if ($imageSize === false) {
+                if ($localRelativePath !== null) {
+                    $dims = RemoteImageFetcher::getLocalImageDimensions($localRelativePath);
+                    $imageSize = $dims !== null ? $dims : ["auto", "auto"];
+                    $finalSrc = "{{RemoteURL}}{$localRelativePath}";
+                } elseif (RemoteImageFetcher::isSafeExternalOrRelativeSrc($rawSrc)) {
+                    // 安全跳过远程尺寸探测，绝不对远程 URL 或本地任意路径调用 getimagesize
                     $imageSize = ["auto", "auto"];
+                    $finalSrc = $rawSrc;
+                } else {
+                    $text = str_replace($matchs[0][$key], "[:IMAGE:browse:90:90:images/other/imgerr.jpg::]", $text);
+                    continue;
                 }
-                $imagePath = "base64-" . base64_encode($str);
+                $imagePath = "base64-" . base64_encode($finalSrc);
                 $text = str_replace($matchs[0][$key], "[:IMAGE:browse:{$imageSize[0]}:{$imageSize[1]}:{$imagePath}::]", $text);
                 continue;
             }
-            if (str_starts_with($str, "{{RemoteURL}}")) {
-                $imagePath = Base::leftDelete($str, "{{RemoteURL}}");
-                $imagePath = Base::thumbRestore($imagePath);
-            } else {
-                $imagePath = "uploads/chat/" . date("Ym") . "/" . $dialog_id . "/";
-                Base::makeDir(public_path($imagePath));
-                $imagePath .= md5s($str) . "." . $matchs[3][$key];
+            if ($localRelativePath !== null) {
+                $imageSize = RemoteImageFetcher::getLocalImageDimensions($localRelativePath);
+                if ($imageSize === null) {
+                    $text = str_replace($matchs[0][$key], "[:IMAGE:browse:90:90:images/other/imgerr.jpg::]", $text);
+                    continue;
+                }
+                $imagePath = $localRelativePath;
+                if ($extension = Image::thumbImage(public_path($imagePath), public_path($imagePath) . "_thumb.{*}", 320, 0, 80)) {
+                    $imagePath .= "_thumb.{$extension}";
+                }
+                $text = str_replace($matchs[0][$key], "[:IMAGE:browse:{$imageSize[0]}:{$imageSize[1]}:{$imagePath}::]", $text);
+                continue;
             }
-            if (file_exists(public_path($imagePath))) {
-                $imageSize = getimagesize(public_path($imagePath));
+            $imageDir = "uploads/chat/" . date("Ym") . "/" . $safeDialogId . "/";
+            $basePath = $imageDir . md5s($rawSrc);
+            $cached = RemoteImageFetcher::findCachedLocalImage($basePath, $matchs[3][$key] ?? null);
+            if ($cached !== null) {
+                $imagePath = $cached['path'];
+                $imageSize = [$cached['width'], $cached['height']];
                 if ($extension = Image::thumbImage(public_path($imagePath), public_path($imagePath) . "_thumb.{*}", 320, 0, 80)) {
                     $imagePath .= "_thumb.{$extension}";
                 }
                 $text = str_replace($matchs[0][$key], "[:IMAGE:browse:{$imageSize[0]}:{$imageSize[1]}:{$imagePath}::]", $text);
             } else {
-                $image = file_get_contents($str);
-                if (empty($image)) {
+                $fetched = $fetchRemoteImage($rawSrc);
+                if ($fetched === null) {
                     $text = str_replace($matchs[0][$key], "[:IMAGE:browse:90:90:images/other/imgerr.jpg::]", $text);
-                } else if (Base::saveContentImage(public_path($imagePath), $image)) {
-                    $imageSize = getimagesize(public_path($imagePath));
-                    if ($extension = Image::thumbImage(public_path($imagePath), public_path($imagePath) . "_thumb.{*}", 320, 0, 80)) {
-                        $imagePath .= "_thumb.{$extension}";
+                } else {
+                    Base::makeDir(public_path($imageDir));
+                    $imagePath = $basePath . "." . $fetched['extension'];
+                    if (Base::saveContentImage(public_path($imagePath), $fetched['content'])) {
+                        $imageSize = RemoteImageFetcher::getLocalImageDimensions($imagePath) ?? [$fetched['width'], $fetched['height']];
+                        if ($extension = Image::thumbImage(public_path($imagePath), public_path($imagePath) . "_thumb.{*}", 320, 0, 80)) {
+                            $imagePath .= "_thumb.{$extension}";
+                        }
+                        $text = str_replace($matchs[0][$key], "[:IMAGE:browse:{$imageSize[0]}:{$imageSize[1]}:{$imagePath}::]", $text);
+                    } else {
+                        $text = str_replace($matchs[0][$key], "[:IMAGE:browse:90:90:images/other/imgerr.jpg::]", $text);
                     }
-                    $text = str_replace($matchs[0][$key], "[:IMAGE:browse:{$imageSize[0]}:{$imageSize[1]}:{$imagePath}::]", $text);
                 }
             }
         }
@@ -1461,21 +1506,21 @@ class WebSocketDialogMsg extends AbstractModel
                 $mtype = 'image';
             }
         } elseif ($type === 'location') {
-            if (preg_match('/^https?:\/\//', $msg['thumb'])) {
-                $thumb = file_get_contents($msg['thumb']);
-                if (empty($thumb)) {
+            if (preg_match('/^https?:\/\//i', (string) ($msg['thumb'] ?? ''))) {
+                $fetched = RemoteImageFetcher::fetch((string) $msg['thumb']);
+                if ($fetched === null) {
                     throw new ApiException('获取地图快照失败');
                 }
-                $fileUrl = "uploads/chat/" . date("Ym") . "/" . $dialog_id . "/" . md5s($msg['thumb']) . ".jpg";
-                $filePath = public_path($fileUrl);
-                Base::makeDir(dirname($filePath));
-                if (!Base::saveContentImage($filePath, $thumb)) {
-                    throw new ApiException('保存地图快照失败');
-                }
-                $imageSize = getimagesize($filePath);
-                if ($imageSize[0] < 20 || $imageSize[1] < 20) {
+                if ($fetched['width'] < 20 || $fetched['height'] < 20) {
                     throw new ApiException('地图快照尺寸太小');
                 }
+                $fileUrl = "uploads/chat/" . date("Ym") . "/" . intval($dialog_id) . "/" . md5s($msg['thumb']) . "." . $fetched['extension'];
+                $filePath = public_path($fileUrl);
+                Base::makeDir(dirname($filePath));
+                if (!Base::saveContentImage($filePath, $fetched['content'])) {
+                    throw new ApiException('保存地图快照失败');
+                }
+                $imageSize = RemoteImageFetcher::getLocalImageDimensions($fileUrl) ?? [$fetched['width'], $fetched['height']];
                 $msg['thumb_original'] = $msg['thumb'];
                 $msg['thumb'] = $fileUrl;
                 $msg['width'] = $imageSize[0];
@@ -1638,18 +1683,18 @@ class WebSocketDialogMsg extends AbstractModel
     public static function sendMsgBatch($user, $userids, $dialogids, $msgText)
     {
         return AbstractModel::transaction(function() use ($user, $userids, $dialogids, $msgText) {
-            $msgs = [];
-            $already = [];
+            $targetDialogs = [];
             if ($dialogids) {
                 if (!is_array($dialogids)) {
                     $dialogids = [$dialogids];
                 }
                 foreach ($dialogids as $dialogid) {
-                    $res = WebSocketDialogMsg::sendMsg(null, $dialogid, 'text', ['text' => $msgText], $user->userid);
-                    if (Base::isSuccess($res)) {
-                        $msgs[] = $res['data'];
-                        $already[] = $dialogid;
+                    $dialogid = intval($dialogid);
+                    if (isset($targetDialogs[$dialogid])) {
+                        continue;
                     }
+                    $dialog = WebSocketDialog::checkDialog($dialogid);
+                    $targetDialogs[$dialog->id] = $dialog;
                 }
             }
             if ($userids) {
@@ -1661,12 +1706,16 @@ class WebSocketDialogMsg extends AbstractModel
                         continue;
                     }
                     $dialog = WebSocketDialog::checkUserDialog($user, $userid);
-                    if ($dialog && !in_array($dialog->id, $already)) {
-                        $res = WebSocketDialogMsg::sendMsg(null, $dialog->id, 'text', ['text' => $msgText], $user->userid);
-                        if (Base::isSuccess($res)) {
-                            $msgs[] = $res['data'];
-                        }
+                    if ($dialog && !isset($targetDialogs[$dialog->id])) {
+                        $targetDialogs[$dialog->id] = $dialog;
                     }
+                }
+            }
+            $msgs = [];
+            foreach ($targetDialogs as $dialog) {
+                $res = WebSocketDialogMsg::sendMsg(null, $dialog->id, 'text', ['text' => $msgText], $user->userid);
+                if (Base::isSuccess($res)) {
+                    $msgs[] = $res['data'];
                 }
             }
             return Base::retSuccess('发送成功', [

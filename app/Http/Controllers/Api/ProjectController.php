@@ -1396,27 +1396,41 @@ class ProjectController extends AbstractController
             if (!in_array($direction, ['asc', 'desc'])) continue;
             $builder->orderBy('project_tasks.' . $column, $direction);
         }
-        // 任务可见性条件
-        $builder->leftJoin('project_users', function ($query) use($userid) {
-            $query->on('project_tasks.project_id', '=', 'project_users.project_id');
-            $query->whereIn('project_users.owner', [ProjectUser::OWNER_PRIMARY, ProjectUser::OWNER_DEPUTY]);
-            $query->where('project_users.userid', $userid);
-        });
-        $builder->leftJoin('project_task_visibility_users', function ($query) use($userid) {
-            $query->on('project_task_visibility_users.task_id', '=', 'project_tasks.id');
-            $query->where('project_task_visibility_users.userid', $userid);
-        });
-        $builder->leftJoin('project_task_visibility_users as project_sub_task_visibility_users', function ($query) use($userid) {
-            $query->on('project_sub_task_visibility_users.task_id', '=', 'project_tasks.parent_id');
-            $query->where('project_sub_task_visibility_users.userid', $userid);
-        });
-        $builder->where(function ($query) use ($userid) {
-            $query->where("project_tasks.visibility", 1);
-            $query->orWhere("project_users.userid", $userid);
-            $query->orWhere("project_task_users.userid", $userid);
-            $query->orWhere("project_task_visibility_users.userid", $userid);
-            $query->orWhere("project_sub_task_visibility_users.userid", $userid);
-        });
+        // 任务可见性条件（复用 ProjectTask::scopeVisibleTo；部门负责人只读项目仅展示有效 visibility=1 的任务）
+        $readonlyProjectIds = [];
+        if (!empty($departmentView['enabled'])) {
+            $readonlyProjectIds = array_values(array_diff(
+                $departmentView['project_ids'],
+                $departmentView['own_project_ids']
+            ));
+        }
+        if (!empty($readonlyProjectIds)) {
+            $builder->where(function ($query) use ($user, $readonlyProjectIds) {
+                $query->where(function ($qVisible) use ($user) {
+                    $qVisible->visibleTo($user);
+                })->orWhere(function ($qReadonly) use ($readonlyProjectIds) {
+                    $qReadonly->whereIn('project_tasks.project_id', $readonlyProjectIds)
+                        ->where(function ($vq) {
+                            $vq->where('project_tasks.visibility', 1)
+                                ->orWhereNull('project_tasks.visibility')
+                                ->orWhere('project_tasks.visibility', 0);
+                        })
+                        ->where(function ($pq) {
+                            $pq->where('project_tasks.parent_id', 0)
+                                ->orWhereNull('project_tasks.parent_id')
+                                ->orWhereNotExists(function ($sub) {
+                                    $sub->selectRaw('1')
+                                        ->from('project_tasks as vis_parent_dept')
+                                        ->whereColumn('vis_parent_dept.id', 'project_tasks.parent_id')
+                                        ->whereNotNull('vis_parent_dept.visibility')
+                                        ->whereNotIn('vis_parent_dept.visibility', [0, 1]);
+                                });
+                        });
+                });
+            });
+        } else {
+            $builder->visibleTo($user);
+        }
         // 优化子查询汇总
         $builder->leftJoinSub(function ($query) {
             $query->select('task_id', DB::raw('count(*) as file_num'))
@@ -1713,11 +1727,13 @@ class ProjectController extends AbstractController
      */
     public function task__easylists()
     {
-        User::auth();
+        $user = User::auth();
         //
         $taskid = trim(Request::input('taskid'));
         $userid = Request::input('userid');
-        $timerange = TimeRange::parse(Request::input('timerange'));
+        $rawUserids = is_array($userid) ? $userid : explode(',', (string)$userid);
+        $targetUserIds = array_values(array_unique(array_filter(array_map('intval', $rawUserids), fn($id) => $id > 0)));
+        $timerange = TimeRange::parse(Request::input('timerange') ?: ',');
         //
         $list = ProjectTask::with(['taskUser'])
             ->select([
@@ -1729,10 +1745,12 @@ class ProjectController extends AbstractController
                 'project_tasks.end_at'
             ])
             ->join('projects','project_tasks.project_id','=','projects.id')
+            ->whereNull('projects.deleted_at')
             ->leftJoin('project_task_users', function ($query) {
                 $query->on('project_tasks.id', '=', 'project_task_users.task_id')->where('project_task_users.owner', '=', 1);
             })
-            ->whereIn('project_task_users.userid', is_array($userid) ? $userid : explode(',', $userid) )
+            ->whereIn('project_task_users.userid', $targetUserIds ?: [0])
+            ->visibleTo($user)
             ->when($timerange->isExist(), function ($query) use ($timerange) {
                 $query->where('project_tasks.start_at', '<=', $timerange->lastTime()->endOfDay());
                 $query->where('project_tasks.end_at', '>=', $timerange->firstTime()->startOfDay());
@@ -1740,7 +1758,7 @@ class ProjectController extends AbstractController
             ->when(!empty($taskid), function ($query) use ($taskid) {
                 $query->where('project_tasks.id', "!=", $taskid);
             })
-            ->whereNull('complete_at')
+            ->whereNull('project_tasks.complete_at')
             ->distinct()
             ->orderByDesc('project_tasks.id')
             ->paginate(Base::getPaginate(200, 100));
@@ -2328,19 +2346,6 @@ class ProjectController extends AbstractController
         //
         $isArchived = str_replace(['all', 'yes', 'no'], [null, false, true], $archived);
         $task = ProjectTask::findForDepartmentView($task_id, $isArchived, true, ['taskUser', 'taskTag']);
-        // 项目可见性
-        $projectOwnerids = ProjectUser::whereProjectId($task->project_id)
-            ->whereIn('owner', [ProjectUser::OWNER_PRIMARY, ProjectUser::OWNER_DEPUTY])
-            ->pluck('userid')->map(fn($v) => (int)$v)->toArray();     // 项目负责人（含项目管理员）
-        if ($task->visibility != 1 && !in_array($user->userid, $projectOwnerids)) {
-            $taskUserids = ProjectTaskUser::whereTaskId($task_id)->pluck('userid')->toArray();                      //任务负责人、协助人
-            $subTaskUserids = ProjectTaskUser::whereTaskPid($task_id)->pluck('userid')->toArray();                  //子任务负责人、协助人
-            $visibleUserids = ProjectTaskVisibilityUser::whereTaskId($task_id)->pluck('userid')->toArray();         //可见人
-            $visibleUserids = array_merge($taskUserids, $subTaskUserids, $visibleUserids);
-            if (!in_array($user->userid, $visibleUserids)) {
-                return Base::retError('无任务权限', ['task_id' => $task_id, 'force' => 1], -4002);
-            }
-        }
         //
         $data = $task->toArray();
         $taskProject = Project::withTrashed()->find($task->project_id);
@@ -2699,6 +2704,8 @@ class ProjectController extends AbstractController
         if (empty($file)) {
             return Base::retError("文件不存在");
         }
+        // 先校验任务归属与可见性，防止 only_update_at 分支越权探测私密任务附件信息
+        ProjectTask::findForDepartmentView($file->task_id, null);
         //
         if ($only_update_at == 'yes') {
             return Base::retSuccess('success', [
@@ -2710,8 +2717,6 @@ class ProjectController extends AbstractController
         //
         $data = $file->toArray();
         $data['path'] = $file->getRawOriginal('path');
-        //
-        ProjectTask::findForDepartmentView($file->task_id, null);
         //
         UserRecentItem::record(
             $user->userid,
@@ -3852,7 +3857,7 @@ class ProjectController extends AbstractController
                 'segment' => Doo::translate(Timer::getDayeSegment($timestamp)),
             ];
             $record = Base::json2array($log->record);
-            if (is_array($record['change'])) {
+            if (is_array($record['change'] ?? null)) {
                 foreach ($record['change'] as &$item) {
                     $item = preg_replace_callback('/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/', function ($matches) {
                         $time = strtotime($matches[0]);

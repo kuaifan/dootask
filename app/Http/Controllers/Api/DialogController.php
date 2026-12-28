@@ -36,6 +36,8 @@ use App\Models\WebSocketDialogMsgTranslate;
 use App\Models\WebSocketDialogSession;
 use App\Models\UserRecentItem;
 use App\Services\CollaborationFileService;
+use App\Module\MsgTool;
+use App\Module\StreamUrlValidator;
 use App\Module\Table\OnlineData;
 use App\Module\LongText;
 use App\Module\Manticore\ManticoreMsg;
@@ -981,23 +983,37 @@ class DialogController extends AbstractController
      */
     public function msg__stream()
     {
-        $userid = intval(Request::input('userid'));
-        $stream_url = trim(Request::input('stream_url'));
-        $source = trim(Request::input('source', 'api'));
+        $user = User::auth();
         //
-        if ($userid <= 0) {
+        $userid = intval(Request::input('userid'));
+        $rawStreamUrl = Request::input('stream_url');
+        $stream_url = is_string($rawStreamUrl) ? trim($rawStreamUrl) : '';
+        $rawSource = Request::input('source', 'api');
+        $source = is_string($rawSource) ? trim($rawSource) : 'api';
+        //
+        if ($userid <= 0 || $stream_url === '') {
             return Base::retError('参数错误');
         }
-        //
-        if ($source === 'ai') {
-            $stream_url = '/ai' . preg_replace('/^\/ai\/?/', '/', $stream_url);
+        // 目标用户授权：仅允许推送给自己，或与目标用户共同属于至少一个会话（兼容机器人向群/私聊成员推送）
+        if (intval($user->userid) !== $userid) {
+            $hasSharedDialog = WebSocketDialogUser::whereUserid($user->userid)
+                ->whereIn('dialog_id', WebSocketDialogUser::select('dialog_id')->whereUserid($userid))
+                ->exists();
+            if (!$hasSharedDialog) {
+                return Base::retError('参数错误');
+            }
+        }
+        // 校验并规范 stream_url
+        $validatedStreamUrl = StreamUrlValidator::validate($stream_url, $source, $user);
+        if ($validatedStreamUrl === null) {
+            return Base::retError('参数错误');
         }
         //
         $params = [
             'userid' => $userid,
             'msg' => [
                 'type' => 'msgStream',
-                'stream_url' => $stream_url,
+                'stream_url' => $validatedStreamUrl,
             ]
         ];
         $task = new PushTask($params, false);
@@ -1545,9 +1561,10 @@ class DialogController extends AbstractController
         //
         $file = File::permissionFind($file_id, $user);
         $fileLink = $file->getShareLink($user->userid);
-        $fileMsg = "<p><a class=\"mention file\" href=\"{{RemoteURL}}single/file/{$fileLink['code']}\" target=\"_blank\">~{$file->getNameAndExt()}</a></p>";
-        if ($leave_message) {
-            $fileMsg .= "<p>{$leave_message}</p>";
+        $fileMsg = "<p><a class=\"mention file\" href=\"{{RemoteURL}}single/file/{$fileLink['code']}\" target=\"_blank\">~" . e($file->getNameAndExt()) . "</a></p>";
+        $safeLeave = MsgTool::formatLeaveMessage($leave_message);
+        if ($safeLeave !== '') {
+            $fileMsg .= $safeLeave;
         }
         //
         return WebSocketDialogMsg::sendMsgBatch($user, $userids, $dialogids, $fileMsg);
@@ -1584,9 +1601,10 @@ class DialogController extends AbstractController
         }
         //
         $task = ProjectTask::userTask($task_id, null);
-        $taskMsg = "<p><span class=\"mention task\" data-id=\"{$task_id}\">#{$task->name}</span></p>";
-        if ($leave_message) {
-            $taskMsg .= "<p>{$leave_message}</p>";
+        $taskMsg = "<p><span class=\"mention task\" data-id=\"{$task_id}\">#" . e($task->name) . "</span></p>";
+        $safeLeave = MsgTool::formatLeaveMessage($leave_message);
+        if ($safeLeave !== '') {
+            $taskMsg .= $safeLeave;
         }
         //
         return WebSocketDialogMsg::sendMsgBatch($user, $userids, $dialogids, $taskMsg);
@@ -1787,24 +1805,11 @@ class DialogController extends AbstractController
             if (!$task) {
                 return Base::retError('任务不存在');
             }
-            if (!ProjectUser::whereProjectId($task->project_id)->whereUserid($user->userid)->exists()) {
+            if (
+                !ProjectUser::whereProjectId($task->project_id)->whereUserid($user->userid)->exists()
+                || !$task->canBeViewedBy($user)
+            ) {
                 return Base::retError('没有权限操作此任务');
-            }
-            // 任务可见性校验（与 task__one 一致）
-            if ($task->visibility != 1) {
-                $projectOwnerids = ProjectUser::whereProjectId($task->project_id)
-                    ->whereIn('owner', [ProjectUser::OWNER_PRIMARY, ProjectUser::OWNER_DEPUTY])
-                    ->pluck('userid')->map(fn($v) => (int)$v)->toArray();
-                if (!in_array($user->userid, $projectOwnerids)) {
-                    $visibleUserids = array_merge(
-                        ProjectTaskUser::whereTaskId($task_id)->pluck('userid')->toArray(),
-                        ProjectTaskUser::whereTaskPid($task_id)->pluck('userid')->toArray(),
-                        ProjectTaskVisibilityUser::whereTaskId($task_id)->pluck('userid')->toArray()
-                    );
-                    if (!in_array($user->userid, $visibleUserids)) {
-                        return Base::retError('没有权限操作此任务');
-                    }
-                }
             }
             if (!$task->dialog_id) {
                 $dialog = WebSocketDialog::createGroup($task->name, $task->relationUserids(), 'task');
@@ -2383,7 +2388,9 @@ class DialogController extends AbstractController
             if ($msgs->isEmpty()) {
                 return Base::retError("消息不存在或已被删除");
             }
-            WebSocketDialog::checkDialog($msgs->first()->dialog_id);
+            foreach ($msgs->pluck('dialog_id')->unique() as $dialogId) {
+                WebSocketDialog::checkDialog($dialogId);
+            }
             foreach ($msgs as $msg) {
                 if (in_array($msg->type, WebSocketDialogMsg::$unforwardableTypes)) {
                     continue;

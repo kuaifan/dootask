@@ -196,32 +196,59 @@ class UserDevice extends AbstractModel
     /** ****************************************************************************** */
 
     /**
-     * 检查用户是否存在
-     * @return string|null
+     * 校验指定 token 对应的设备记录是否有效（纯参数驱动，不读写 Doo / RequestContext，Swoole 并发协程安全）
+     * @param string $token
+     * @param int $userid
+     * @param string|null $expiredAt
+     * @param bool $refreshRecord 缓存未命中走库时是否同步调用 self::record() 刷新设备信息（仅 HTTP 请求路径传 true）
+     * @return string|null 有效返回 token 的 md5 hash，无效返回 null
      */
-    public static function check(): ?string
+    public static function checkToken(string $token, int $userid = 0, ?string $expiredAt = null, bool $refreshRecord = false): ?string
     {
-        $token = Doo::userToken();
-        $userid = Doo::userId();
+        if ($token === '') {
+            return null;
+        }
 
         $hash = md5($token);
-        if (Cache::has(self::ck($hash))) {
+        $cached = Cache::get(self::ck($hash));
+        if ($cached !== null) {
+            if ($userid > 0 && is_numeric($cached) && intval($cached) > 0 && intval($cached) !== $userid) {
+                return null;
+            }
             return $hash;
         }
 
         $row = self::whereHash($hash)->first();
         if ($row) {
+            if ($userid > 0 && intval($row->userid) > 0 && intval($row->userid) !== $userid) {
+                return null;
+            }
             // 判断是否过期
-            if ($row->expired_at && Carbon::parse($row->expired_at)->isPast()) {
+            $effectiveExpiredAt = $row->expired_at ?: $expiredAt;
+            if ($effectiveExpiredAt && Carbon::parse($effectiveExpiredAt)->isPast()) {
                 self::forget($row);
                 return null;
             }
-            // 更新缓存
-            self::record();
+            if ($refreshRecord) {
+                // HTTP 路径：沿用原有行为刷新设备版本/UA 与缓存
+                self::record();
+            } else {
+                // WS 等无 HTTP RequestContext 路径：仅回填缓存
+                Cache::put(self::ck($hash), intval($row->userid) ?: $userid, now()->addHour());
+            }
             return $hash;
         }
         // 没有记录
         return null;
+    }
+
+    /**
+     * 检查用户是否存在
+     * @return string|null
+     */
+    public static function check(): ?string
+    {
+        return self::checkToken(Doo::userToken(), Doo::userId(), Doo::userExpiredAt(), true);
     }
 
     /**

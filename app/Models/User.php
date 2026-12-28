@@ -96,6 +96,8 @@ class User extends AbstractModel
     protected $primaryKey = 'userid';
 
     protected $hidden = [
+        'password',
+        'encrypt',
         'updated_at',
     ];
 
@@ -124,12 +126,12 @@ class User extends AbstractModel
     public function getNicknameAttribute($value)
     {
         if ($value) {
-            if (UserBot::isSystemBot($this->email)) {
+            if ($this->email && UserBot::isSystemBot($this->email)) {
                 return Doo::translate($value);
             }
             return $value;
         }
-        return Base::formatName($this->email);
+        return $this->email ? Base::formatName($this->email) : '';
     }
 
     /**
@@ -892,7 +894,7 @@ class User extends AbstractModel
      */
     public static function generateTokenNoDevice($userinfo, $ttl)
     {
-        $key = 'user_token_no_device_' . $userinfo->userid;
+        $key = 'user_token_no_device_v2_' . $userinfo->userid;
         return Cache::remember($key, $ttl, function () use ($userinfo, $ttl) {
             $token = Doo::tokenEncode($userinfo->userid, $userinfo->email, $userinfo->encrypt);
             Cache::put(UserDevice::ck(md5($token)), $userinfo->userid, $ttl);

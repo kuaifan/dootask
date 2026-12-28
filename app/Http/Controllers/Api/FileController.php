@@ -1263,8 +1263,8 @@ class FileController extends AbstractController
      * @apiParam {String} refresh           刷新链接
      * - no: 只获取（默认）
      * - yes: 刷新链接，之前的将失效
-     * @apiParam {String} guest_access      是否允许游客访问
-     * - no: 不允许（默认）
+     * @apiParam {String} [guest_access]    是否允许游客访问（仅拥有写权限时可修改；不传时保持原值）
+     * - no: 不允许
      * - yes: 允许游客访问
      *
      * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
@@ -1277,16 +1277,31 @@ class FileController extends AbstractController
         //
         $id = intval(Request::input('id'));
         $refresh = Request::input('refresh', 'no');
-        $guestAccess = Request::input('guest_access', 'no');
+        $rawGuestAccess = Request::input('guest_access');
+        $hasGuestAccess = Request::has('guest_access')
+            && $rawGuestAccess !== null
+            && (!is_string($rawGuestAccess) || trim($rawGuestAccess) !== '');
         //
-        $file = File::permissionFind($id, $user);
-        
-        // 更新文件的游客访问权限
-        $file->guest_access = $guestAccess === 'yes' ? 1 : 0;
-        $file->save();
-        
+        $permission = -1;
+        $file = File::permissionFind($id, $user, 0, $permission);
+
+        // 仅显式传入 guest_access 时才允许修改，且必须具备写权限
+        if ($hasGuestAccess && $permission < 1) {
+            return Base::retError('没有修改写入权限');
+        }
+
         $fileLink = $file->getShareLink($user->userid, $refresh == 'yes');
-        $fileLink['guest_access'] = $file->guest_access;
+
+        if ($hasGuestAccess) {
+            $nextGuestAccess = $rawGuestAccess === 'yes' ? 1 : 0;
+            if (intval($file->guest_access) !== $nextGuestAccess) {
+                $file->guest_access = $nextGuestAccess;
+                $file->save();
+            }
+        }
+
+        $fileLink['guest_access'] = intval($file->guest_access);
+        $fileLink['permission'] = $permission;
         //
         return Base::retSuccess('success', $fileLink);
     }

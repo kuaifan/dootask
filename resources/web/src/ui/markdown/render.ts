@@ -17,6 +17,7 @@ import katex from '@traptitech/markdown-it-katex'
 import {isDeepLinkId} from '@/app/deep-links'
 import {$L} from '@/i18n'
 import {escapeHtml} from '@/utils/html'
+import {sanitizeMarkdownHtml} from '@/utils/sanitize'
 
 const CACHE_MAX = 200
 /** 代码块没标语言时参与自动识别的语言（全量识别单个代码块可达数百毫秒） */
@@ -156,7 +157,7 @@ export function aiActions(text: string): string {
         if (params.related) {
             query.set('related', params.related)
         }
-        const suffix = `${type}/${params.task ?? ''}/${params.msg ?? ''}${query.size ? `?${query}` : ''}`
+        const suffix = `${encodeURIComponent(type)}/${encodeURIComponent(params.task ?? '')}/${encodeURIComponent(params.msg ?? '')}${query.size ? `?${query}` : ''}`
         return `<span class="ai-actions"><a href="dootask://ai-apply/${suffix}" class="ai-apply">✓ ${$L(labels?.apply ?? '采纳')}</a> <a href="dootask://ai-dismiss/${suffix}" class="ai-dismiss">✗ ${$L('忽略')}</a></span>`
     })
 }
@@ -166,22 +167,6 @@ export function deepLinkChips(text: string): string {
     return text.replace(/\[([^\]\n]+)\]\(dootask:\/\/link\/([a-z_]+)(?:\?[^)\s]*)?\)/g, (_, label: string, id: string) => {
         return isDeepLinkId(id) ? `<a href="dootask://link/${id}" class="deeplink-chip">${escapeHtml(label)}</a>` : label
     })
-}
-
-/** 渲染结果的收尾：只取 <body> 里的内容，去掉 link / script / style，图片包一层，链接一律新窗口 */
-function tidy(html: string): string {
-    const body = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i)
-    return (body ? body[1]! : html)
-        .replace(/<(link|script|style)[^>]*>[\s\S]*?<\/\1>|<(link|script|style)[^>]*\/?>/gi, '')
-        .replace(/<img\s+[^>]*?>/g, tag => `<div class="image-box">${tag}</div>`)
-        .replace(/<a\s+([^>]*)>/gi, (tag, attrs: string) => {
-            if (attrs.includes('dootask://')) {
-                return tag
-            }
-            return attrs.includes('target=')
-                ? tag.replace(/target=(['"])[^'"]*\1/i, 'target="_blank"')
-                : `<a ${attrs} target="_blank" rel="noopener noreferrer">`
-        })
 }
 
 export function renderMarkdown(text: string): string {
@@ -195,7 +180,7 @@ export function renderMarkdown(text: string): string {
         return cached
     }
     const source = deepLinkChips(aiActions(mergeToolUse(text.replace(/:::\s*reasoning\s*[\r\n]*\s*:::/g, ''))))
-    const html = tidy(instance().render(source))
+    const html = sanitizeMarkdownHtml(instance().render(source))
     cache.set(text, html)
     if (cache.size > CACHE_MAX) {
         cache.delete(cache.keys().next().value!)

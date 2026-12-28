@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Models\UserDepartmentMember;
 use App\Models\WebSocketDialogMsg;
 use App\Module\Base;
+use App\Module\MsgTool;
 use App\Module\ReportTemplate;
 use App\Tasks\PushTask;
 use Carbon\Carbon;
@@ -187,6 +188,7 @@ class ReportController extends AbstractController
             "type" => Request::input("type"),
             "content" => Request::input("content"),
             "receive" => Request::input("receive"),
+            "receive_content" => [],
             // 以当前日期为基础的周期偏移量。例如选择了上一周那么就是 -1，上一天同理。
             "offset" => Request::input("offset", 0),
         ];
@@ -210,37 +212,57 @@ class ReportController extends AbstractController
 
         // 接收人
         if (is_array($input["receive"])) {
-            // 删除当前登录人
-            $input["receive"] = array_diff($input["receive"], [$user->userid]);
+            // 先清洗为整数列表（过滤嵌套数组/非数字项，防止 array_diff 触发 Warning/500），再剔除当前登录人
+            $receives = Base::arrayRetainInt($input["receive"], true);
+            $input["receive"] = array_values(array_unique(array_diff($receives, [intval($user->userid)])));
 
-            // 查询用户是否存在
-            if (count($input["receive"]) !== User::whereIn("userid", $input["receive"])->count())
-                return Base::retError("用户不存在");
+            if (!empty($input["receive"])) {
+                // 查询用户是否存在
+                if (count($input["receive"]) !== User::whereIn("userid", $input["receive"])->count())
+                    return Base::retError("用户不存在");
 
-            foreach ($input["receive"] as $userid) {
-                $input["receive_content"][] = [
-                    "receive_at" => Carbon::now()->toDateTimeString(),
-                    "userid" => $userid,
-                    "read" => 0,
-                ];
+                foreach ($input["receive"] as $userid) {
+                    $input["receive_content"][] = [
+                        "receive_at" => Carbon::now()->toDateTimeString(),
+                        "userid" => intval($userid),
+                        "read" => 0,
+                    ];
+                }
             }
         }
 
         // 在事务中运行
         return AbstractModel::transaction(function () use ($input, $user) {
-            $id = $input["id"];
-            if ($id) {
+            $id = intval($input["id"]);
+            if ($id !== 0) {
                 // 编辑
                 $report = Report::getOne($id);
+                if (intval($report->userid) !== intval($user->userid)) {
+                    throw new ApiException("无权修改该工作汇报");
+                }
                 $report->updateInstance([
                     "title" => $input["title"],
                     "type" => $input["type"],
                 ]);
             } else {
-                // 生成唯一标识
-                $sign = Base::isNumber($input["sign"]) ? $input["sign"] : Report::generateSign($input["type"], $input["offset"]);
+                // 兼容跨日/跨周 AI 汇报草稿卡：仅当客户端 sign 为纯数字、以当前 userid 开头且周期后缀合法时采用，否则由服务端生成，防止伪造他人 sign
+                $rawSign = is_scalar($input["sign"]) ? trim((string)$input["sign"]) : "";
+                $userPrefix = (string)$user->userid;
+                $suffixPattern = $input["type"] === Report::DAILY
+                    ? '/^(?:19|20|21)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/'
+                    : '/^(?:19|20|21)\d{2}(?:[1-9]|0[1-9]|[1-4]\d|5[0-3])$/';
+                if (
+                    $rawSign !== ""
+                    && ctype_digit($rawSign)
+                    && str_starts_with($rawSign, $userPrefix)
+                    && preg_match($suffixPattern, substr($rawSign, strlen($userPrefix))) === 1
+                ) {
+                    $sign = $rawSign;
+                } else {
+                    $sign = Report::generateSign($input["type"], intval($input["offset"]), null, $user);
+                }
                 // 检查唯一标识是否存在
-                if (empty($input["id"]) && Report::query()->whereSign($sign)->whereType($input["type"])->count() > 0) {
+                if (Report::query()->whereUserid($user->userid)->whereSign($sign)->whereType($input["type"])->count() > 0) {
                     throw new ApiException("请勿重复提交工作汇报");
                 }
                 $report = Report::createInstance([
@@ -342,8 +364,8 @@ class ReportController extends AbstractController
     {
         $user = User::auth();
         //
-        $id = intval(trim(Request::input("id")));
-        $code = trim(Request::input("code"));
+        $id = intval(trim((string)Request::input("id")));
+        $code = trim((string)Request::input("code"));
         //
         if (empty($id) && empty($code)) {
             return Base::retError("缺少ID参数");
@@ -351,11 +373,14 @@ class ReportController extends AbstractController
         //
         if (!empty($id)) {
             $one = Report::getOne($id);
+            if (!$this->userCanAccessReport($one, $user)) {
+                return Base::retError("无权访问该工作汇报");
+            }
             $one->type_val = $one->getRawOriginal("type");
             // 标记为已读
             if (!empty($one->receivesUser)) {
                 foreach ($one->receivesUser as $item) {
-                    if ($item->userid === $user->userid && $item->pivot->read === 0) {
+                    if (intval($item->userid) === intval($user->userid) && intval($item->pivot->read) === 0) {
                         $one->receivesUser()->updateExistingPivot($user->userid, [
                             "read" => 1,
                         ]);
@@ -558,7 +583,8 @@ class ReportController extends AbstractController
             /** @var Report $item */
             foreach ($list as $item) {
                 $reportLink = ReportLink::generateLink($item->id, $user->userid);
-                $reportMsgs[] = "<a class=\"mention report\" href=\"{{RemoteURL}}single/report/detail/{$reportLink['code']}\" target=\"_blank\">%{$item->title}</a>";
+                $safeTitle = e((string)$item->title);
+                $reportMsgs[] = "<a class=\"mention report\" href=\"{{RemoteURL}}single/report/detail/{$reportLink['code']}\" target=\"_blank\">%{$safeTitle}</a>";
             }
         });
         if (empty($reportMsgs)) {
@@ -573,8 +599,9 @@ class ReportController extends AbstractController
             array_unshift($reportMsgs, "<ol>");
             $reportMsgs[] = "</ol>";
         }
-        if ($leave_message) {
-            $reportMsgs[] = "<p>{$leave_message}</p>";
+        $safeLeaveMessage = MsgTool::formatLeaveMessage($leave_message);
+        if ($safeLeaveMessage !== '') {
+            $reportMsgs[] = $safeLeaveMessage;
         }
         $msgText = implode("", $reportMsgs);
         //
@@ -642,17 +669,34 @@ class ReportController extends AbstractController
     {
         $user = User::auth();
         $ids = Request::input("ids");
-        if (!is_array($ids) && !is_string($ids)) {
-            return Base::retError("请传入正确的工作汇报Id");
-        }
-
         if (is_string($ids)) {
             $ids = Base::explodeInt($ids);
+        } elseif (is_array($ids)) {
+            $ids = Base::arrayRetainInt($ids, true);
+        } elseif (is_int($ids)) {
+            $ids = [$ids];
+        } else {
+            return Base::retError("请传入正确的工作汇报Id");
+        }
+        $ids = array_values(array_unique(array_filter($ids, fn($v) => $v > 0)));
+        if (empty($ids)) {
+            return Base::retError("请传入正确的工作汇报Id");
+        }
+        if (count($ids) > 100) {
+            return Base::retError("最多只能操作100条数据");
         }
 
         $data = Report::with(["receivesUser" => function (BelongsToMany $query) use ($user) {
             $query->where("report_receives.userid", $user->userid)->where("read", 0);
-        }])->whereIn("id", $ids)->get();
+        }])
+            ->whereIn("id", $ids)
+            ->where(function ($query) use ($user) {
+                $query->where("userid", $user->userid)
+                    ->orWhereHas("Receives", function ($q) use ($user) {
+                        $q->where("userid", $user->userid);
+                    });
+            })
+            ->get();
 
         if ($data->isNotEmpty()) {
             foreach ($data as $item) {
@@ -672,7 +716,7 @@ class ReportController extends AbstractController
      */
     protected function userCanAccessReport(Report $report, User $user): bool
     {
-        if ($report->userid === $user->userid) {
+        if (intval($report->userid) === intval($user->userid)) {
             return true;
         }
 

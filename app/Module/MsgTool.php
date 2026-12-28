@@ -11,6 +11,28 @@ use League\HTMLToMarkdown\HtmlConverter;
 class MsgTool
 {
     /**
+     * 将纯文本留言转义为安全 HTML 段落（防存储型 XSS，保留换行）
+     *
+     * @param mixed $leaveMessage
+     * @return string
+     */
+    public static function formatLeaveMessage(mixed $leaveMessage): string
+    {
+        if (!is_string($leaveMessage) && !is_numeric($leaveMessage)) {
+            return '';
+        }
+        $text = trim((string) $leaveMessage);
+        if ($text === '') {
+            return '';
+        }
+        $lines = preg_split('/\r\n|\r|\n/', $text);
+        if ($lines === false) {
+            return '<p>' . e($text) . '</p>';
+        }
+        return implode('', array_map(static fn (string $line): string => '<p>' . e($line) . '</p>', $lines));
+    }
+
+    /**
      * 截取文本并保持标签完整性
      *
      * @param string $text 要截取的文本

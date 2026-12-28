@@ -378,21 +378,15 @@ class Apps
     }
 
     /**
-     * Dispatch user lifecycle hook to appstore (user_onboard/user_offboard/user_update).
+     * 构建 appstore 用户生命周期 Hook 的纯数组快照载荷（不携带 Eloquent 模型实例，适合跨事务/异步 Task 传递）。
      *
      * @param User $user 用户对象
-     * @param string $action Hook 动作: user_onboard, user_offboard, user_update
      * @param string $eventType 事件类型: onboard, restore, offboarded, delete, profile_update, admin_update
      * @param array $changedFields 变更字段列表（仅 user_update 时有值）
+     * @return array<string, mixed>
      */
-    public static function dispatchUserHook(User $user, string $action, string $eventType = '', array $changedFields = []): void
+    public static function buildUserHookPayload(User $user, string $eventType = '', array $changedFields = []): array
     {
-        $appKey = config('app.key') ?: '';
-        if (empty($appKey)) {
-            info('[appstore_hook] APP_KEY is empty, skip dispatchUserHook');
-            return;
-        }
-
         // 获取用户部门信息
         $departments = [];
         if (!empty($user->department)) {
@@ -410,8 +404,7 @@ class Apps
             }
         }
 
-        $url = sprintf('http://appstore/api/v1/internal/hooks/%s', $action);
-        $payload = [
+        return [
             'user' => [
                 'id' => (string) $user->userid,
                 'email' => (string) $user->email,
@@ -427,14 +420,34 @@ class Apps
             'event_type' => $eventType,
             'changed_fields' => $changedFields,
         ];
+    }
 
+    /**
+     * 向 appstore 发送已构建好的用户生命周期 Hook 纯数组载荷。
+     *
+     * @param string $hookName Hook 动作: user_onboard, user_offboard, user_update
+     * @param array<string, mixed> $payload buildUserHookPayload() 生成的纯数组载荷
+     * @param callable|null $sender 可选发送回调（默认走 Ihttp::ihttp_request）
+     */
+    public static function sendUserHookPayload(string $hookName, array $payload, ?callable $sender = null): void
+    {
+        $appKey = config('app.key') ?: '';
+        if (empty($appKey)) {
+            info('[appstore_hook] APP_KEY is empty, skip dispatchUserHook');
+            return;
+        }
+
+        $url = sprintf('http://appstore/api/v1/internal/hooks/%s', $hookName);
         $headers = [
             'Content-Type' => 'application/json',
             'Authorization' => 'Bearer ' . md5($appKey),
             'Version' => Base::getVersion(),
         ];
 
-        $resp = Ihttp::ihttp_request($url, json_encode($payload, JSON_UNESCAPED_UNICODE), $headers, 5);
+        $body = json_encode($payload, JSON_UNESCAPED_UNICODE);
+        $resp = $sender !== null
+            ? $sender($url, $body, $headers, 5)
+            : Ihttp::ihttp_request($url, $body, $headers, 5);
         if (Base::isError($resp)) {
             info('[appstore_hook] dispatch fail', [
                 'url' => $url,
@@ -442,5 +455,26 @@ class Apps
                 'error' => $resp,
             ]);
         }
+    }
+
+    /**
+     * Dispatch user lifecycle hook to appstore (user_onboard/user_offboard/user_update).
+     *
+     * @param User $user 用户对象
+     * @param string $action Hook 动作: user_onboard, user_offboard, user_update
+     * @param string $eventType 事件类型: onboard, restore, offboarded, delete, profile_update, admin_update
+     * @param array $changedFields 变更字段列表（仅 user_update 时有值）
+     * @param callable|null $sender 可选发送回调（默认走 Ihttp::ihttp_request）
+     */
+    public static function dispatchUserHook(User $user, string $action, string $eventType = '', array $changedFields = [], ?callable $sender = null): void
+    {
+        $appKey = config('app.key') ?: '';
+        if (empty($appKey)) {
+            info('[appstore_hook] APP_KEY is empty, skip dispatchUserHook');
+            return;
+        }
+
+        $payload = self::buildUserHookPayload($user, $eventType, $changedFields);
+        self::sendUserHookPayload($action, $payload, $sender);
     }
 }

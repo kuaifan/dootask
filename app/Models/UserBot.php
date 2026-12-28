@@ -2,10 +2,12 @@
 
 namespace App\Models;
 
+use App\Exceptions\ApiException;
 use App\Module\Base;
 use App\Module\Doo;
 use App\Module\Ihttp;
 use App\Module\Timer;
+use App\Module\WebhookUrlGuard;
 use Cache;
 use Carbon\Carbon;
 use Throwable;
@@ -50,10 +52,32 @@ class UserBot extends AbstractModel
     public const WEBHOOK_EVENT_DIALOG_OPEN = 'dialog_open';
     public const WEBHOOK_EVENT_MEMBER_JOIN = 'member_join';
     public const WEBHOOK_EVENT_MEMBER_LEAVE = 'member_leave';
+    public const WEBHOOK_MAX_RESPONSE_BYTES = 10 * 1024 * 1024; // 10MB
 
     protected $casts = [
         'webhook_events' => 'array',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $bot): void {
+            if (!$bot->isDirty('webhook_url')) {
+                return;
+            }
+            $url = trim((string) ($bot->webhook_url ?? ''));
+            $bot->attributes['webhook_url'] = $url;
+            if ($url === '') {
+                return;
+            }
+            if (strlen($url) > 255) {
+                throw new ApiException('webhook地址最长仅支持255个字符。');
+            }
+            $check = WebhookUrlGuard::validate($url);
+            if (Base::isError($check)) {
+                throw new ApiException($check['msg']);
+            }
+        });
+    }
 
     /**
      * 获取 webhook 事件配置
@@ -82,20 +106,54 @@ class UserBot extends AbstractModel
     }
 
     /**
-     * 判断是否需要触发指定 webhook 事件
+     * 判断是否配置了 webhook 且订阅了指定事件（不触发 DNS 解析）
      *
      * @param string $event
      * @return bool
      */
-    public function shouldDispatchWebhook(string $event): bool
+    public function hasWebhookEvent(string $event): bool
     {
-        if (!$this->webhook_url) {
+        return !empty($this->webhook_url) && in_array($event, $this->webhook_events ?? [], true);
+    }
+
+    /**
+     * 判断是否需要触发指定 webhook 事件
+     *
+     * @param string $event
+     * @param callable|null $dnsResolver
+     * @return bool
+     */
+    public function shouldDispatchWebhook(string $event, ?callable $dnsResolver = null): bool
+    {
+        if (!$this->hasWebhookEvent($event)) {
             return false;
         }
-        if (!preg_match('/^https?:\/\//', $this->webhook_url)) {
-            return false;
+        $check = WebhookUrlGuard::validate((string) $this->webhook_url, $dnsResolver);
+        return !Base::isError($check);
+    }
+
+    /**
+     * 预检并解析指定事件的 webhook 目标（供调用方先检查再组装 payload，避免重复查询 DNS）
+     *
+     * @param string $event
+     * @param callable|null $dnsResolver
+     * @return array|null
+     */
+    public function prepareWebhookDispatch(string $event, ?callable $dnsResolver = null): ?array
+    {
+        if (!$this->hasWebhookEvent($event)) {
+            return null;
         }
-        return in_array($event, $this->webhook_events ?? [], true);
+        $validated = WebhookUrlGuard::validate((string) $this->webhook_url, $dnsResolver);
+        if (Base::isError($validated)) {
+            info(Base::array2json([
+                'webhook_url' => $this->webhook_url,
+                'event' => $event,
+                'blocked' => $validated['data']['reason'] ?? $validated['msg'],
+            ]));
+            return null;
+        }
+        return $validated['data'];
     }
 
     /**
@@ -104,17 +162,36 @@ class UserBot extends AbstractModel
      * @param string $event
      * @param array $data
      * @param int $timeout
+     * @param callable|null $dnsResolver
+     * @param array|null $validatedTarget 可选已预检的目标信息（来自 prepareWebhookDispatch，避免重复解析 DNS）
      * @return array|null
      */
-    public function dispatchWebhook(string $event, array $data, int $timeout = 30): ?array
+    public function dispatchWebhook(string $event, array $data, int $timeout = 30, ?callable $dnsResolver = null, ?array $validatedTarget = null): ?array
     {
-        if (!$this->shouldDispatchWebhook($event)) {
+        if (!$this->hasWebhookEvent($event)) {
+            return null;
+        }
+
+        $target = ($validatedTarget !== null && ($validatedTarget['url'] ?? null) === (string) $this->webhook_url)
+            ? $validatedTarget
+            : $this->prepareWebhookDispatch($event, $dnsResolver);
+
+        if ($target === null) {
             return null;
         }
 
         try {
             $data['event'] = $event;
-            $result = Ihttp::ihttp_post($this->webhook_url, $data, $timeout);
+            $extra = [
+                'CURLOPT_FOLLOWLOCATION' => false,
+                'CURLOPT_MAXREDIRS' => 0,
+                'CURLOPT_MAXFILESIZE' => self::WEBHOOK_MAX_RESPONSE_BYTES,
+            ];
+            $resolve = $target['resolve'] ?? [];
+            if (!empty($resolve)) {
+                $extra['CURLOPT_RESOLVE'] = $resolve;
+            }
+            $result = Ihttp::ihttp_post($this->webhook_url, $data, $timeout, $extra);
             $this->increment('webhook_num');
             return $result;
         } catch (Throwable $th) {

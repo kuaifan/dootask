@@ -5,7 +5,9 @@ namespace App\Observers;
 use App\Models\User;
 use App\Module\Apps;
 use App\Module\Badge;
+use App\Tasks\AppUserHookTask;
 use App\Tasks\ManticoreSyncTask;
+use Illuminate\Support\Facades\DB;
 
 class UserObserver extends AbstractObserver
 {
@@ -25,6 +27,33 @@ class UserObserver extends AbstractObserver
     ];
 
     /**
+     * 先采集纯数组快照，再注册 DB::afterCommit，在事务提交后通过 Swoole Task 异步投递。
+     * 若当前不在事务中，DB::afterCommit 会立即执行投递；若事务回滚，则不会触发投递。
+     *
+     * @param User $user
+     * @param string $hookName
+     * @param string $eventType
+     * @param array $changedFields
+     * @return void
+     */
+    private static function deliverUserHookAfterCommit(
+        User $user,
+        string $hookName,
+        string $eventType = '',
+        array $changedFields = []
+    ): void {
+        $payload = Apps::buildUserHookPayload($user, $eventType, $changedFields);
+        DB::afterCommit(static function () use ($hookName, $payload) {
+            if (app()->bound('swoole')) {
+                self::taskDeliver(new AppUserHookTask($hookName, $payload));
+                return;
+            }
+            // 非 Swoole 环境（artisan / 批量导入等）同步回退投递，避免静默丢弃 Hook
+            Apps::sendUserHookPayload($hookName, $payload);
+        });
+    }
+
+    /**
      * 成员部门关系变更时显式派发 user_update hook（department 已迁至 user_department_members 表）
      *
      * @param User|int $user
@@ -42,7 +71,7 @@ class UserObserver extends AbstractObserver
         $eventType = ($currentUserid > 0 && $currentUserid === $user->userid)
             ? 'profile_update'
             : 'admin_update';
-        Apps::dispatchUserHook($user, 'user_update', $eventType, ['department']);
+        self::deliverUserHookAfterCommit($user, 'user_update', $eventType, ['department']);
     }
 
     /**
@@ -98,12 +127,15 @@ class UserObserver extends AbstractObserver
 
             if ($originalDisableAt && !$currentDisableAt) {
                 // disable_at 从有值变为 null → 取消离职 (restore)
-                Apps::dispatchUserHook($user, 'user_onboard', 'restore');
+                self::deliverUserHookAfterCommit($user, 'user_onboard', 'restore');
             } elseif (!$originalDisableAt && $currentDisableAt) {
                 // disable_at 从 null 变为有值 → 离职 (offboarded)
-                Apps::dispatchUserHook($user, 'user_offboard', 'offboarded');
-                // 离职清除该用户全部应用角标
-                Badge::clearByUser((int)$user->userid);
+                self::deliverUserHookAfterCommit($user, 'user_offboard', 'offboarded');
+                // 离职清除该用户全部应用角标（事务提交后执行，避免回滚时误清）
+                $userid = (int)$user->userid;
+                DB::afterCommit(static function () use ($userid) {
+                    Badge::clearByUser($userid);
+                });
             }
             return;
         }
@@ -127,7 +159,7 @@ class UserObserver extends AbstractObserver
             $eventType = ($currentUserid > 0 && $currentUserid === $user->userid)
                 ? 'profile_update'
                 : 'admin_update';
-            Apps::dispatchUserHook($user, 'user_update', $eventType, $changedFields);
+            self::deliverUserHookAfterCommit($user, 'user_update', $eventType, $changedFields);
         }
     }
 
@@ -144,11 +176,14 @@ class UserObserver extends AbstractObserver
 
         // 触发 user_offboard (delete) hook
         if (!$user->bot) {
-            Apps::dispatchUserHook($user, 'user_offboard', 'delete');
+            self::deliverUserHookAfterCommit($user, 'user_offboard', 'delete');
         }
 
-        // 清除该用户全部应用角标
-        Badge::clearByUser((int)$user->userid);
+        // 清除该用户全部应用角标（事务提交后执行，避免回滚时误清）
+        $userid = (int)$user->userid;
+        DB::afterCommit(static function () use ($userid) {
+            Badge::clearByUser($userid);
+        });
     }
 }
 

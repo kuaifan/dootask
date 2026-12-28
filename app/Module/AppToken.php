@@ -183,7 +183,8 @@ class AppToken
      */
     public static function authorize(string $token, string $path): void
     {
-        $payload = Cache::get(self::cacheKey($token));
+        $cacheKey = self::cacheKey($token);
+        $payload = Cache::get($cacheKey);
         if (!is_array($payload) || self::installMark($payload['appid']) !== $payload['install_mark']) {
             throw new ApiException('应用令牌无效或已过期', [], self::RET_INVALID);
         }
@@ -191,6 +192,14 @@ class AppToken
         $isServiceToken = str_starts_with($token, self::SERVICE_PREFIX);
         if (($scope === 'service') !== $isServiceToken) {
             throw new ApiException('应用令牌无效或已过期', [], self::RET_INVALID);
+        }
+        $userToken = (string)($payload['user_token'] ?? '');
+        if (!$isServiceToken) {
+            // 升级切换 AuthToken v2 后，若旧缓存仍持有空值或 3DES 等非法 user_token，主动失效以便微应用重新换票
+            if ($userToken === '' || !str_starts_with($userToken, AuthToken::PREFIX) || AuthToken::decode($userToken) === null) {
+                Cache::forget($cacheKey);
+                throw new ApiException('应用令牌无效或已过期', [], self::RET_INVALID);
+            }
         }
         $path = trim(preg_replace('/^api\//', '', trim($path, '/')), '/');
         if ($scope === 'service') {
@@ -205,11 +214,11 @@ class AppToken
             'token' => $token,
             'userid' => (int)($payload['userid'] ?? 0),
             'appid' => $payload['appid'],
-            'user_token' => (string)($payload['user_token'] ?? ''),
+            'user_token' => $userToken,
             'scope' => $scope,
         ]);
         if ($scope !== 'service') {
-            Doo::load($payload['user_token']);
+            Doo::load($userToken);
         }
     }
 

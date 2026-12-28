@@ -73,7 +73,7 @@ class ReportTemplate
 
         // 生成唯一标识
         $sign = Report::generateSign($type, 0, Carbon::instance($start_time), $user);
-        $one = Report::whereSign($sign)->whereType($type)->first();
+        $one = Report::whereUserid($user->userid)->whereSign($sign)->whereType($type)->first();
 
         // 如果已经提交了相关汇报
         if ($one && $existing) {

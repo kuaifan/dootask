@@ -87,8 +87,14 @@ class Report extends AbstractModel
 
     public function receivesUser(): BelongsToMany
     {
-        return $this->belongsToMany(User::class, ReportReceive::class, "rid", "userid")
+        $fields = array_map(
+            fn(string $field) => 'users.' . $field,
+            array_values(array_diff(User::$basicField, ['email']))
+        );
+        $relation = $this->belongsToMany(User::class, ReportReceive::class, "rid", "userid")
             ->withPivot("receive_at", "read");
+        $relation->select($fields);
+        return $relation;
     }
 
     public function aiAnalyses(): HasMany

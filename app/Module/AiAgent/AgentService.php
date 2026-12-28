@@ -265,18 +265,19 @@ class AgentService
     /**
      * 为 task / project 作用域的嵌入式 AI 会话补充自定义字段定义或当前任务字段摘要
      *
+     * @param User $user
      * @param AiConversation $conversation
      * @param array|null $pageContext
      * @return array|null
      */
-    private static function enrichCustomFieldsContext(AiConversation $conversation, ?array $pageContext): ?array
+    private static function enrichCustomFieldsContext(User $user, AiConversation $conversation, ?array $pageContext): ?array
     {
         try {
             if ($conversation->scope === 'task') {
                 $taskId = intval($pageContext['task_id'] ?? (ctype_digit((string)$conversation->scope_ref) ? $conversation->scope_ref : 0));
                 if ($taskId > 0) {
                     $task = ProjectTask::find($taskId);
-                    if ($task && (int)$task->parent_id === 0) {
+                    if ($task && (int)$task->parent_id === 0 && $task->canBeViewedBy($user)) {
                         $summary = ProjectFieldService::buildReadableSummaryForTask($task);
                         if (count($summary) > 0) {
                             $pageContext = is_array($pageContext) ? $pageContext : [];
@@ -343,7 +344,7 @@ class AgentService
             $fd = 0;
         }
         $pageContext = $userMessage->page_context ? Base::json2array($userMessage->page_context) : null;
-        $pageContext = self::enrichCustomFieldsContext($conversation, $pageContext);
+        $pageContext = self::enrichCustomFieldsContext($user, $conversation, $pageContext);
 
         $locale = trim((string)($params['locale'] ?? '')) ?: (string)$user->lang;
         $payload = [

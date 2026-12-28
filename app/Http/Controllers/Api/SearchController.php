@@ -235,18 +235,20 @@ class SearchController extends AbstractController
         if (Apps::isInstalled('search')) {
             $results = ManticoreTask::search($user->userid, $key, $searchType, $take);
 
-            // 补充任务完整信息
+            // 补充任务完整信息（回表二次校验任务可见性，过滤无权查看的私密任务）
             $taskIds = array_column($results, 'task_id');
+            $formattedResults = [];
             if (!empty($taskIds)) {
                 $tasks = ProjectTask::with(['taskUser', 'taskTag'])
-                    ->whereIn('id', $taskIds)
+                    ->whereIn('project_tasks.id', $taskIds)
+                    ->visibleTo($user)
                     ->get()
                     ->keyBy('id');
 
-                foreach ($results as &$item) {
+                foreach ($results as $item) {
                     $taskData = $tasks->get($item['task_id']);
                     if ($taskData) {
-                        $item = array_merge($taskData->toArray(), [
+                        $formattedResults[] = array_merge($taskData->toArray(), [
                             'relevance' => $item['relevance'] ?? 0,
                             'desc_preview' => $item['desc_preview'] ?? null,
                             'content_preview' => $item['content_preview'] ?? null,
@@ -254,9 +256,10 @@ class SearchController extends AbstractController
                     }
                 }
             }
+            $results = $formattedResults;
         } else {
             // MySQL 回退搜索
-            $results = $this->searchTaskByMysql($user->userid, $key, $take);
+            $results = $this->searchTaskByMysql($user, $key, $take);
         }
 
         return Base::retSuccess('success', $results);
@@ -265,21 +268,22 @@ class SearchController extends AbstractController
     /**
      * MySQL 回退搜索任务
      *
-     * @param int $userid 用户ID
+     * @param User $user 当前用户
      * @param string $key 搜索关键词
      * @param int $take 获取数量
      * @return array
      */
-    private function searchTaskByMysql(int $userid, string $key, int $take): array
+    private function searchTaskByMysql(User $user, string $key, int $take): array
     {
         $tasks = ProjectTask::with(['taskUser', 'taskTag'])
-            ->whereIn('project_tasks.project_id', function ($query) use ($userid) {
+            ->whereIn('project_tasks.project_id', function ($query) use ($user) {
                 $query->select('project_id')
                     ->from('project_users')
-                    ->where('userid', $userid);
+                    ->where('userid', $user->userid);
             })
             ->whereNull('project_tasks.archived_at')
             ->whereNull('project_tasks.deleted_at')
+            ->visibleTo($user)
             ->searchByKeyword($key)
             ->orderByDesc('project_tasks.id')
             ->take($take)

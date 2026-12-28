@@ -6,7 +6,6 @@ use App\Exceptions\ApiException;
 use App\Models\User;
 use App\Models\UserAccessToken;
 use App\Models\UserDevice;
-use App\Module\Interface\DooSo;
 use App\Services\RequestContext;
 use Cache;
 use Carbon\Carbon;
@@ -175,7 +174,6 @@ class AccessToken
 
     /**
      * 背后的登录 token：不记设备，按帐号密钥区分，改密码后换新
-     * - 这时 Doo 还没加载，用临时实例编码，避免把没有 token 的实例缓存进请求上下文
      *
      * @param UserAccessToken $row
      * @param User $user
@@ -183,9 +181,9 @@ class AccessToken
      */
     private static function userToken(UserAccessToken $row, User $user): string
     {
-        $key = 'access_token_session:' . $row->id . ':' . md5($user->email . '|' . $user->encrypt);
+        $key = 'access_token_session:v2:' . $row->id . ':' . md5($user->email . '|' . $user->encrypt);
         return Cache::remember($key, self::SESSION_TTL, function () use ($user) {
-            $userToken = (new DooSo())->tokenEncode($user->userid, $user->email, $user->encrypt, 1);
+            $userToken = Doo::tokenEncode($user->userid, $user->email, $user->encrypt, 1);
             Cache::put(UserDevice::ck(md5($userToken)), $user->userid, self::SESSION_TTL + 60);
             return $userToken;
         });

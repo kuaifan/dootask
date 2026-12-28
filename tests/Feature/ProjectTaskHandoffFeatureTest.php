@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Models\UserDepartment;
 use App\Models\UserDepartmentMember;
 use App\Module\Base;
+use App\Module\Doo;
 use App\Module\Interface\DooSo;
 use App\Module\ProjectTaskHandoffService;
 use App\Module\ProjectTaskHandoffRecord;
@@ -104,9 +105,9 @@ class ProjectTaskHandoffFeatureTest extends TestCase
     {
         RequestContext::clean();
         $doo = Mockery::mock(DooSo::class);
-        $doo->shouldReceive('userId')->andReturn($user->userid);
         $doo->shouldReceive('translate')->andReturnUsing(fn ($value) => $value);
         RequestContext::save('doo_instance', $doo);
+        Doo::load(Doo::tokenEncode($user->userid, (string) $user->email, (string) $user->encrypt, 1));
         RequestContext::save('auth', $user);
     }
 

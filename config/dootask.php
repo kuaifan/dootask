@@ -44,6 +44,13 @@ return [
     // 临时文件自动清理天数（DeleteTmpTask）
     'auto_empty_temp_file' => env('AUTO_EMPTY_TEMP_FILE', 30),
 
+    // 远程图片抓取允许的内网主机白名单（逗号分隔，如 "img.corp.local,10.0.1.20,*.intranet.corp"）
+    // 仅放行 RFC1918 等私有网段；环回地址、链路本地/云元数据及内部容器服务名始终禁止
+    'remote_image_allow_hosts' => array_values(array_filter(array_map(
+        static fn (string $host): string => strtolower(trim($host)),
+        explode(',', (string) env('REMOTE_IMAGE_ALLOW_HOSTS', ''))
+    ))),
+
     // APP 推送「系统配置」使用的官方 DooPush 应用（App Key 随客户端公开，不是密钥）
     'doopush_system' => [
         'base_url' => env('DOOPUSH_SYSTEM_BASE_URL', 'https://doopush.com/api/v1'),
@@ -69,6 +76,15 @@ return [
 
     // 在线授权：冻结（租约过期）后到吊销的宽限天数（OnlineLicense）
     'online_license_grace_days' => env('ONLINE_LICENSE_GRACE_DAYS', 14),
+
+    // Bot Webhook 内网白名单（逗号分隔；支持精确 host/IP、*.corp.local 通配子域名，或 * 允许 RFC1918 等私有网段；环回/云元数据/内部容器名始终禁止）
+    'bot_webhook_allow_hosts' => (string) env('BOT_WEBHOOK_ALLOW_HOSTS', ''),
+
+    // 出站 HTTP 请求 TLS 证书校验开关：默认 true；私有化自签证书环境可设为 false 关闭校验
+    'http_ssl_verify' => filter_var(env('HTTP_SSL_VERIFY', true), FILTER_VALIDATE_BOOLEAN),
+
+    // 出站 HTTP 请求自定义 CA 证书路径（企业私有 CA 场景，文件存在可读时传递给 CURLOPT_CAINFO）
+    'http_ca_bundle' => (string) env('HTTP_CA_BUNDLE', ''),
 
     // 应用最低版本：低于这里登记版本的应用不打开窗口、不加载扩展，提示需要更新（appid => 版本号）
     // 官方应用改用新协议发版后，在这里登记对应版本

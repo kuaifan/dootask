@@ -13,6 +13,7 @@ use App\Module\Base;
 use App\Tasks\PushTask;
 use App\Exceptions\ApiException;
 use App\Observers\ProjectTaskObserver;
+use App\Services\RequestContext;
 use Hhxsv5\LaravelS\Swoole\Task\Task;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -77,6 +78,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @method static \Illuminate\Database\Eloquent\Builder|AbstractModel remove()
  * @method static \Illuminate\Database\Eloquent\Builder|AbstractModel saveOrIgnore()
  * @method static \Illuminate\Database\Eloquent\Builder|ProjectTask searchByKeyword(string $keyword)
+ * @method static \Illuminate\Database\Eloquent\Builder|ProjectTask visibleTo(\App\Models\User $user)
  * @method static \Illuminate\Database\Eloquent\Builder|ProjectTask whereArchivedAt($value)
  * @method static \Illuminate\Database\Eloquent\Builder|ProjectTask whereArchivedFollow($value)
  * @method static \Illuminate\Database\Eloquent\Builder|ProjectTask whereArchivedUserid($value)
@@ -642,6 +644,7 @@ class ProjectTask extends AbstractModel
                     $subtask['parent_id'] = $task->id;
                     $subtask['project_id'] = $task->project_id;
                     $subtask['column_id'] = $task->column_id;
+                    $subtask['visibility'] = $task->visibility;
                     self::addTask($subtask);
                 }
             }
@@ -2253,14 +2256,285 @@ class ProjectTask extends AbstractModel
     }
 
     /**
-     * 获取任务（会员有任务权限 或 会员存在项目内）
+     * 获取任务的有效可见性（子任务继承父任务的私密可见性设置）
+     * @param self|null $parentTask 输出参数：若为子任务且父任务存在，返回父任务实例
+     * @return int 1-项目人员 2-任务人员 3-指定成员
+     */
+    public function effectiveVisibility(?self &$parentTask = null): int
+    {
+        $selfVisibility = intval($this->visibility) ?: 1;
+        $parentId = intval($this->parent_id);
+        if ($parentId > 0) {
+            $parentTask = self::withTrashed()->find($parentId);
+            if ($parentTask) {
+                $parentVisibility = intval($parentTask->visibility) ?: 1;
+                if ($parentVisibility !== 1) {
+                    return $parentVisibility;
+                }
+            }
+        }
+        return $selfVisibility;
+    }
+
+    /**
+     * 判断指定用户是否有权限查看当前任务
+     *
+     * 规则与 task__one / task__lists 一致：
+     * - 项目负责人/项目管理员：可查看该项目下全部任务（含私密任务与子任务）
+     * - 任务负责人/协助人：可查看本任务（主任务同时放行其子任务成员；子任务同时放行其父任务成员）
+     * - 任务创建人（须仍为项目成员）：可查看本人创建的任务（子任务同时放行父任务创建人），防止创建私密任务未加自己为负责人时被锁死
+     * - visibility=1（且父任务非私密）：项目成员及任务群聊成员可见
+     * - visibility=2（任务人员）：仅项目负责人/管理员、任务成员与任务创建人可见
+     * - visibility=3（指定成员）：在 visibility=2 基础上放行指定可见成员（子任务继承父任务指定可见成员，须仍为项目成员）
+     *
+     * @param User $user
+     * @param Project|null $project 可选，已加载的所属项目实例
+     * @return bool
+     */
+    public function canBeViewedBy(User $user, ?Project $project = null): bool
+    {
+        $userid = intval($user->userid);
+        if ($userid <= 0) {
+            return false;
+        }
+
+        $projectId = intval($this->project_id);
+        $inProject = false;
+        $isProjectOwner = false;
+
+        if (
+            $project !== null
+            && intval($project->id) === $projectId
+            && $userid === User::userid()
+            && array_key_exists('owner', $project->getAttributes())
+            && $project->getAttributes()['owner'] !== null
+        ) {
+            $inProject = true;
+            $isProjectOwner = in_array(intval($project->getAttributes()['owner']), [
+                ProjectUser::OWNER_PRIMARY,
+                ProjectUser::OWNER_DEPUTY,
+            ], true);
+        } elseif ($projectId > 0) {
+            $projectUser = ProjectUser::whereProjectId($projectId)->whereUserid($userid)->first();
+            if ($projectUser) {
+                $inProject = true;
+                $isProjectOwner = in_array(intval($projectUser->owner), [
+                    ProjectUser::OWNER_PRIMARY,
+                    ProjectUser::OWNER_DEPUTY,
+                ], true);
+            }
+        }
+
+        // 项目负责人 / 项目管理员：可见项目内全部任务
+        if ($isProjectOwner) {
+            return true;
+        }
+
+        // 任务负责人 / 协助人（主任务同时放行子任务成员；子任务同时放行父任务成员）
+        $taskId = intval($this->id);
+        $parentId = intval($this->parent_id);
+        $isTaskMember = ProjectTaskUser::whereUserid($userid)
+            ->where(function ($query) use ($taskId, $parentId) {
+                $query->where('task_id', $taskId);
+                if ($parentId > 0) {
+                    $query->orWhere('task_id', $parentId);
+                } else {
+                    $query->orWhere('task_pid', $taskId);
+                }
+            })
+            ->exists();
+        if ($isTaskMember) {
+            return true;
+        }
+
+        // 任务创建人（须仍为项目成员）
+        if ($inProject && intval($this->userid) === $userid) {
+            return true;
+        }
+
+        // 计算有效可见性（子任务继承父任务私密可见性）
+        $parentTask = null;
+        $effectiveVisibility = $this->effectiveVisibility($parentTask);
+
+        // 子任务的父任务创建人（须仍为项目成员）
+        if ($inProject && $parentTask && intval($parentTask->userid) === $userid) {
+            return true;
+        }
+
+        // 项目人员可见
+        if ($effectiveVisibility === 1) {
+            if ($inProject) {
+                return true;
+            }
+            // 兼容：被拉入任务群聊的成员可访问非私密任务
+            if (intval($this->dialog_id) > 0) {
+                return WebSocketDialogUser::whereDialogId(intval($this->dialog_id))
+                    ->whereUserid($userid)
+                    ->exists();
+            }
+            return false;
+        }
+
+        // 指定成员可见（visibility=3）：须仍为项目成员且在当前任务或父任务的指定可见名单内
+        if ($effectiveVisibility === 3 && $inProject) {
+            $visibilityTaskIds = [$taskId];
+            if ($parentTask) {
+                $visibilityTaskIds[] = intval($parentTask->id);
+            }
+            return ProjectTaskVisibilityUser::whereIn('task_id', $visibilityTaskIds)
+                ->whereUserid($userid)
+                ->exists();
+        }
+
+        return false;
+    }
+
+    /**
+     * 过滤指定用户有权限查看的任务（含项目归属、任务成员、指定可见成员、子任务继承父任务可见性）
+     *
+     * @param \Illuminate\Database\Eloquent\Builder $query
+     * @param User $user
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    public function scopeVisibleTo($query, User $user)
+    {
+        $userid = intval($user->userid);
+        if ($userid <= 0) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query->where(function ($outer) use ($userid) {
+            // 1. 项目负责人 / 项目管理员：可见该项目内全部任务
+            $outer->whereExists(function ($sub) use ($userid) {
+                $sub->selectRaw('1')
+                    ->from('project_users as vis_pu_owner')
+                    ->whereColumn('vis_pu_owner.project_id', 'project_tasks.project_id')
+                    ->where('vis_pu_owner.userid', $userid)
+                    ->whereIn('vis_pu_owner.owner', [ProjectUser::OWNER_PRIMARY, ProjectUser::OWNER_DEPUTY]);
+            })
+            // 2. 任务负责人 / 协助人（主任务含其子任务成员，子任务含其父任务成员）
+            ->orWhereExists(function ($sub) use ($userid) {
+                $sub->selectRaw('1')
+                    ->from('project_task_users as vis_ptu')
+                    ->where('vis_ptu.userid', $userid)
+                    ->where(function ($q) {
+                        $q->whereColumn('vis_ptu.task_id', 'project_tasks.id')
+                            ->orWhere(function ($qMain) {
+                                $qMain->where(function ($qRoot) {
+                                    $qRoot->where('project_tasks.parent_id', 0)
+                                        ->orWhereNull('project_tasks.parent_id');
+                                })->whereColumn('vis_ptu.task_pid', 'project_tasks.id');
+                            })
+                            ->orWhere(function ($qSub) {
+                                $qSub->where('project_tasks.parent_id', '>', 0)
+                                    ->whereColumn('vis_ptu.task_id', 'project_tasks.parent_id');
+                            });
+                    });
+            })
+            // 3. 任务创建人（须仍为项目成员；若是子任务，本人创建或父任务创建人均可见）
+            ->orWhere(function ($qCreator) use ($userid) {
+                $qCreator->whereExists(function ($sub) use ($userid) {
+                    $sub->selectRaw('1')
+                        ->from('project_users as vis_pu_creator')
+                        ->whereColumn('vis_pu_creator.project_id', 'project_tasks.project_id')
+                        ->where('vis_pu_creator.userid', $userid);
+                })
+                ->where(function ($qc) use ($userid) {
+                    $qc->where('project_tasks.userid', $userid)
+                        ->orWhere(function ($qSubParentCreator) use ($userid) {
+                            $qSubParentCreator->where('project_tasks.parent_id', '>', 0)
+                                ->whereExists(function ($sub) use ($userid) {
+                                    $sub->selectRaw('1')
+                                        ->from('project_tasks as vis_parent_creator')
+                                        ->whereColumn('vis_parent_creator.id', 'project_tasks.parent_id')
+                                        ->where('vis_parent_creator.userid', $userid);
+                                });
+                        });
+                });
+            })
+            // 4. 项目成员可见（当前用户是项目成员，且任务本身及父任务均非私密）
+            ->orWhere(function ($qPublic) use ($userid) {
+                $qPublic->whereExists(function ($sub) use ($userid) {
+                    $sub->selectRaw('1')
+                        ->from('project_users as vis_pu_member')
+                        ->whereColumn('vis_pu_member.project_id', 'project_tasks.project_id')
+                        ->where('vis_pu_member.userid', $userid);
+                })
+                ->where(function ($vq) {
+                    $vq->where('project_tasks.visibility', 1)
+                        ->orWhereNull('project_tasks.visibility')
+                        ->orWhere('project_tasks.visibility', 0);
+                })
+                ->where(function ($pq) {
+                    $pq->where('project_tasks.parent_id', 0)
+                        ->orWhereNull('project_tasks.parent_id')
+                        ->orWhereNotExists(function ($sub) {
+                            $sub->selectRaw('1')
+                                ->from('project_tasks as vis_parent_pub')
+                                ->whereColumn('vis_parent_pub.id', 'project_tasks.parent_id')
+                                ->whereNotNull('vis_parent_pub.visibility')
+                                ->whereNotIn('vis_parent_pub.visibility', [0, 1]);
+                        });
+                });
+            })
+            // 4. 指定成员可见（当前用户是项目成员，且有效可见性为 3 并在指定可见名单中，子任务继承父任务）
+            ->orWhere(function ($qAppoint) use ($userid) {
+                $qAppoint->whereExists(function ($sub) use ($userid) {
+                    $sub->selectRaw('1')
+                        ->from('project_users as vis_pu_appoint')
+                        ->whereColumn('vis_pu_appoint.project_id', 'project_tasks.project_id')
+                        ->where('vis_pu_appoint.userid', $userid);
+                })
+                ->where(function ($vq) {
+                    $vq->where(function ($qParent3) {
+                        $qParent3->where('project_tasks.parent_id', '>', 0)
+                            ->whereExists(function ($sub) {
+                                $sub->selectRaw('1')
+                                    ->from('project_tasks as vis_parent_v3')
+                                    ->whereColumn('vis_parent_v3.id', 'project_tasks.parent_id')
+                                    ->where('vis_parent_v3.visibility', 3);
+                            });
+                    })->orWhere(function ($qSelf3) {
+                        $qSelf3->where('project_tasks.visibility', 3)
+                            ->where(function ($qNoParentRestrict) {
+                                $qNoParentRestrict->where('project_tasks.parent_id', 0)
+                                    ->orWhereNull('project_tasks.parent_id')
+                                    ->orWhereNotExists(function ($sub) {
+                                        $sub->selectRaw('1')
+                                            ->from('project_tasks as vis_parent_other')
+                                            ->whereColumn('vis_parent_other.id', 'project_tasks.parent_id')
+                                            ->whereNotNull('vis_parent_other.visibility')
+                                            ->whereNotIn('vis_parent_other.visibility', [0, 1]);
+                                    });
+                            });
+                    });
+                })
+                ->whereExists(function ($sub) use ($userid) {
+                    $sub->selectRaw('1')
+                        ->from('project_task_visibility_users as vis_ptvu')
+                        ->where('vis_ptvu.userid', $userid)
+                        ->where(function ($q) {
+                            $q->whereColumn('vis_ptvu.task_id', 'project_tasks.id')
+                                ->orWhere(function ($qSub) {
+                                    $qSub->where('project_tasks.parent_id', '>', 0)
+                                        ->whereColumn('vis_ptvu.task_id', 'project_tasks.parent_id');
+                                });
+                        });
+                });
+            });
+        });
+    }
+
+    /**
+     * 获取任务（会员有任务权限 或 会员存在项目内，默认校验任务可见性）
      * @param int $task_id
-     * @param bool $archived true:仅限未归档, false:仅限已归档, null:不限制
-     * @param bool $trashed true:仅限未删除, false:仅限已删除, null:不限制
+     * @param null|bool $archived true:仅限未归档, false:仅限已归档, null:不限制
+     * @param null|bool $trashed true:仅限未删除, false:仅限已删除, null:不限制
      * @param array $with
+     * @param bool $checkVisibility 是否强制校验任务可见性（默认 true）
      * @return self
      */
-    public static function userTask($task_id, $archived = true, $trashed = true, $with = [])
+    public static function userTask($task_id, $archived = true, $trashed = true, $with = [], bool $checkVisibility = true)
     {
         $builder = self::with($with)->allData()->where("project_tasks.id", intval($task_id));
         if ($trashed === false) {
@@ -2293,6 +2567,17 @@ class ProjectTask extends AbstractModel
             }
         }
         //
+        if ($checkVisibility) {
+            $userid = User::userid();
+            $authUser = $userid > 0 ? RequestContext::get('auth') : null;
+            if (!($authUser instanceof User) && $userid > 0) {
+                $authUser = User::whereUserid($userid)->first();
+            }
+            if (!$authUser || !$task->canBeViewedBy($authUser, $project)) {
+                throw new ApiException('无任务权限', ['task_id' => $task_id, 'force' => 1], -4002);
+            }
+        }
+        //
         return $task;
     }
 
@@ -2316,8 +2601,8 @@ class ProjectTask extends AbstractModel
                 $builder->withTrashed();
             }
             $task = $builder->first();
-            // 仅"全员可见"(visibility=1)的任务走负责人只读视角；指定成员可见的任务交由 userTask 按可见性校验
-            if (!empty($task) && intval($task->visibility) === 1 && UserDepartment::isDepartmentReadonlyProject($departmentView, intval($task->project_id))) {
+            // 仅"全员可见"(有效 visibility=1，含子任务继承父任务可见性)的任务走负责人只读视角；私密任务交由 userTask 按可见性校验
+            if (!empty($task) && $task->effectiveVisibility() === 1 && UserDepartment::isDepartmentReadonlyProject($departmentView, intval($task->project_id))) {
                 if ($archived === true && $task->archived_at != null) {
                     throw new ApiException('任务已归档', ['task_id' => $task_id]);
                 }
