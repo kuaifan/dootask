@@ -1867,15 +1867,19 @@ class ProjectTask extends AbstractModel
         } else {
             $userids = is_array($userid) ? $userid : [$userid];
         }
-        $userids = array_values(array_unique(array_map('intval', $userids)));
+        $userids = array_values(array_unique(array_filter(array_map('intval', $userids), fn($id) => $id > 0)));
         if (empty($userids)) {
             return;
         }
 
+        $taskId = intval($this->id);
+        $projectId = intval($this->project_id);
+        $parentId = intval($this->parent_id);
+
         // 按可见性分组推送
-        $taskUser = ProjectTaskUser::select(['userid', 'owner'])->whereTaskId($data['id'])->get();
-        $ownerList = $taskUser->where('owner', 1)->pluck('userid')->toArray();
-        $assistList = $taskUser->where('owner', 0)->pluck('userid')->toArray();
+        $taskUser = ProjectTaskUser::select(['userid', 'owner'])->whereTaskId($taskId)->get();
+        $ownerList = $taskUser->where('owner', 1)->pluck('userid')->map(fn($v) => intval($v))->toArray();
+        $assistList = $taskUser->where('owner', 0)->pluck('userid')->map(fn($v) => intval($v))->toArray();
 
         $ownerUsers = array_values(array_intersect($userids, $ownerList));
         $assistUsers = array_values(array_diff(array_intersect($userids, $assistList), $ownerUsers));
@@ -1904,21 +1908,66 @@ class ProjectTask extends AbstractModel
             ];
         }
 
-        // 其他人
+        // 其他人（按有效可见性计算，子任务自动继承父任务私密可见性）
+        $parentTask = null;
+        $effectiveVisibility = $this->effectiveVisibility($parentTask);
         $otherUsers = [];
-        switch (intval($data['visibility'])) {
+        switch ($effectiveVisibility) {
             case 1:
                 // 项目人员：除了负责人、协助人项目其他人
-                $otherUsers = array_diff($userids, $ownerUsers, $assistUsers);
+                $otherUsers = array_values(array_diff($userids, $ownerUsers, $assistUsers));
                 break;
             case 2:
-                // 任务人员：除了负责人、协助人
-                // $otherUsers = [];
-                break;
             case 3:
-                // 指定成员
-                $specifys = ProjectTaskVisibilityUser::select(['userid'])->whereTaskId($data['id'])->pluck('userid')->toArray();
-                $otherUsers = array_diff(array_intersect($userids, $specifys), $ownerUsers, $assistUsers);
+                // 任务人员 / 指定成员：项目负责人/管理员 + 关联任务成员（主任务含子任务成员、子任务含父任务成员）+ 创建人（及父任务创建人）
+                $projectUsers = ProjectUser::whereProjectId($projectId)->get(['userid', 'owner']);
+                $projectMemberSet = array_flip(
+                    $projectUsers->pluck('userid')
+                        ->map(fn($v) => intval($v))
+                        ->filter(fn($v) => $v > 0)
+                        ->all()
+                );
+                $allowedOther = $projectUsers
+                    ->filter(fn($row) => in_array(intval($row->owner), [
+                        ProjectUser::OWNER_PRIMARY,
+                        ProjectUser::OWNER_DEPUTY,
+                    ], true))
+                    ->pluck('userid')
+                    ->map(fn($v) => intval($v))
+                    ->filter(fn($v) => $v > 0)
+                    ->all();
+
+                $relatedTaskMembers = $parentId > 0
+                    ? ProjectTaskUser::whereTaskId($parentId)->pluck('userid')->map(fn($v) => intval($v))->all()
+                    : ProjectTaskUser::whereTaskPid($taskId)->pluck('userid')->map(fn($v) => intval($v))->all();
+                $allowedOther = array_merge($allowedOther, $relatedTaskMembers);
+
+                $creatorId = intval($this->userid);
+                if ($creatorId > 0 && isset($projectMemberSet[$creatorId])) {
+                    $allowedOther[] = $creatorId;
+                }
+                if ($parentTask) {
+                    $parentCreatorId = intval($parentTask->userid);
+                    if ($parentCreatorId > 0 && isset($projectMemberSet[$parentCreatorId])) {
+                        $allowedOther[] = $parentCreatorId;
+                    }
+                }
+
+                if ($effectiveVisibility === 3) {
+                    $visibilityTaskIds = [$taskId];
+                    if ($parentTask) {
+                        $visibilityTaskIds[] = intval($parentTask->id);
+                    }
+                    $specifys = ProjectTaskVisibilityUser::whereIn('task_id', $visibilityTaskIds)
+                        ->pluck('userid')
+                        ->map(fn($v) => intval($v))
+                        ->filter(fn($v) => $v > 0 && isset($projectMemberSet[$v]))
+                        ->all();
+                    $allowedOther = array_merge($allowedOther, $specifys);
+                }
+
+                $allowedOther = array_values(array_unique(array_filter($allowedOther, fn($v) => $v > 0)));
+                $otherUsers = array_values(array_diff(array_intersect($userids, $allowedOther), $ownerUsers, $assistUsers));
                 break;
         }
 

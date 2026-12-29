@@ -223,6 +223,44 @@ class FileSecurityP2Test extends TestCase
         $this->assertSame(1, intval($publicFile->fresh()->guest_access));
     }
 
+    public function test_readonly_user_old_client_passing_unchanged_guest_access_succeeds_without_modifying_db(): void
+    {
+        $owner = $this->makeUser('compat_owner');
+        $reader = $this->makeUser('compat_reader');
+
+        // 场景 A：数据库 guest_access=0，旧版 App / 旧缓存 Web 打开链接弹窗固定传 guest_access=no -> 兼容放行
+        $privateFile = $this->makeSharedFile($owner, 0);
+        $this->shareFileTo($privateFile, $reader, 0);
+
+        $compatPrivate = $this->callFileLink($reader, [
+            'id' => $privateFile->id,
+            'refresh' => 'no',
+            'guest_access' => 'no',
+        ]);
+        $this->assertSame(1, $compatPrivate['ret']);
+        $this->assertNotEmpty($compatPrivate['data']['url']);
+        $this->assertNotEmpty($compatPrivate['data']['code']);
+        $this->assertSame(0, $compatPrivate['data']['guest_access']);
+        $this->assertSame(0, $compatPrivate['data']['permission']);
+        $this->assertSame(0, intval($privateFile->fresh()->guest_access));
+
+        // 场景 B：数据库 guest_access=1，旧客户端固定传 guest_access=yes -> 兼容放行且不改库
+        $publicFile = $this->makeSharedFile($owner, 1);
+        $this->shareFileTo($publicFile, $reader, 0);
+
+        $compatPublic = $this->callFileLink($reader, [
+            'id' => $publicFile->id,
+            'refresh' => 'no',
+            'guest_access' => 'yes',
+        ]);
+        $this->assertSame(1, $compatPublic['ret']);
+        $this->assertNotEmpty($compatPublic['data']['url']);
+        $this->assertNotEmpty($compatPublic['data']['code']);
+        $this->assertSame(1, $compatPublic['data']['guest_access']);
+        $this->assertSame(0, $compatPublic['data']['permission']);
+        $this->assertSame(1, intval($publicFile->fresh()->guest_access));
+    }
+
     public function test_write_collaborator_and_owner_can_toggle_guest_access(): void
     {
         $owner = $this->makeUser('rw_owner');

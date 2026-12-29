@@ -303,7 +303,7 @@ class Image
      */
     private static function compressAuto(string $imagePath, string $savePath, int $quality = 100): bool
     {
-        if (strtolower(pathinfo($imagePath, PATHINFO_EXTENSION)) === 'png') {
+        if (strtolower(pathinfo($imagePath, PATHINFO_EXTENSION)) === 'png' && function_exists('proc_open') && function_exists('proc_close')) {
             $quality = min(max($quality, 1), 100);
             $minQuality = max(0, $quality - 20);
             // 通过 argv 数组 + 文件描述符重定向直接调用 pngquant，避免经由 shell 解析路径导致命令注入

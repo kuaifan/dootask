@@ -1734,8 +1734,19 @@ class ProjectController extends AbstractController
         $rawUserids = is_array($userid) ? $userid : explode(',', (string)$userid);
         $targetUserIds = array_values(array_unique(array_filter(array_map('intval', $rawUserids), fn($id) => $id > 0)));
         $timerange = TimeRange::parse(Request::input('timerange') ?: ',');
+        $departmentView = UserDepartment::ownerViewContext($user, true);
+        $readonlyProjectIds = [];
+        $managedTargetUserIds = [];
+        if (!empty($departmentView['enabled'])) {
+            $readonlyProjectIds = array_values(array_diff(
+                $departmentView['project_ids'],
+                $departmentView['own_project_ids']
+            ));
+            $managedMemberUserIds = array_values(array_unique(array_map('intval', $departmentView['member_userids'])));
+            $managedTargetUserIds = array_values(array_intersect($targetUserIds, $managedMemberUserIds));
+        }
         //
-        $list = ProjectTask::with(['taskUser'])
+        $builder = ProjectTask::with(['taskUser'])
             ->select([
                 'projects.name as project_name',
                 'project_tasks.project_id',
@@ -1749,8 +1760,23 @@ class ProjectController extends AbstractController
             ->leftJoin('project_task_users', function ($query) {
                 $query->on('project_tasks.id', '=', 'project_task_users.task_id')->where('project_task_users.owner', '=', 1);
             })
-            ->whereIn('project_task_users.userid', $targetUserIds ?: [0])
-            ->visibleTo($user)
+            ->whereIn('project_task_users.userid', $targetUserIds ?: [0]);
+
+        if (!empty($readonlyProjectIds) && !empty($managedTargetUserIds)) {
+            $builder->where(function ($query) use ($user, $readonlyProjectIds, $managedTargetUserIds) {
+                $query->where(function ($qVisible) use ($user) {
+                    $qVisible->visibleTo($user);
+                })->orWhere(function ($qReadonly) use ($readonlyProjectIds, $managedTargetUserIds) {
+                    $qReadonly->whereIn('project_tasks.project_id', $readonlyProjectIds)
+                        ->whereIn('project_task_users.userid', $managedTargetUserIds)
+                        ->publicEffectiveVisibility();
+                });
+            });
+        } else {
+            $builder->visibleTo($user);
+        }
+
+        $list = $builder
             ->when($timerange->isExist(), function ($query) use ($timerange) {
                 $query->where('project_tasks.start_at', '<=', $timerange->lastTime()->endOfDay());
                 $query->where('project_tasks.end_at', '>=', $timerange->firstTime()->startOfDay());
@@ -2948,16 +2974,29 @@ class ProjectController extends AbstractController
         ProjectPermission::userTaskPermission($project, ProjectPermission::TASK_MOVE, $task);
         //
         $parentTask = ProjectTask::withTrashed()->find($task->parent_id);
+        $rawVisibility = intval($task->visibility) ?: 1;
+        $parentEffectiveVisibility = $parentTask ? $parentTask->effectiveVisibility() : 1;
+        $targetVisibility = $rawVisibility;
+        if ($rawVisibility === 1 && in_array($parentEffectiveVisibility, [2, 3], true)) {
+            $targetVisibility = $parentEffectiveVisibility;
+        }
         $visibilityUserids = [];
-        if ($task->visibility == 3) {
-            $visibilityUserids = ProjectTaskVisibilityUser::whereTaskId($task->id)->pluck('userid')->toArray();
-            if (empty($visibilityUserids) && $parentTask) {
+        if ($targetVisibility === 3) {
+            if ($rawVisibility === 1 && $parentTask) {
                 $visibilityUserids = ProjectTaskVisibilityUser::whereTaskId($parentTask->id)->pluck('userid')->toArray();
+            } else {
+                $visibilityUserids = ProjectTaskVisibilityUser::whereTaskId($task->id)->pluck('userid')->toArray();
+                if (empty($visibilityUserids) && $parentTask) {
+                    $visibilityUserids = ProjectTaskVisibilityUser::whereTaskId($parentTask->id)->pluck('userid')->toArray();
+                }
             }
         }
         //
-        DB::transaction(function () use ($task, $parentTask, $visibilityUserids) {
+        DB::transaction(function () use ($task, $parentTask, $targetVisibility, $visibilityUserids) {
             $task->lockForUpdate();
+            if ($targetVisibility !== intval($task->visibility)) {
+                $task->visibility = $targetVisibility;
+            }
             $task->parent_id = 0;
             if ($parentTask) {
                 $task->p_level = $parentTask->p_level;
@@ -2966,7 +3005,7 @@ class ProjectController extends AbstractController
             }
             $task->save();
             ProjectTaskUser::whereTaskId($task->id)->update(['task_pid' => $task->id]);
-            if ($task->visibility == 3 && !empty($visibilityUserids)) {
+            if (intval($task->visibility) === 3 && !empty($visibilityUserids)) {
                 ProjectTaskVisibilityUser::whereTaskId($task->id)->remove();
                 foreach (array_unique($visibilityUserids) as $userid) {
                     if (!$userid) {
@@ -3106,7 +3145,7 @@ class ProjectController extends AbstractController
         $task->updateTask($param, $updateMarking);
         // 同步支持通过 task/update 直接更新自定义字段（供 AI 工具 / 开放接口使用）
         if (Arr::exists($param, 'custom_fields') && is_array($param['custom_fields']) && (int)$task->parent_id === 0) {
-            ProjectFieldService::saveTaskValues(User::auth(), (int)$task->id, $param['custom_fields']);
+            ProjectFieldService::saveTaskValues(User::auth(), (int)$task->id, $param['custom_fields'], false);
         }
         //
         $data = ProjectTask::oneTask($task->id)->toArray();
@@ -3528,7 +3567,7 @@ class ProjectController extends AbstractController
         $task->moveTask($project_id, $column_id, $flow_item_id, $owner, $assist, $completed, $custom_fields);
         //
         $data = [];
-        $mainTaskModel = ProjectTask::userTask($task_id);
+        $mainTaskModel = ProjectTask::userTask($task_id, true, true, [], false);
         $mainTask = $mainTaskModel?->toArray();
         if ($mainTask && $mainTaskModel) {
             $mainTask['column_name'] = ProjectColumn::whereId($mainTask['column_id'])->value('name');

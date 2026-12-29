@@ -168,7 +168,7 @@ class WebhookUrlGuard
             $resolvedIps = array_values(array_unique($resolvedIps));
         }
 
-        // 3. 逐一校验所有解析出的 IP：硬性拦截优先于白名单；私有网段仅白名单放行
+        // 3. 逐一校验所有解析出的 IP：硬性拦截优先于白名单；私有网段仅命中主机白名单或解析 IP/CIDR 白名单时放行
         $allowRules = self::parseAllowHosts($allowHosts);
         $hostAllowedForPrivate = self::matchesAllowHosts($normalizedHost, $isIpLiteral, $allowRules);
 
@@ -177,7 +177,7 @@ class WebhookUrlGuard
             if ($classification === 'hard_blocked') {
                 return Base::retError('URL格式不正确', ['reason' => 'blocked_ip']);
             }
-            if ($classification === 'private' && !$hostAllowedForPrivate) {
+            if ($classification === 'private' && !$hostAllowedForPrivate && !self::ipMatchesAllowRules($ip, $allowRules)) {
                 return Base::retError('目标地址属于内网网段，如需放行请联系管理员配置 BOT_WEBHOOK_ALLOW_HOSTS', ['reason' => 'private_ip_not_allowed']);
             }
         }
@@ -382,7 +382,7 @@ class WebhookUrlGuard
      * @param array|string|null $allowHosts
      * @return string[]
      */
-    private static function parseAllowHosts(array|string|null $allowHosts): array
+    public static function parseAllowHosts(array|string|null $allowHosts): array
     {
         if ($allowHosts === null) {
             $allowHosts = config('dootask.bot_webhook_allow_hosts', '');
@@ -408,27 +408,26 @@ class WebhookUrlGuard
     }
 
     /**
-     * 检查目标主机是否命中内网白名单规则
+     * 检查目标主机是否命中内网白名单规则（支持精确 host/IP、IPv4/IPv6 CIDR、*.corp.local 通配子域名及 *）
      *
      * @param string $normalizedHost
      * @param bool $isIpLiteral
      * @param string[] $rules
      */
-    private static function matchesAllowHosts(string $normalizedHost, bool $isIpLiteral, array $rules): bool
+    public static function matchesAllowHosts(string $normalizedHost, bool $isIpLiteral, array $rules): bool
     {
         if (empty($rules)) {
             return false;
         }
-        $hostBin = $isIpLiteral ? @inet_pton($normalizedHost) : false;
+        if ($isIpLiteral) {
+            return self::ipMatchesAllowRules($normalizedHost, $rules);
+        }
 
         foreach ($rules as $rule) {
             if ($rule === '*') {
                 return true;
             }
             if (str_starts_with($rule, '*.')) {
-                if ($isIpLiteral) {
-                    continue;
-                }
                 $suffix = substr($rule, 1); // ".corp.local"
                 if (strlen($suffix) > 1 && str_ends_with($normalizedHost, $suffix) && strlen($normalizedHost) > strlen($suffix)) {
                     return true;
@@ -438,9 +437,43 @@ class WebhookUrlGuard
             if ($normalizedHost === $rule) {
                 return true;
             }
-            if ($hostBin !== false && filter_var($rule, FILTER_VALIDATE_IP) !== false) {
+        }
+        return false;
+    }
+
+    /**
+     * 检查解析出的 IP 是否命中白名单中的精确 IP、IPv4/IPv6 CIDR 或 * 规则
+     *
+     * @param string $ip
+     * @param string[] $rules
+     */
+    public static function ipMatchesAllowRules(string $ip, array $rules): bool
+    {
+        if (empty($rules)) {
+            return false;
+        }
+        $ipBin = @inet_pton(trim($ip, '[] '));
+        if ($ipBin === false) {
+            return false;
+        }
+        $embeddedIpv4Bin = strlen($ipBin) === 16 ? self::extractEmbeddedIpv4Bin($ipBin) : null;
+
+        foreach ($rules as $rule) {
+            if ($rule === '*') {
+                return true;
+            }
+            if (str_contains($rule, '/')) {
+                if (self::ipInCidr($ipBin, $rule)) {
+                    return true;
+                }
+                if ($embeddedIpv4Bin !== null && self::ipInCidr($embeddedIpv4Bin, $rule)) {
+                    return true;
+                }
+                continue;
+            }
+            if (filter_var($rule, FILTER_VALIDATE_IP) !== false) {
                 $ruleBin = @inet_pton($rule);
-                if ($ruleBin !== false && $ruleBin === $hostBin) {
+                if ($ruleBin !== false && ($ruleBin === $ipBin || ($embeddedIpv4Bin !== null && $ruleBin === $embeddedIpv4Bin))) {
                     return true;
                 }
             }
@@ -559,11 +592,20 @@ class WebhookUrlGuard
     }
 
     /**
-     * 位级 CIDR 匹配（支持 IPv4 与 IPv6）
+     * 位级 CIDR 匹配（支持 IPv4 与 IPv6，严格校验前缀长度合法性）
      */
     public static function ipInCidr(string $ipBin, string $cidr): bool
     {
-        [$subnet, $prefixLen] = explode('/', $cidr, 2);
+        $parts = explode('/', $cidr);
+        if (count($parts) !== 2) {
+            return false;
+        }
+        [$subnet, $prefixLen] = $parts;
+        $subnet = trim($subnet, '[] ');
+        $prefixLen = trim($prefixLen);
+        if ($prefixLen === '' || preg_match('/^(?:0|[1-9][0-9]*)$/', $prefixLen) !== 1) {
+            return false;
+        }
         $subnetBin = @inet_pton($subnet);
         if ($subnetBin === false || strlen($subnetBin) !== strlen($ipBin)) {
             return false;

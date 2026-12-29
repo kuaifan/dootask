@@ -38,6 +38,8 @@ use App\Models\UserRecentItem;
 use App\Models\UserTag;
 use App\Models\UserTagRecognition;
 use App\Models\UserAppSort;
+use Illuminate\Cache\RedisStore;
+use Illuminate\Redis\Connections\PhpRedisConnection;
 use Illuminate\Support\Facades\DB;
 use App\Models\UserEmailVerification;
 use App\Module\AgoraIO\AgoraTokenGenerator;
@@ -211,7 +213,37 @@ class UsersController extends AbstractController
             return Base::retSuccess("扫码成功");
         }
         //
-        $userid = intval(Cache::pull($key));
+        // 一次性原子取出扫码结果：Redis 走 Lua 仅存在时删除，避免未命中轮询误删并发写入的确认态
+        $store = Cache::getStore();
+        $rawUserId = null;
+        if ($store instanceof RedisStore) {
+            $connection = $store->connection();
+            $lua = "local v = redis.call('GET', KEYS[1]); if v ~= false then redis.call('DEL', KEYS[1]); end; return v;";
+            $raw = $connection->eval($lua, 1, $store->getPrefix() . $key);
+            if ($raw !== false && $raw !== null) {
+                if ($connection instanceof PhpRedisConnection
+                    && ($connection->serialized() || $connection->compressed())
+                    && is_object($connection->client())
+                    && method_exists($connection->client(), '_unpack')
+                ) {
+                    $raw = $connection->client()->_unpack($raw);
+                }
+                if (is_numeric($raw)) {
+                    $rawUserId = $raw;
+                } elseif (is_string($raw)) {
+                    $unserialized = @unserialize($raw, ['allowed_classes' => false]);
+                    $rawUserId = $unserialized !== false ? $unserialized : $raw;
+                } else {
+                    $rawUserId = $raw;
+                }
+            }
+        } else {
+            $rawUserId = Cache::get($key);
+            if ($rawUserId !== null && $rawUserId !== false && $rawUserId !== '') {
+                Cache::forget($key);
+            }
+        }
+        $userid = intval($rawUserId);
         if ($userid > 0 && $user = User::whereUserid($userid)->first()) {
             $array = [
                 'login_num' => $user->login_num + 1,
@@ -2745,16 +2777,20 @@ class UsersController extends AbstractController
         }
         if (Arr::exists($data, 'webhook_url')) {
             $webhookUrl = trim((string) $data['webhook_url']);
-            if ($webhookUrl !== '') {
-                if (strlen($webhookUrl) > 255) {
-                    return Base::retError('webhook地址最长仅支持255个字符。');
+            $isEditingExistingBot = !empty($botId) && !empty($userBot);
+            $currentWebhookUrl = $isEditingExistingBot ? trim((string) ($userBot->webhook_url ?? '')) : '';
+            if (!$isEditingExistingBot || $webhookUrl !== $currentWebhookUrl) {
+                if ($webhookUrl !== '') {
+                    if (strlen($webhookUrl) > 255) {
+                        return Base::retError('webhook地址最长仅支持255个字符。');
+                    }
+                    $webhookCheck = WebhookUrlGuard::validate($webhookUrl);
+                    if (Base::isError($webhookCheck)) {
+                        return Base::retError($webhookCheck['msg']);
+                    }
                 }
-                $webhookCheck = WebhookUrlGuard::validate($webhookUrl);
-                if (Base::isError($webhookCheck)) {
-                    return Base::retError($webhookCheck['msg']);
-                }
+                $upBot['webhook_url'] = $webhookUrl;
             }
-            $upBot['webhook_url'] = $webhookUrl;
         }
         if (Arr::exists($data, 'webhook_events')) {
             $upBot['webhook_events'] = UserBot::normalizeWebhookEvents($data['webhook_events'], false);

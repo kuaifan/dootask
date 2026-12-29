@@ -659,7 +659,7 @@ class DialogSecurityTest extends TestCase
         $this->assertSame(5000, $safeMeta['width']);
         $this->assertSame(5000, $safeMeta['height']);
 
-        // S8-2: formatMsg 单条消息最多抓取 10 张远程图片，超出降级为占位图
+        // S8-2: formatMsg 单条消息最多抓取 10 张远程图片；超出后安全外链优雅降级保留原链接，非法协议/路径仍替换为占位图
         $sysSetting = Base::setting('system', false, true);
         $sysSetting['image_save_local'] = 'open';
         Base::setting('system', $sysSetting);
@@ -673,6 +673,10 @@ class DialogSecurityTest extends TestCase
         for ($i = 1; $i <= 12; $i++) {
             $imgs[] = "<img src=\"https://cdn.example.test/limit_{$rand}_{$i}.png\"/>";
         }
+        // 超出上限后的非法协议/路径穿越仍不得保留
+        $imgs[] = '<img src="file:///etc/passwd#.png"/>';
+        $imgs[] = '<img src="php://filter/resource=/etc/passwd#.png"/>';
+        $imgs[] = '<img src="/uploads/../../.env?.png"/>';
         $html = '<p>' . implode('', $imgs) . '</p>';
 
         $fetchCalls = 0;
@@ -690,7 +694,63 @@ class DialogSecurityTest extends TestCase
         $formatted = WebSocketDialogMsg::formatMsg($html, $dialogId, $fakeFetcher);
         $this->assertSame(WebSocketDialogMsg::MAX_REMOTE_IMAGE_FETCH_PER_MSG, $fetchCalls);
         $this->assertSame(10, substr_count($formatted, "uploads/chat/" . date('Ym') . "/{$dialogId}/"));
-        $this->assertSame(2, substr_count($formatted, 'images/other/imgerr.jpg'));
+        $this->assertStringContainsString("<img class=\"browse\" src=\"https://cdn.example.test/limit_{$rand}_11.png\" alt=\"\"/>", $formatted);
+        $this->assertStringContainsString("<img class=\"browse\" src=\"https://cdn.example.test/limit_{$rand}_12.png\" alt=\"\"/>", $formatted);
+        $this->assertSame(3, substr_count($formatted, 'images/other/imgerr.jpg'));
+    }
+
+    public function test_remote_image_fetcher_supports_cidr_and_resolved_ip_allowlist_while_enforcing_hard_blocks(): void
+    {
+        $dns = static fn (string $host): array => match ($host) {
+            'img.corp.local' => ['192.168.1.50'],
+            'exact.corp.local' => ['10.20.30.40'],
+            'ipv6.corp.local' => ['fd12:3456::1'],
+            'mixed.corp.local' => ['192.168.1.50', '172.16.0.5'],
+            'rebind-loop.corp.local' => ['192.168.1.50', '127.0.0.1'],
+            'imds6.corp.local' => ['fd00:ec2::254'],
+            default => [],
+        };
+
+        config()->set('dootask.remote_image_allow_hosts', ['192.168.1.0/24', '10.20.30.40', 'fd00::/8']);
+
+        // 1. 直接 IP 命中 CIDR / 精确 IP 放行，网段外拒绝
+        $this->assertNotNull(RemoteImageFetcher::validateTargetUrl('http://192.168.1.50/a.png', $dns));
+        $this->assertNotNull(RemoteImageFetcher::validateTargetUrl('http://10.20.30.40/a.png', $dns));
+        $this->assertNotNull(RemoteImageFetcher::validateTargetUrl('http://[fd12:3456::1]/a.png', $dns));
+        $this->assertNull(RemoteImageFetcher::validateTargetUrl('http://192.168.2.50/a.png', $dns));
+        $this->assertNull(RemoteImageFetcher::validateTargetUrl('http://172.16.0.5/a.png', $dns));
+        $this->assertNull(RemoteImageFetcher::validateTargetUrl('http://[fc00::1]/a.png', $dns));
+
+        // 2. 域名解析的私网 IP 全部命中 CIDR / 精确 IP 时放行；存在未命中 IP 时拒绝
+        $this->assertNotNull(RemoteImageFetcher::validateTargetUrl('https://img.corp.local/a.png', $dns));
+        $this->assertNotNull(RemoteImageFetcher::validateTargetUrl('https://exact.corp.local/a.png', $dns));
+        $this->assertNotNull(RemoteImageFetcher::validateTargetUrl('https://ipv6.corp.local/a.png', $dns));
+        $this->assertNull(RemoteImageFetcher::validateTargetUrl('https://mixed.corp.local/a.png', $dns));
+
+        // 3. 环回、链路本地、云元数据（含 fd00:ec2::254）与内部容器名始终硬性禁止
+        config()->set('dootask.remote_image_allow_hosts', ['127.0.0.0/8', '169.254.0.0/16', '100.100.100.200/32', 'fe80::/10', 'fd00::/8', '0.0.0.0/0', '::/0', 'nginx', 'localhost']);
+        foreach ([
+            'http://127.0.0.1/a.png',
+            'http://[::1]/a.png',
+            'http://169.254.169.254/latest/meta-data/',
+            'http://100.100.100.200/latest/meta-data/',
+            'http://[fe80::1]/a.png',
+            'http://[fd00:ec2::254]/a.png',
+            'https://imds6.corp.local/a.png',
+            'https://rebind-loop.corp.local/a.png',
+            'http://nginx/a.png',
+            'http://localhost/a.png',
+        ] as $hardBlockedUrl) {
+            $this->assertNull(
+                RemoteImageFetcher::validateTargetUrl($hardBlockedUrl, $dns),
+                "Expected hard-blocked URL rejected despite CIDR allowlist: {$hardBlockedUrl}"
+            );
+        }
+
+        // 4. 非法 CIDR 写法不得误匹配
+        config()->set('dootask.remote_image_allow_hosts', ['192.168.1.0/abc', '192.168.1.0/33', 'fd00::/129']);
+        $this->assertNull(RemoteImageFetcher::validateTargetUrl('http://192.168.1.50/a.png', $dns));
+        $this->assertNull(RemoteImageFetcher::validateTargetUrl('http://[fd12:3456::1]/a.png', $dns));
     }
 
     public function test_remote_image_fetcher_rechecks_redirects_and_validates_image_mime(): void

@@ -400,7 +400,9 @@ class RemoteImageFetcher
             return null;
         }
 
-        $allowPrivate = self::isHostInAllowList($normalizedHost);
+        $rawAllowHosts = function_exists('config') ? config('dootask.remote_image_allow_hosts', []) : [];
+        $allowRules = WebhookUrlGuard::parseAllowHosts(is_array($rawAllowHosts) || is_string($rawAllowHosts) ? $rawAllowHosts : []);
+        $allowPrivate = WebhookUrlGuard::matchesAllowHosts($normalizedHost, $isIpLiteral, $allowRules);
         $ips = $isIpLiteral
             ? [$normalizedHost]
             : ($dnsResolver !== null ? array_values(array_filter((array) $dnsResolver($normalizedHost), 'is_string')) : self::resolveHostIps($normalizedHost));
@@ -419,8 +421,8 @@ class RemoteImageFetcher
             if (self::isHardBlockedIp($ip)) {
                 return null;
             }
-            // 未在显式白名单内的主机拒绝所有私有/保留 IP 段
-            if (!$allowPrivate && self::isPrivateOrReservedIp($ip)) {
+            // 未在显式白名单内的主机拒绝所有私有/保留 IP 段（但解析出的私网 IP 全部命中精确 IP / CIDR 规则时放行）
+            if (!$allowPrivate && self::isPrivateOrReservedIp($ip) && !WebhookUrlGuard::ipMatchesAllowRules($ip, $allowRules)) {
                 return null;
             }
             $validIps[] = $ip;
@@ -600,7 +602,7 @@ class RemoteImageFetcher
 
     /**
      * 判断主机是否命中 config('dootask.remote_image_allow_hosts') 白名单
-     * 支持精确 host/IP、*.corp.local 通配子域名，或 *（仅放行私有网段，环回/云元数据/内部容器名始终硬性禁止）
+     * 支持精确 host/IP、IPv4/IPv6 CIDR 网段、*.corp.local 通配子域名，或 *（仅放行私有网段，环回/云元数据/内部容器名始终硬性禁止）
      */
     public static function isHostInAllowList(string $host): bool
     {
@@ -609,48 +611,12 @@ class RemoteImageFetcher
             return false;
         }
         $allowHosts = function_exists('config') ? config('dootask.remote_image_allow_hosts', []) : [];
-        if (is_string($allowHosts)) {
-            $allowHosts = explode(',', $allowHosts);
-        }
-        if (!is_array($allowHosts)) {
+        if (!is_array($allowHosts) && !is_string($allowHosts)) {
             return false;
         }
+        $rules = WebhookUrlGuard::parseAllowHosts($allowHosts);
         $isIpLiteral = filter_var($host, FILTER_VALIDATE_IP) !== false;
-        $hostBin = $isIpLiteral ? @inet_pton($host) : false;
-
-        foreach ($allowHosts as $entry) {
-            if (!is_string($entry)) {
-                continue;
-            }
-            $rule = trim(strtolower($entry));
-            if ($rule === '') {
-                continue;
-            }
-            if ($rule === '*') {
-                return true;
-            }
-            $rule = rtrim(trim($rule, '[] '), '.');
-            if ($rule === '') {
-                continue;
-            }
-            if ($rule === $host) {
-                return true;
-            }
-            if ($hostBin !== false && filter_var($rule, FILTER_VALIDATE_IP) !== false) {
-                $ruleBin = @inet_pton($rule);
-                if ($ruleBin !== false && $ruleBin === $hostBin) {
-                    return true;
-                }
-            }
-            // 支持 *.corp.local 通配子域名
-            if (!$isIpLiteral && str_starts_with($rule, '*.')) {
-                $suffix = substr($rule, 1); // ".corp.local"
-                if (strlen($suffix) > 1 && strlen($host) > strlen($suffix) && str_ends_with($host, $suffix)) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return WebhookUrlGuard::matchesAllowHosts($host, $isIpLiteral, $rules);
     }
 
     /**

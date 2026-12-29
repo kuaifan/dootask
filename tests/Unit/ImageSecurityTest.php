@@ -133,6 +133,39 @@ class ImageSecurityTest extends TestCase
         $this->assertStringStartsWith("\x89PNG\r\n\x1a\n", (string) file_get_contents($imagePath));
     }
 
+    public function test_compress_image_skips_pngquant_gracefully_when_proc_open_is_disabled(): void
+    {
+        $imagePath = $this->tempDir . DIRECTORY_SEPARATOR . 'disabled_proc_open.png';
+        $this->createTestPng($imagePath);
+        $beforeSize = filesize($imagePath);
+        $this->assertGreaterThan(5 * 1024, $beforeSize);
+
+        $script = sprintf(
+            'require %s; if (function_exists("proc_open")) { fwrite(STDERR, "proc_open still enabled"); exit(2); } $ok = App\Module\Image::compressImage(%s, 80, 5); echo $ok ? "OK" : "SKIP";',
+            var_export(base_path('vendor/autoload.php'), true),
+            var_export($imagePath, true)
+        );
+
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+        $process = proc_open([PHP_BINARY, '-d', 'disable_functions=proc_open', '-r', $script], $descriptors, $pipes);
+        $this->assertIsResource($process);
+        fclose($pipes[0]);
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exitCode = proc_close($process);
+
+        $this->assertSame(0, $exitCode, "Subprocess with disable_functions=proc_open failed: {$stderr}");
+        $this->assertContains($stdout, ['OK', 'SKIP']);
+        $this->assertFileExists($imagePath);
+        $this->assertStringStartsWith("\x89PNG\r\n\x1a\n", (string) file_get_contents($imagePath));
+    }
+
     public function test_render_crops_and_thumbnails_valid_image(): void
     {
         $relativeFile = $this->uploadRelativeDir . '/sample.png';

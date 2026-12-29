@@ -11,11 +11,16 @@ use App\Models\WebSocketDialog;
 use App\Models\WebSocketDialogMsg;
 use App\Models\WebSocketDialogUser;
 use App\Module\Base;
+use App\Module\Doo;
 use App\Module\Ihttp;
+use App\Module\Interface\DooSo;
 use App\Module\WebhookUrlGuard;
 use App\Services\RequestContext;
 use App\Tasks\BotReceiveMsgTask;
 use Carbon\Carbon;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\RedisStore;
+use Illuminate\Cache\Repository as CacheRepository;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -23,6 +28,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
+use Mockery;
 use ReflectionMethod;
 use Tests\TestCase;
 
@@ -247,6 +253,204 @@ class OutboundAndQrcodeSecurityTest extends TestCase
         foreach ($privateIpUrls as $url) {
             $res = WebhookUrlGuard::validate($url);
             $this->assertFalse(Base::isError($res), "Expected private IP allowed with '*' allowlist: {$url}");
+        }
+    }
+
+    public function test_webhook_guard_supports_cidr_and_resolved_ip_matching_while_enforcing_hard_blocks(): void
+    {
+        config([
+            'database.connections.mysql.host' => 'mariadb',
+            'database.redis.default.host' => '10.99.0.11',
+            'dootask.bot_webhook_allow_hosts' => '192.168.1.0/24, 10.0.0.0/8, fd00::/8, 172.16.9.8',
+        ]);
+
+        // 1. 直接 IP 命中 IPv4/IPv6 CIDR 放行，未命中 CIDR 拒绝
+        $this->assertFalse(Base::isError(WebhookUrlGuard::validate('http://192.168.1.50:8080/hook')));
+        $this->assertFalse(Base::isError(WebhookUrlGuard::validate('http://10.20.30.40/hook')));
+        $this->assertFalse(Base::isError(WebhookUrlGuard::validate('http://[fd12:3456::1]/hook')));
+        $this->assertFalse(Base::isError(WebhookUrlGuard::validate('http://172.16.9.8/hook')));
+
+        $this->assertTrue(Base::isError(WebhookUrlGuard::validate('http://192.168.2.50:8080/hook')));
+        $this->assertTrue(Base::isError(WebhookUrlGuard::validate('http://172.16.9.9/hook')));
+        $this->assertTrue(Base::isError(WebhookUrlGuard::validate('http://[fc00::1]/hook')));
+
+        // 2. 域名解析出的私网 IP 全部命中精确 IP 或 CIDR 时放行
+        $n8nRes = WebhookUrlGuard::validate(
+            'https://n8n.corp.local/webhook',
+            static fn (string $host): array => ['192.168.1.50']
+        );
+        $this->assertFalse(Base::isError($n8nRes));
+        $this->assertSame(['n8n.corp.local:443:192.168.1.50'], $n8nRes['data']['resolve']);
+
+        $exactIpDomainRes = WebhookUrlGuard::validate(
+            'https://exact.corp.local/webhook',
+            static fn (string $host): array => ['172.16.9.8']
+        );
+        $this->assertFalse(Base::isError($exactIpDomainRes));
+
+        $dualStackRes = WebhookUrlGuard::validate(
+            'https://dual.corp.local/webhook',
+            static fn (string $host): array => ['93.184.216.34', '192.168.1.50', 'fd12:3456::1']
+        );
+        $this->assertFalse(Base::isError($dualStackRes));
+
+        // 3. 域名解析出多个私网 IP 但存在未命中白名单的 IP -> 拒绝
+        $partialPrivateRes = WebhookUrlGuard::validate(
+            'https://mixed.corp.local/webhook',
+            static fn (string $host): array => ['192.168.1.50', '172.16.0.5']
+        );
+        $this->assertTrue(Base::isError($partialPrivateRes));
+        $this->assertSame('private_ip_not_allowed', $partialPrivateRes['data']['reason'] ?? null);
+
+        // 4. 硬性禁止目标（环回、链路本地、云元数据、AWS IPv6 IMDS、配置中的 Redis IP、内部容器服务名）即使 CIDR 覆盖也绝不放行
+        $overbroadCidrs = '127.0.0.0/8,169.254.0.0/16,100.100.100.200/32,fe80::/10,fd00::/8,0.0.0.0/0,::/0,nginx,redis,dootask-php';
+        foreach ([
+            'http://127.0.0.1/hook',
+            'http://[::1]/hook',
+            'http://169.254.169.254/latest/meta-data/',
+            'http://100.100.100.200/latest/meta-data/',
+            'http://[fe80::1]/hook',
+            'http://[fd00:ec2::254]/latest/meta-data/',
+            'http://10.99.0.11:6379/',
+            'http://nginx/hook',
+            'http://redis:6379/',
+            'http://dootask-php/hook',
+        ] as $hardBlockedUrl) {
+            $res = WebhookUrlGuard::validate($hardBlockedUrl, static fn (): array => ['192.168.1.50'], $overbroadCidrs);
+            $this->assertTrue(Base::isError($res), "Expected hard-blocked target to be rejected despite CIDR allowlist: {$hardBlockedUrl}");
+        }
+
+        // 域名解析混入环回/元数据 IP 必须被硬性拦截
+        $mixedLoopback = WebhookUrlGuard::validate(
+            'https://rebind.corp.local/webhook',
+            static fn (): array => ['192.168.1.50', '127.0.0.1'],
+            $overbroadCidrs
+        );
+        $this->assertTrue(Base::isError($mixedLoopback));
+        $this->assertSame('blocked_ip', $mixedLoopback['data']['reason'] ?? null);
+
+        // 5. 非法 CIDR 写法不得误匹配为 /0
+        $malformedCidrs = '192.168.1.0/abc, 192.168.1.0/, 192.168.1.0/33, 192.168.1.0/-1, 192.168.1.0/24/8, fd00::/129';
+        $this->assertTrue(Base::isError(WebhookUrlGuard::validate('http://192.168.1.50/hook', null, $malformedCidrs)));
+        $this->assertTrue(Base::isError(WebhookUrlGuard::validate('http://[fd12:3456::1]/hook', null, $malformedCidrs)));
+    }
+
+    public function test_bot_edit_allows_editing_legacy_intranet_bot_when_webhook_url_unchanged(): void
+    {
+        config(['dootask.bot_webhook_allow_hosts' => '']);
+        $usingFallbackSqlite = $this->ensureBotCommandTables();
+        if (!$usingFallbackSqlite) {
+            DB::beginTransaction();
+        }
+
+        try {
+            $rand = bin2hex(random_bytes(4));
+            $owner = User::createInstance([
+                'email' => "bot_edit_owner_{$rand}@dootask.test",
+                'nickname' => "Owner {$rand}",
+                'encrypt' => 'ab12cd',
+                'password' => '',
+                'bot' => 0,
+            ]);
+            $owner->save();
+
+            $botUser = User::createInstance([
+                'email' => "user-normal-edit-{$rand}@bot.system",
+                'nickname' => "Legacy Bot {$rand}",
+                'encrypt' => 'ef34gh',
+                'password' => '',
+                'bot' => 1,
+            ]);
+            $botUser->save();
+
+            $legacyUrl = 'http://10.0.0.5/legacy-hook';
+            $userBot = null;
+            UserBot::withoutEvents(static function () use ($owner, $botUser, $legacyUrl, &$userBot): void {
+                $userBot = UserBot::createInstance([
+                    'userid' => $owner->userid,
+                    'bot_id' => $botUser->userid,
+                    'clear_day' => 7,
+                    'webhook_url' => $legacyUrl,
+                    'webhook_events' => [UserBot::WEBHOOK_EVENT_MESSAGE],
+                ]);
+                $userBot->save();
+            });
+
+            $callBotEdit = function (array $payload) use ($owner): array {
+                $request = Request::create('/api/users/bot/edit', 'POST', $payload);
+                $this->app->instance('request', $request);
+                Facade::clearResolvedInstance('request');
+                RequestContext::clean();
+
+                $doo = Mockery::mock(DooSo::class);
+                $doo->shouldReceive('translate')->andReturnUsing(fn ($value) => (string) $value);
+                RequestContext::save('doo_instance', $doo);
+                Doo::load(Doo::tokenEncode($owner->userid, (string) $owner->email, (string) $owner->encrypt, 1));
+                RequestContext::save('auth', $owner);
+
+                return (new UsersController())->bot__edit();
+            };
+
+            // 1. 编辑名称/事件/清理天数，携带未改动的原内网 webhook_url -> 允许保存且原 URL 不变
+            $unchangedRes = $callBotEdit([
+                'id' => $botUser->userid,
+                'name' => 'Renamed Legacy Bot',
+                'clear_day' => 30,
+                'webhook_url' => ' ' . $legacyUrl . ' ',
+                'webhook_events' => [UserBot::WEBHOOK_EVENT_MESSAGE, UserBot::WEBHOOK_EVENT_MEMBER_JOIN],
+            ]);
+            $this->assertSame(1, $unchangedRes['ret']);
+            $this->assertSame('Renamed Legacy Bot', $unchangedRes['data']['name']);
+            $this->assertSame(30, $unchangedRes['data']['clear_day']);
+            $this->assertSame($legacyUrl, $unchangedRes['data']['webhook_url']);
+            $this->assertSame([UserBot::WEBHOOK_EVENT_MESSAGE, UserBot::WEBHOOK_EVENT_MEMBER_JOIN], $unchangedRes['data']['webhook_events']);
+            $userBot->refresh();
+            $this->assertSame($legacyUrl, $userBot->webhook_url);
+
+            // 2. 修改 webhook_url 为新的未放行内网/环回地址 -> 严格拦截，原值不被篡改
+            $changedPrivateRes = $callBotEdit([
+                'id' => $botUser->userid,
+                'name' => 'Should Not Apply',
+                'webhook_url' => 'http://10.0.0.6/new-hook',
+            ]);
+            $this->assertSame(0, $changedPrivateRes['ret']);
+            $this->assertStringContainsString('BOT_WEBHOOK_ALLOW_HOSTS', (string) ($changedPrivateRes['msg'] ?? ''));
+
+            $changedLoopbackRes = $callBotEdit([
+                'id' => $botUser->userid,
+                'name' => 'Should Not Apply',
+                'webhook_url' => 'http://127.0.0.1:6379/ssrf',
+            ]);
+            $this->assertSame(0, $changedLoopbackRes['ret']);
+            $userBot->refresh();
+            $this->assertSame($legacyUrl, $userBot->webhook_url);
+
+            // 3. 新建机器人传入未放行内网 webhook_url -> 保持严格拦截
+            $createBlockedRes = $callBotEdit([
+                'id' => 0,
+                'name' => 'New Intranet Bot',
+                'webhook_url' => 'http://10.0.0.5/new-bot-hook',
+            ]);
+            $this->assertSame(0, $createBlockedRes['ret']);
+            $this->assertStringContainsString('BOT_WEBHOOK_ALLOW_HOSTS', (string) ($createBlockedRes['msg'] ?? ''));
+
+            // 4. 实际投递 dispatchWebhook 仍严格校验（未配置白名单时不发出请求）
+            $this->assertNull($userBot->dispatchWebhook(UserBot::WEBHOOK_EVENT_MESSAGE, ['text' => 'hi']));
+
+            // 5. 清空 webhook_url 为空串 -> 允许清空
+            $clearRes = $callBotEdit([
+                'id' => $botUser->userid,
+                'webhook_url' => '',
+            ]);
+            $this->assertSame(1, $clearRes['ret']);
+            $this->assertSame('', $clearRes['data']['webhook_url']);
+            $userBot->refresh();
+            $this->assertSame('', $userBot->webhook_url);
+        } finally {
+            Mockery::close();
+            if (!$usingFallbackSqlite) {
+                DB::rollBack();
+            }
         }
     }
 
@@ -553,6 +757,193 @@ class OutboundAndQrcodeSecurityTest extends TestCase
             $this->assertSame('No identity', $replay['msg']);
         } finally {
             Cache::forget($cacheKey);
+            if (!$usingFallbackSqlite) {
+                UserDevice::whereUserid($user->userid)->forceDelete();
+                $user->forceDelete();
+            }
+        }
+    }
+
+    public function test_login_qrcode_miss_poll_does_not_forget_on_non_redis_and_uses_atomic_lua_on_redis(): void
+    {
+        $usingFallbackSqlite = $this->ensureQrcodeTestTables();
+        $this->ensureRedisLockAvailable();
+
+        $user = User::createInstance([
+            'email' => 'qr-race-' . bin2hex(random_bytes(4)) . '@dootask.test',
+            'nickname' => 'QR Race User',
+            'encrypt' => 'ab12cd',
+            'password' => md5('secret'),
+            'bot' => 0,
+            'login_num' => 0,
+        ]);
+        $user->save();
+
+        $origDriver = config('cache.default');
+
+        try {
+            // 1. 非 Redis 驱动（spy ArrayStore）：未命中轮询绝不调用 forget()，命中后仅调用一次 forget()
+            $spyStore = new class extends ArrayStore {
+                public int $forgetCalls = 0;
+
+                public function forget($key)
+                {
+                    $this->forgetCalls++;
+                    return parent::forget($key);
+                }
+            };
+            Cache::extend('qr_spy_array', static fn () => new CacheRepository($spyStore));
+            config(['cache.stores.qr_spy_array' => ['driver' => 'qr_spy_array'], 'cache.default' => 'qr_spy_array']);
+            Cache::setDefaultDriver('qr_spy_array');
+
+            $code1 = bin2hex(random_bytes(20));
+            $key1 = 'User::qrcode:' . $code1;
+
+            // 多次未命中轮询：forgetCalls 始终为 0
+            $miss1 = $this->callLoginQrcode(['type' => 'status', 'code' => $code1]);
+            $miss2 = $this->callLoginQrcode(['type' => 'status', 'code' => $code1]);
+            $this->assertSame(0, $miss1['ret']);
+            $this->assertSame(0, $miss2['ret']);
+            $this->assertSame(0, $spyStore->forgetCalls, 'Polling miss must never invoke forget()');
+
+            // 扫码确认写入后，首次轮询消费并仅 forget 一次
+            Cache::put($key1, $user->userid, now()->addSeconds(30));
+            $hit = $this->callLoginQrcode(['type' => 'status', 'code' => $code1]);
+            $this->assertSame(1, $hit['ret']);
+            $this->assertSame($user->userid, $hit['data']->userid ?? null);
+            $this->assertSame(1, $spyStore->forgetCalls);
+            $this->assertFalse(Cache::has($key1));
+
+            // 消费后再次轮询：未命中不再调用 forget()
+            $afterHit = $this->callLoginQrcode(['type' => 'status', 'code' => $code1]);
+            $this->assertSame(0, $afterHit['ret']);
+            $this->assertSame(1, $spyStore->forgetCalls);
+
+            // 2. RedisStore 路径：验证使用原子 Lua 脚本（存在才 DEL）、正确拼接 prefix 且兼容序列化值
+            $evalHistory = [];
+            $fakeRedisKv = [];
+            $fakeConn = new class($evalHistory, $fakeRedisKv) {
+                /** @var array<int, array{script: string, numKeys: int, key: string}> */
+                public array $history;
+                /** @var array<string, mixed> */
+                public array $kv;
+
+                public function __construct(array &$history, array &$kv)
+                {
+                    $this->history = &$history;
+                    $this->kv = &$kv;
+                }
+
+                public function get(string $key): mixed
+                {
+                    return $this->kv[$key] ?? null;
+                }
+
+                public function setex(string $key, int $ttl, mixed $value): bool
+                {
+                    $this->kv[$key] = $value;
+                    return true;
+                }
+
+                public function set(string $key, mixed $value): bool
+                {
+                    $this->kv[$key] = $value;
+                    return true;
+                }
+
+                public function del(string $key): int
+                {
+                    if (array_key_exists($key, $this->kv)) {
+                        unset($this->kv[$key]);
+                        return 1;
+                    }
+                    return 0;
+                }
+
+                public function eval(string $script, int $numKeys, string $key): mixed
+                {
+                    $this->history[] = ['script' => $script, 'numKeys' => $numKeys, 'key' => $key];
+                    if (!array_key_exists($key, $this->kv)) {
+                        return false;
+                    }
+                    $val = $this->kv[$key];
+                    unset($this->kv[$key]);
+                    return $val;
+                }
+            };
+
+            $redisFactory = Mockery::mock(\Illuminate\Contracts\Redis\Factory::class);
+            $redisFactory->shouldReceive('connection')->with('cache')->andReturn($fakeConn);
+            $redisStore = new RedisStore($redisFactory, 'dootask_cache:', 'cache');
+
+            Cache::extend('qr_mock_redis', static fn () => new CacheRepository($redisStore));
+            config(['cache.stores.qr_mock_redis' => ['driver' => 'qr_mock_redis'], 'cache.default' => 'qr_mock_redis']);
+            Cache::setDefaultDriver('qr_mock_redis');
+
+            $code2 = bin2hex(random_bytes(20));
+            $prefixedKey2 = 'dootask_cache:User::qrcode:' . $code2;
+
+            // 未命中轮询
+            $redisMiss = $this->callLoginQrcode(['type' => 'status', 'code' => $code2]);
+            $this->assertSame(0, $redisMiss['ret']);
+            $this->assertCount(1, $evalHistory);
+            $this->assertSame(1, $evalHistory[0]['numKeys']);
+            $this->assertSame($prefixedKey2, $evalHistory[0]['key']);
+            $this->assertStringContainsString("redis.call('GET', KEYS[1])", $evalHistory[0]['script']);
+            $this->assertStringContainsString("if v ~= false then redis.call('DEL', KEYS[1])", $evalHistory[0]['script']);
+
+            // 命中（序列化格式 i:<userid>; 也应正确反序列化）且立即原子删除
+            $fakeRedisKv[$prefixedKey2] = serialize($user->userid);
+            $redisHit = $this->callLoginQrcode(['type' => 'status', 'code' => $code2]);
+            $this->assertSame(1, $redisHit['ret']);
+            $this->assertSame($user->userid, $redisHit['data']->userid ?? null);
+            $this->assertArrayNotHasKey($prefixedKey2, $fakeRedisKv);
+
+            // 命中（纯数字字符串格式，对应 RedisStore::put 整型直存）
+            $fakeRedisKv[$prefixedKey2] = (string) $user->userid;
+            $redisHitNumeric = $this->callLoginQrcode(['type' => 'status', 'code' => $code2]);
+            $this->assertSame(1, $redisHitNumeric['ret']);
+            $this->assertSame($user->userid, $redisHitNumeric['data']->userid ?? null);
+            $this->assertArrayNotHasKey($prefixedKey2, $fakeRedisKv);
+
+            // 3. 若环境存在真实 Redis，再端到端验证真实 RedisStore（含前缀与 phpredis 序列/编码）
+            $realRedisAvailable = false;
+            try {
+                $realStore = Cache::store('redis')->getStore();
+                if ($realStore instanceof RedisStore) {
+                    $realStore->connection()->ping();
+                    $realRedisAvailable = true;
+                }
+            } catch (\Throwable) {
+                $realRedisAvailable = false;
+            }
+            if ($realRedisAvailable) {
+                config(['cache.default' => 'redis']);
+                Cache::setDefaultDriver('redis');
+
+                $code3 = bin2hex(random_bytes(20));
+                $key3 = 'User::qrcode:' . $code3;
+                Cache::forget($key3);
+                try {
+                    $realMiss = $this->callLoginQrcode(['type' => 'status', 'code' => $code3]);
+                    $this->assertSame(0, $realMiss['ret']);
+
+                    Cache::put($key3, $user->userid, now()->addSeconds(30));
+                    $realHit = $this->callLoginQrcode(['type' => 'status', 'code' => $code3]);
+                    $this->assertSame(1, $realHit['ret']);
+                    $this->assertSame($user->userid, $realHit['data']->userid ?? null);
+                    $this->assertFalse(Cache::has($key3));
+
+                    $realReplay = $this->callLoginQrcode(['type' => 'status', 'code' => $code3]);
+                    $this->assertSame(0, $realReplay['ret']);
+                } finally {
+                    Cache::forget($key3);
+                }
+            }
+        } finally {
+            Mockery::close();
+            config(['cache.default' => $origDriver]);
+            Cache::setDefaultDriver((string) $origDriver);
             if (!$usingFallbackSqlite) {
                 UserDevice::whereUserid($user->userid)->forceDelete();
                 $user->forceDelete();

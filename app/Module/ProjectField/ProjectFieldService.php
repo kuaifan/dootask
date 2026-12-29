@@ -493,11 +493,12 @@ class ProjectFieldService
      * @param User $user
      * @param int $taskId
      * @param array<int|string, mixed> $values
-     * @return array{task_id: int, custom_fields: array<string, mixed>}
+     * @param bool $checkVisibility 是否校验任务可见性（默认 true；入口已校验权限并提交主更新时可传 false）
+     * @return array{task_id: int, custom_fields: array<string, mixed>|object}
      */
-    public static function saveTaskValues(User $user, int $taskId, array $values): array
+    public static function saveTaskValues(User $user, int $taskId, array $values, bool $checkVisibility = true): array
     {
-        $task = ProjectTask::userTask($taskId);
+        $task = ProjectTask::userTask($taskId, true, true, [], $checkVisibility);
         if ((int)$task->parent_id > 0) {
             throw new ApiException('子任务不支持自定义字段');
         }

@@ -1304,6 +1304,15 @@ class WebSocketDialogMsg extends AbstractModel
                 }
                 $text = str_replace($matchs[0][$key], "[:IMAGE:browse:{$imageSize[0]}:{$imageSize[1]}:{$imagePath}::]", $text);
             } else {
+                if ($remoteFetchCount >= self::MAX_REMOTE_IMAGE_FETCH_PER_MSG) {
+                    if (RemoteImageFetcher::isSafeExternalOrRelativeSrc($rawSrc)) {
+                        $imagePath = "base64-" . base64_encode($rawSrc);
+                        $text = str_replace($matchs[0][$key], "[:IMAGE:browse:auto:auto:{$imagePath}::]", $text);
+                    } else {
+                        $text = str_replace($matchs[0][$key], "[:IMAGE:browse:90:90:images/other/imgerr.jpg::]", $text);
+                    }
+                    continue;
+                }
                 $fetched = $fetchRemoteImage($rawSrc);
                 if ($fetched === null) {
                     $text = str_replace($matchs[0][$key], "[:IMAGE:browse:90:90:images/other/imgerr.jpg::]", $text);

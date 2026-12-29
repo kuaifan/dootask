@@ -1298,19 +1298,19 @@ class FileController extends AbstractController
         $permission = -1;
         $file = File::permissionFind($id, $user, 0, $permission);
 
-        // 仅显式传入 guest_access 时才允许修改，且必须具备写权限
-        if ($hasGuestAccess && $permission < 1) {
+        $nextGuestAccess = $rawGuestAccess === 'yes' ? 1 : 0;
+        $guestAccessChanged = $hasGuestAccess && $nextGuestAccess !== intval($file->guest_access);
+
+        // 仅显式传入非空 guest_access 且与当前值不一致时才校验写权限（兼容旧客户端固定传参读取链接）
+        if ($guestAccessChanged && $permission < 1) {
             return Base::retError('没有修改写入权限');
         }
 
         $fileLink = $file->getShareLink($user->userid, $refresh == 'yes');
 
-        if ($hasGuestAccess) {
-            $nextGuestAccess = $rawGuestAccess === 'yes' ? 1 : 0;
-            if (intval($file->guest_access) !== $nextGuestAccess) {
-                $file->guest_access = $nextGuestAccess;
-                $file->save();
-            }
+        if ($guestAccessChanged) {
+            $file->guest_access = $nextGuestAccess;
+            $file->save();
         }
 
         $fileLink['guest_access'] = intval($file->guest_access);

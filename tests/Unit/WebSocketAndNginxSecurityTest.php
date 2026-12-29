@@ -73,13 +73,15 @@ class WebSocketAndNginxSecurityTest extends TestCase
             return false;
         };
 
-        // 必须拦截的敏感路径与非 WebDAV 的 .php 路径（覆盖根目录及任意子目录隐藏文件）
+        // 必须拦截的敏感路径与非白名单的 .php 路径（覆盖根目录及任意子目录隐藏文件）
         $mustBlock = [
             '/index.php',
             '/INDEX.PHP',
             '/sub/test.php',
-            '/uploads/shell.php',
             '/dav.php',
+            '/uploads.php',
+            '/online/preview.php',
+            '/online/other/test.php',
             '/.htaccess',
             '/.HTACCESS',
             '/.env',
@@ -99,12 +101,16 @@ class WebSocketAndNginxSecurityTest extends TestCase
             $this->assertTrue($isBlocked($uri), "Expected URI to be blocked with 404: {$uri}");
         }
 
-        // 必须放行的正常路径（WebDAV .php 与隐藏文件、ACME 校验、图片静态资源、前端与接口路由）
+        // 必须放行的正常路径（WebDAV / uploads 附件 / online/preview .php、ACME 校验、图片静态资源、前端与接口路由）
         $mustAllow = [
             '/dav/test.php',
             '/dav/nested/dir/script.php',
             '/dav/project/.DS_Store',
             '/dav/sub/.DS_Store',
+            '/uploads/shell.php',
+            '/uploads/2026/01/demo.PHP',
+            '/online/preview/foo.php',
+            '/online/preview/sub/bar.PHP',
             '/.well-known/acme-challenge/abc',
             '/.well-known',
             '/uploads/a.png',
@@ -118,6 +124,33 @@ class WebSocketAndNginxSecurityTest extends TestCase
         foreach ($mustAllow as $uri) {
             $this->assertFalse($isBlocked($uri), "Expected URI to be allowed: {$uri}");
         }
+
+        // 5. 校验 location ^~ /uploads/ 块：封堵隐藏文件、对 .php 附件强制 nosniff + attachment、保留图片 CORS 与 @laravels 回退
+        $this->assertSame(
+            1,
+            preg_match('/location\s+\^~\s+\/uploads\/\s*\{(.*?)try_files\s+\$uri\s+@laravels;\s*\}/s', $conf, $uploadsMatch),
+            'Could not locate location ^~ /uploads/ block in docker/nginx/default.conf'
+        );
+        $uploadsBody = $uploadsMatch[1];
+
+        $this->assertMatchesRegularExpression('/if\s*\(\s*\$uri\s+~\*\s+"\\\\\.php\$"\s*\)\s*\{[^}]*add_header\s+X-Content-Type-Options\s+"nosniff"\s+always;[^}]*add_header\s+Content-Disposition\s+"attachment"\s+always;/s', $uploadsBody);
+        $this->assertStringContainsString('if ($uri ~* "^/uploads/.*\\.(jpe?g|png|gif|webp)$")', $uploadsBody);
+
+        preg_match_all('/if\s*\(\s*\$uri\s+~\*\s+"([^"]+)"\s*\)\s*\{\s*return\s+404;\s*\}/s', $uploadsBody, $uploadsBlockMatches);
+        $this->assertNotEmpty($uploadsBlockMatches[1], 'Expected hidden file return 404 rule in location ^~ /uploads/');
+        $isBlockedInUploads = static function (string $uri) use ($uploadsBlockMatches): bool {
+            foreach ($uploadsBlockMatches[1] as $pattern) {
+                if (preg_match('#' . str_replace('#', '\\#', $pattern) . '#i', $uri) === 1) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        $this->assertTrue($isBlockedInUploads('/uploads/.env'));
+        $this->assertTrue($isBlockedInUploads('/uploads/sub/.htaccess'));
+        $this->assertTrue($isBlockedInUploads('/uploads/sub/.php'));
+        $this->assertFalse($isBlockedInUploads('/uploads/2026/01/report.php'));
+        $this->assertFalse($isBlockedInUploads('/uploads/2026/01/avatar.png'));
     }
 
     public function test_websocket_authenticate_rejects_revoked_device_token_and_accepts_valid_tokens(): void

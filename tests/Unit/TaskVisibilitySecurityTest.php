@@ -11,6 +11,7 @@ use App\Models\Project;
 use App\Models\ProjectColumn;
 use App\Models\ProjectField;
 use App\Models\ProjectLog;
+use App\Models\ProjectPermission;
 use App\Models\ProjectTask;
 use App\Models\ProjectTaskContent;
 use App\Models\ProjectTaskFieldValue;
@@ -24,12 +25,15 @@ use App\Models\UserDepartmentMember;
 use App\Module\AiAgent\AgentService;
 use App\Module\Base;
 use App\Module\Manticore\ManticoreTask;
+use App\Module\ProjectField\ProjectFieldService;
 use App\Services\RequestContext;
+use App\Tasks\PushTask;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Facade;
 use ReflectionMethod;
+use ReflectionProperty;
 use Tests\TestCase;
 
 class TaskVisibilitySecurityTest extends TestCase
@@ -129,6 +133,58 @@ class TaskVisibilitySecurityTest extends TestCase
         Facade::clearResolvedInstance('request');
         RequestContext::clean();
         RequestContext::save('auth', $user);
+    }
+
+    /**
+     * 绑定记录型 swoole stub，拦截 Task::deliver(PushTask) 并记录推送参数
+     *
+     * @param array<int, array<string, mixed>> $deliveredPushParams
+     */
+    private function bindRecordingSwooleStub(array &$deliveredPushParams): void
+    {
+        $fakeTable = new class {
+            public function get($key) { return 0; }
+            public function set($key, $value) { return true; }
+            public function del($key) { return true; }
+            public function exist($key) { return false; }
+            public function incr($key, $col, $incrBy = 1) { return 1; }
+            public function decr($key, $col, $decrBy = 1) { return 0; }
+        };
+        $stub = new class($fakeTable, $deliveredPushParams) {
+            public $worker_id = 0;
+            public $taskworker = false;
+            public $setting = ['worker_num' => 1];
+            public $onlineDataTable;
+            public $globalDataTable;
+            /** @var array<int, array<string, mixed>> */
+            public $captured;
+
+            public function __construct($fakeTable, array &$captured)
+            {
+                $this->onlineDataTable = $fakeTable;
+                $this->globalDataTable = $fakeTable;
+                $this->captured = &$captured;
+            }
+
+            public function task($task)
+            {
+                if ($task instanceof PushTask) {
+                    $prop = new ReflectionProperty(PushTask::class, 'params');
+                    $prop->setAccessible(true);
+                    $params = $prop->getValue($task);
+                    if (is_array($params)) {
+                        $this->captured[] = $params;
+                    }
+                }
+                return true;
+            }
+
+            public function sendMessage($task, $workerId)
+            {
+                return true;
+            }
+        };
+        $this->app->instance('swoole', $stub);
     }
 
     private function assertApiDenied(callable $fn, string $label): void
@@ -1152,5 +1208,433 @@ class TaskVisibilitySecurityTest extends TestCase
         } finally {
             Base::setting('system', is_array($origSystemSetting) ? $origSystemSetting : []);
         }
+    }
+
+    public function test_task_move_and_task_update_with_custom_fields_do_not_false_4002_after_commit(): void
+    {
+        $capturedPushes = [];
+        $this->bindRecordingSwooleStub($capturedPushes);
+
+        $ownerA = $this->makeUser('mv_ownerA');
+        $ownerB = $this->makeUser('mv_ownerB');
+        $mover = $this->makeUser('mv_mover');
+        $newAssignee = $this->makeUser('mv_assignee');
+
+        $projectA = $this->makeProject('Move Source Project', $ownerA);
+        $this->addProjectMember($projectA->id, $mover);
+        $this->addProjectMember($projectA->id, $newAssignee);
+
+        $projectB = $this->makeProject('Move Target Project', $ownerB);
+        $this->addProjectMember($projectB->id, $mover);
+        $this->addProjectMember($projectB->id, $newAssignee);
+
+        $now = Carbon::now();
+        $columnA = ProjectColumn::insertGetId([
+            'project_id' => $projectA->id,
+            'name' => 'Col A',
+            'sort' => 1,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $columnB = ProjectColumn::insertGetId([
+            'project_id' => $projectB->id,
+            'name' => 'Col B',
+            'sort' => 1,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        // 1. task__move：非创建人任务负责人将私密任务跨项目移动并转交负责人给他人，提交后不得二次 userTask 误报 -4002
+        $privateMoveTask = $this->makeTask($projectA, $ownerA, [
+            'column_id' => $columnA,
+            'name' => 'Private Move Task',
+            'visibility' => 2,
+        ]);
+        $this->addTaskMember($privateMoveTask, $mover, 1);
+
+        $origSystemSetting = Base::setting('system', false, true);
+        $sysSetting = is_array($origSystemSetting) ? $origSystemSetting : [];
+        $sysSetting['user_private_chat_mute'] = $sysSetting['user_private_chat_mute'] ?? 'open';
+        Base::setting('system', $sysSetting);
+
+        try {
+            $controller = new ProjectController();
+            $this->actingAsUser($mover, [
+                'version' => '1.0.0',
+                'task_id' => $privateMoveTask->id,
+                'project_id' => $projectB->id,
+                'column_id' => $columnB,
+                'flow_item_id' => 0,
+                'owner' => [$newAssignee->userid],
+                'assist' => [],
+            ], '/api/project/task/move', 'POST');
+
+            $moveRes = $controller->task__move();
+            $this->assertSame(1, $moveRes['ret']);
+            $this->assertNotEmpty($moveRes['data']);
+            $this->assertSame($privateMoveTask->id, intval($moveRes['data'][0]['id']));
+            $this->assertSame($projectB->id, intval($moveRes['data'][0]['project_id']));
+            $this->assertSame($columnB, intval($moveRes['data'][0]['column_id']));
+
+            // 移动提交后 mover 不再是私密任务成员，后续直接读该任务仍必须被 userTask 拦截 -4002
+            $this->actingAsUser($mover, ['task_id' => $privateMoveTask->id]);
+            $this->assertApiDenied(fn() => ProjectTask::userTask($privateMoveTask->id), 'mover after transferring private task');
+
+            // 2. task__update + custom_fields：同一次请求将公开任务改为私密任务（visibility=2）并写自定义字段，不得误报 -4002 丢失字段
+            ProjectPermission::updatePermissions($projectA->id, [
+                ProjectPermission::TASK_UPDATE => [
+                    ProjectPermission::PERMISSIONS['project_leader'],
+                    ProjectPermission::PERMISSIONS['project_member'],
+                    ProjectPermission::PERMISSIONS['task_leader'],
+                    ProjectPermission::PERMISSIONS['task_assist'],
+                ],
+            ]);
+            $fieldId = ProjectField::insertGetId([
+                'project_id' => $projectA->id,
+                'name' => '客户编号',
+                'type' => ProjectField::TYPE_TEXT,
+                'config' => json_encode([]),
+                'is_required' => 0,
+                'show_in_card' => 0,
+                'show_in_table' => 0,
+                'sort' => 1,
+                'userid' => $ownerA->userid,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            $publicUpdateTask = $this->makeTask($projectA, $ownerA, [
+                'column_id' => $columnA,
+                'name' => 'Public To Private Update Task',
+                'visibility' => 1,
+            ]);
+            $this->addTaskMember($publicUpdateTask, $newAssignee, 1);
+
+            $this->actingAsUser($mover, [
+                'task_id' => $publicUpdateTask->id,
+                'visibility' => 2,
+                'visibility_appointor' => [],
+                'custom_fields' => [
+                    (string)$fieldId => 'CUST-2026-001',
+                ],
+            ], '/api/project/task/update', 'POST');
+
+            $updateRes = $controller->task__update();
+            $this->assertSame(1, $updateRes['ret']);
+            $this->assertSame(2, intval($updateRes['data']['visibility']));
+
+            $savedVal = ProjectTaskFieldValue::where('task_id', $publicUpdateTask->id)
+                ->where('field_id', $fieldId)
+                ->first();
+            $this->assertNotNull($savedVal);
+            $this->assertSame('CUST-2026-001', $savedVal->value_text);
+
+            // 独立调用 ProjectFieldService::saveTaskValues（默认 $checkVisibility=true）对已失权成员仍严格拦截 -4002
+            $this->actingAsUser($mover);
+            $this->assertApiDenied(
+                fn() => ProjectFieldService::saveTaskValues($mover, $publicUpdateTask->id, [(string)$fieldId => 'TAMPERED']),
+                'standalone saveTaskValues on private task for unauthorized member'
+            );
+        } finally {
+            Base::setting('system', is_array($origSystemSetting) ? $origSystemSetting : []);
+        }
+    }
+
+    public function test_task_easylists_supports_department_owner_readonly_view_without_leaking_private_tasks(): void
+    {
+        $ownerX = $this->makeUser('ed_ownerX');
+        $deptOwner = $this->makeUser('ed_dept_owner');
+        $subordinate = $this->makeUser('ed_subordinate');
+        $colleague = $this->makeUser('ed_colleague');
+        $ordinaryOutsider = $this->makeUser('ed_outsider');
+
+        // deptOwner 管理 subordinate，不管理 colleague
+        $dept = UserDepartment::createInstance([
+            'name' => 'EasyDept_' . bin2hex(random_bytes(3)),
+            'owner_userid' => $deptOwner->userid,
+        ]);
+        $dept->save();
+        UserDepartmentMember::addMember((int)$dept->id, (int)$subordinate->userid);
+
+        // projectX：部门只读视角可见（deptOwner 非成员）
+        $projectX = $this->makeProject('Dept Readonly Project X', $ownerX);
+        $this->addProjectMember($projectX->id, $subordinate);
+        $this->addProjectMember($projectX->id, $colleague);
+
+        // projectClosed：显式关闭部门负责人只读视角
+        $projectClosed = $this->makeProject('Dept Closed Project', $ownerX);
+        Project::whereId($projectClosed->id)->update(['department_owner_view' => 'close']);
+        $this->addProjectMember($projectClosed->id, $subordinate);
+
+        // projectOwn：deptOwner 本人是普通成员
+        $projectOwn = $this->makeProject('Dept Owner Own Project', $ownerX);
+        $this->addProjectMember($projectOwn->id, $deptOwner);
+        $this->addProjectMember($projectOwn->id, $subordinate);
+
+        $start = Carbon::now()->startOfDay();
+        $end = Carbon::now()->addDays(2)->endOfDay();
+        $timeAttrs = ['start_at' => $start, 'end_at' => $end];
+
+        // projectX 下 subordinate 的公开任务、私密任务 v2/v3、私密父任务下的子任务(DB visibility=1)
+        $xPublicSub = $this->makeTask($projectX, $subordinate, $timeAttrs + ['name' => 'X Public Sub', 'visibility' => 1]);
+        $this->addTaskMember($xPublicSub, $subordinate, 1);
+
+        $xPrivateV2Sub = $this->makeTask($projectX, $subordinate, $timeAttrs + ['name' => 'X Private V2 Sub', 'visibility' => 2]);
+        $this->addTaskMember($xPrivateV2Sub, $subordinate, 1);
+
+        $xPrivateV3Sub = $this->makeTask($projectX, $subordinate, $timeAttrs + ['name' => 'X Private V3 Sub', 'visibility' => 3]);
+        $this->addTaskMember($xPrivateV3Sub, $subordinate, 1);
+        $this->addVisibilityUser($xPrivateV3Sub, $colleague);
+
+        $xParentV2 = $this->makeTask($projectX, $ownerX, $timeAttrs + ['name' => 'X Parent V2', 'visibility' => 2]);
+        $this->addTaskMember($xParentV2, $ownerX, 1);
+        $xSubOfV2 = $this->makeTask($projectX, $ownerX, $timeAttrs + [
+            'parent_id' => $xParentV2->id,
+            'name' => 'X Sub Of V2 Mismatched',
+            'visibility' => 1,
+        ]);
+        $this->addTaskMember($xSubOfV2, $subordinate, 1);
+
+        // projectX 下非下属 colleague 的公开任务
+        $xPublicColleague = $this->makeTask($projectX, $colleague, $timeAttrs + ['name' => 'X Public Colleague', 'visibility' => 1]);
+        $this->addTaskMember($xPublicColleague, $colleague, 1);
+
+        // projectClosed 下 subordinate 的公开任务
+        $closedPublicSub = $this->makeTask($projectClosed, $subordinate, $timeAttrs + ['name' => 'Closed Public Sub', 'visibility' => 1]);
+        $this->addTaskMember($closedPublicSub, $subordinate, 1);
+
+        // projectOwn 下 subordinate 的公开任务与私密任务
+        $ownPublicSub = $this->makeTask($projectOwn, $subordinate, $timeAttrs + ['name' => 'Own Public Sub', 'visibility' => 1]);
+        $this->addTaskMember($ownPublicSub, $subordinate, 1);
+
+        $ownPrivateV2Sub = $this->makeTask($projectOwn, $subordinate, $timeAttrs + ['name' => 'Own Private V2 Sub', 'visibility' => 2]);
+        $this->addTaskMember($ownPrivateV2Sub, $subordinate, 1);
+
+        $controller = new ProjectController();
+        $extractIds = static function (array $res): array {
+            $items = $res['data']->toArray()['data'] ?? [];
+            return array_values(array_map(static fn($row) => intval($row['id']), $items));
+        };
+
+        $origSystemSetting = Base::setting('system', false, true);
+        $sysSetting = is_array($origSystemSetting) ? $origSystemSetting : [];
+        $sysSetting['department_owner_project_view'] = 'open';
+        Base::setting('system', $sysSetting);
+
+        try {
+            // 1. 部门负责人查被管理下属 subordinate：
+            //    可见 projectX 公开任务 + projectOwn 公开任务；
+            //    严禁泄露 projectX 私密任务(v2/v3/私密父任务下子任务)、projectClosed 公开任务、projectOwn 私密任务
+            $this->actingAsUser($deptOwner, ['userid' => (string)$subordinate->userid], '/api/project/task/easylists');
+            $deptSubIds = $extractIds($controller->task__easylists());
+            $this->assertContains($xPublicSub->id, $deptSubIds);
+            $this->assertContains($ownPublicSub->id, $deptSubIds);
+            $this->assertNotContains($xPrivateV2Sub->id, $deptSubIds);
+            $this->assertNotContains($xPrivateV3Sub->id, $deptSubIds);
+            $this->assertNotContains($xSubOfV2->id, $deptSubIds);
+            $this->assertNotContains($closedPublicSub->id, $deptSubIds);
+            $this->assertNotContains($ownPrivateV2Sub->id, $deptSubIds);
+
+            // 2. 部门负责人查非下属 colleague：即使共享 projectX，也不得通过部门只读视角查看非下属任务
+            $this->actingAsUser($deptOwner, ['userid' => (string)$colleague->userid], '/api/project/task/easylists');
+            $deptColleagueIds = $extractIds($controller->task__easylists());
+            $this->assertNotContains($xPublicColleague->id, $deptColleagueIds);
+
+            // 3. 普通非成员查 subordinate：仍严格走 visibleTo，返回空
+            $this->actingAsUser($ordinaryOutsider, ['userid' => (string)$subordinate->userid], '/api/project/task/easylists');
+            $this->assertSame([], $extractIds($controller->task__easylists()));
+
+            // 4. 系统关闭 department_owner_project_view 后，部门负责人仅能看到自己所在项目的公开任务
+            $sysSetting['department_owner_project_view'] = 'close';
+            Base::setting('system', $sysSetting);
+            $this->actingAsUser($deptOwner, ['userid' => (string)$subordinate->userid], '/api/project/task/easylists');
+            $closedSysIds = $extractIds($controller->task__easylists());
+            $this->assertContains($ownPublicSub->id, $closedSysIds);
+            $this->assertNotContains($xPublicSub->id, $closedSysIds);
+        } finally {
+            Base::setting('system', is_array($origSystemSetting) ? $origSystemSetting : []);
+        }
+    }
+
+    public function test_push_msg_and_task_upgrade_handle_mismatched_private_subtasks_consistently(): void
+    {
+        $capturedPushes = [];
+        $this->bindRecordingSwooleStub($capturedPushes);
+
+        $projectOwner = $this->makeUser('pu_powner');
+        $projectDeputy = $this->makeUser('pu_pdeputy');
+        $parentCreator = $this->makeUser('pu_pcreator');
+        $subCreator = $this->makeUser('pu_screator');
+        $parentOwner = $this->makeUser('pu_parent_owner');
+        $parentAssister = $this->makeUser('pu_parent_assist');
+        $subOwner = $this->makeUser('pu_sub_owner');
+        $siblingOwner = $this->makeUser('pu_sib_owner');
+        $designated = $this->makeUser('pu_designated');
+        $ordinary = $this->makeUser('pu_ordinary');
+        $outsider = $this->makeUser('pu_outsider');
+
+        $project = $this->makeProject('Mismatched Subtask Project', $projectOwner);
+        $this->addProjectMember($project->id, $projectDeputy, ProjectUser::OWNER_DEPUTY);
+        $this->addProjectMember($project->id, $parentCreator);
+        $this->addProjectMember($project->id, $subCreator);
+        $this->addProjectMember($project->id, $parentOwner);
+        $this->addProjectMember($project->id, $parentAssister);
+        $this->addProjectMember($project->id, $subOwner);
+        $this->addProjectMember($project->id, $siblingOwner);
+        $this->addProjectMember($project->id, $designated);
+        $this->addProjectMember($project->id, $ordinary);
+
+        // 历史失配场景 1：父任务 visibility=2（含陈旧指定人），子任务库字段 visibility=1
+        $parentV2 = $this->makeTask($project, $parentCreator, ['name' => 'Parent V2', 'visibility' => 2]);
+        $this->addTaskMember($parentV2, $parentOwner, 1);
+        $this->addTaskMember($parentV2, $parentAssister, 0);
+        $this->addVisibilityUser($parentV2, $designated);
+
+        $subOfV2 = $this->makeTask($project, $subCreator, [
+            'parent_id' => $parentV2->id,
+            'name' => 'Mismatched Sub Of V2',
+            'visibility' => 1,
+        ]);
+        $this->addTaskMember($subOfV2, $subOwner, 1);
+
+        $siblingSub = $this->makeTask($project, $parentOwner, [
+            'parent_id' => $parentV2->id,
+            'name' => 'Sibling Sub Of V2',
+            'visibility' => 2,
+        ]);
+        $this->addTaskMember($siblingSub, $siblingOwner, 1);
+
+        // 历史失配场景 2：父任务 visibility=3（指定成员挂在父任务，含脏数据 outsider），子任务库字段 visibility=1
+        $parentV3 = $this->makeTask($project, $parentCreator, ['name' => 'Parent V3', 'visibility' => 3]);
+        $this->addTaskMember($parentV3, $parentOwner, 1);
+        $this->addVisibilityUser($parentV3, $designated);
+        $this->addVisibilityUser($parentV3, $outsider);
+
+        $subOfV3 = $this->makeTask($project, $subCreator, [
+            'parent_id' => $parentV3->id,
+            'name' => 'Mismatched Sub Of V3',
+            'visibility' => 1,
+        ]);
+        $this->addTaskMember($subOfV3, $subOwner, 1);
+
+        // 公开任务作为正对照
+        $publicTask = $this->makeTask($project, $parentCreator, ['name' => 'Public Task', 'visibility' => 1]);
+        $this->addTaskMember($publicTask, $subOwner, 1);
+
+        $collectRecipients = static function (array $pushes, ?int $taskIdFilter = null): array {
+            $all = [];
+            $owners = [];
+            $others = [];
+            foreach ($pushes as $item) {
+                $msgData = $item['msg']['data'] ?? [];
+                if ($taskIdFilter !== null && intval($msgData['id'] ?? 0) !== $taskIdFilter) {
+                    continue;
+                }
+                $uids = array_map('intval', (array)($item['userid'] ?? []));
+                $all = array_merge($all, $uids);
+                if (intval($msgData['owner'] ?? 0) === 1) {
+                    $owners = array_merge($owners, $uids);
+                } elseif (intval($msgData['assist'] ?? 0) === 0) {
+                    $others = array_merge($others, $uids);
+                }
+            }
+            return [
+                'all' => array_values(array_unique($all)),
+                'owners' => array_values(array_unique($owners)),
+                'others' => array_values(array_unique($others)),
+            ];
+        };
+
+        // A1. pushMsg 对历史失配 v2 子任务（即使 $data['visibility']=1）：按 effectiveVisibility=2 推送，严禁推给 ordinary/designated/siblingOwner
+        $capturedPushes = [];
+        $subOfV2->pushMsg('update', array_merge($subOfV2->toArray(), ['visibility' => 1]));
+        $v2Rec = $collectRecipients($capturedPushes, $subOfV2->id);
+        $this->assertContains($subOwner->userid, $v2Rec['owners']);
+        $this->assertContains($projectOwner->userid, $v2Rec['others']);
+        $this->assertContains($projectDeputy->userid, $v2Rec['others']);
+        $this->assertContains($parentOwner->userid, $v2Rec['others']);
+        $this->assertContains($parentAssister->userid, $v2Rec['others']);
+        $this->assertContains($parentCreator->userid, $v2Rec['others']);
+        $this->assertContains($subCreator->userid, $v2Rec['others']);
+        $this->assertNotContains($ordinary->userid, $v2Rec['all']);
+        $this->assertNotContains($designated->userid, $v2Rec['all']);
+        $this->assertNotContains($siblingOwner->userid, $v2Rec['all']);
+        $this->assertNotContains($outsider->userid, $v2Rec['all']);
+
+        // A2. pushMsg 对历史失配 v3 子任务：按 effectiveVisibility=3 推送，放行父任务指定成员 designated，拦截 ordinary 与脏数据 outsider
+        $capturedPushes = [];
+        $subOfV3->pushMsg('update');
+        $v3Rec = $collectRecipients($capturedPushes, $subOfV3->id);
+        $this->assertContains($subOwner->userid, $v3Rec['owners']);
+        $this->assertContains($projectOwner->userid, $v3Rec['others']);
+        $this->assertContains($projectDeputy->userid, $v3Rec['others']);
+        $this->assertContains($parentOwner->userid, $v3Rec['others']);
+        $this->assertContains($parentCreator->userid, $v3Rec['others']);
+        $this->assertContains($subCreator->userid, $v3Rec['others']);
+        $this->assertContains($designated->userid, $v3Rec['others']);
+        $this->assertNotContains($ordinary->userid, $v3Rec['all']);
+        $this->assertNotContains($outsider->userid, $v3Rec['all']);
+
+        // A3. 正对照：普通公开任务仍推送给普通项目成员 ordinary
+        $capturedPushes = [];
+        $publicTask->pushMsg('update');
+        $pubRec = $collectRecipients($capturedPushes, $publicTask->id);
+        $this->assertContains($ordinary->userid, $pubRec['others']);
+
+        // B1. task__upgrade 升级历史失配 v2 子任务：自动写回 visibility=2，不变成全项目公开，推送不发给 ordinary
+        $controller = new ProjectController();
+        $capturedPushes = [];
+        $this->actingAsUser($projectOwner, ['task_id' => $subOfV2->id], '/api/project/task/upgrade', 'GET');
+        $upgradeV2Res = $controller->task__upgrade();
+        $this->assertSame(1, $upgradeV2Res['ret']);
+
+        $upgradedV2 = ProjectTask::find($subOfV2->id);
+        $this->assertNotNull($upgradedV2);
+        $this->assertSame(0, intval($upgradedV2->parent_id));
+        $this->assertSame(2, intval($upgradedV2->visibility));
+        $this->assertFalse($upgradedV2->canBeViewedBy($ordinary));
+        $this->assertFalse($upgradedV2->canBeViewedBy($designated));
+        $this->assertTrue($upgradedV2->canBeViewedBy($subOwner));
+        $this->assertTrue($upgradedV2->canBeViewedBy($projectOwner));
+
+        $upV2Push = $collectRecipients($capturedPushes, $subOfV2->id);
+        $this->assertNotContains($ordinary->userid, $upV2Push['all']);
+
+        $this->actingAsUser($ordinary, ['task_id' => $subOfV2->id]);
+        $this->assertApiDenied(fn() => ProjectTask::userTask($subOfV2->id), 'ordinary on upgraded mismatched v2 subtask');
+
+        // B2. task__upgrade 升级历史失配 v3 子任务：自动写回 visibility=3 并复制父任务 ProjectTaskVisibilityUser 记录
+        $capturedPushes = [];
+        $this->actingAsUser($projectOwner, ['task_id' => $subOfV3->id], '/api/project/task/upgrade', 'GET');
+        $upgradeV3Res = $controller->task__upgrade();
+        $this->assertSame(1, $upgradeV3Res['ret']);
+
+        $upgradedV3 = ProjectTask::find($subOfV3->id);
+        $this->assertNotNull($upgradedV3);
+        $this->assertSame(0, intval($upgradedV3->parent_id));
+        $this->assertSame(3, intval($upgradedV3->visibility));
+
+        $copiedVisUsers = ProjectTaskVisibilityUser::whereTaskId($subOfV3->id)
+            ->pluck('userid')
+            ->map(fn($v) => intval($v))
+            ->all();
+        $this->assertContains($designated->userid, $copiedVisUsers);
+
+        $this->assertFalse($upgradedV3->canBeViewedBy($ordinary));
+        $this->assertFalse($upgradedV3->canBeViewedBy($outsider));
+        $this->assertTrue($upgradedV3->canBeViewedBy($designated));
+        $this->assertTrue($upgradedV3->canBeViewedBy($subOwner));
+        $this->assertTrue($upgradedV3->canBeViewedBy($projectOwner));
+
+        $upV3Push = $collectRecipients($capturedPushes, $subOfV3->id);
+        $this->assertContains($designated->userid, $upV3Push['all']);
+        $this->assertNotContains($ordinary->userid, $upV3Push['all']);
+        $this->assertNotContains($outsider->userid, $upV3Push['all']);
+
+        $this->actingAsUser($ordinary, ['task_id' => $subOfV3->id]);
+        $this->assertApiDenied(fn() => ProjectTask::userTask($subOfV3->id), 'ordinary on upgraded mismatched v3 subtask');
+
+        $this->actingAsUser($designated, ['task_id' => $subOfV3->id]);
+        $this->assertSame($subOfV3->id, ProjectTask::userTask($subOfV3->id)->id);
     }
 }
