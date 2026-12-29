@@ -199,7 +199,7 @@ class Ihttp
     }
 
     public static function ihttp_post($url, $data, $timeout = 60, $extra = []) {
-        $headers = array_merge(['Content-Type' => 'application/x-www-form-urlencoded'], is_array($extra) ? $extra : []);
+        $headers = array_replace(['Content-Type' => 'application/x-www-form-urlencoded'], is_array($extra) ? $extra : []);
         return self::ihttp_request($url, $data, $headers, $timeout);
     }
 

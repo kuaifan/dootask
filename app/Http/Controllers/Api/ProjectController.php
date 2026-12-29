@@ -33,6 +33,7 @@ use App\Models\ProjectTaskFile;
 use App\Models\ProjectTaskTag;
 use App\Models\ProjectTaskUser;
 use App\Models\WebSocketDialog;
+use App\Models\WebSocketDialogUser;
 use App\Exceptions\ApiException;
 use App\Models\ProjectPermission;
 use App\Models\ProjectTaskContent;
@@ -1300,10 +1301,11 @@ class ProjectController extends AbstractController
         }
         //
         $scopeAll = false;
+        $parentTask = null;
         if ($parent_id > 0) {
             $isArchived = str_replace(['all', 'yes', 'no'], [null, false, true], $archived);
             $isDeleted = str_replace(['all', 'yes', 'no'], [null, false, true], $deleted);
-            ProjectTask::findForDepartmentView($parent_id, $isArchived, $isDeleted);
+            $parentTask = ProjectTask::findForDepartmentView($parent_id, $isArchived, $isDeleted);
             $scopeAll = true;
             $archived = 'all';
             $builder->where('project_tasks.parent_id', $parent_id);
@@ -1396,7 +1398,7 @@ class ProjectController extends AbstractController
             if (!in_array($direction, ['asc', 'desc'])) continue;
             $builder->orderBy('project_tasks.' . $column, $direction);
         }
-        // 任务可见性条件（复用 ProjectTask::scopeVisibleTo；部门负责人只读项目仅展示有效 visibility=1 的任务）
+        // 任务可见性条件（复用 ProjectTask::scopeVisibleTo；部门负责人只读项目及公开主任务群成员仅展示有效 visibility=1 的任务）
         $readonlyProjectIds = [];
         if (!empty($departmentView['enabled'])) {
             $readonlyProjectIds = array_values(array_diff(
@@ -1404,29 +1406,29 @@ class ProjectController extends AbstractController
                 $departmentView['own_project_ids']
             ));
         }
-        if (!empty($readonlyProjectIds)) {
-            $builder->where(function ($query) use ($user, $readonlyProjectIds) {
+        $allowParentDialogMember = $parent_id > 0
+            && $parentTask !== null
+            && $parentTask->effectiveVisibility() === 1
+            && intval($parentTask->dialog_id) > 0
+            && WebSocketDialogUser::whereDialogId(intval($parentTask->dialog_id))
+                ->whereUserid($userid)
+                ->exists();
+        if (!empty($readonlyProjectIds) || $allowParentDialogMember) {
+            $builder->where(function ($query) use ($user, $readonlyProjectIds, $allowParentDialogMember) {
                 $query->where(function ($qVisible) use ($user) {
                     $qVisible->visibleTo($user);
-                })->orWhere(function ($qReadonly) use ($readonlyProjectIds) {
-                    $qReadonly->whereIn('project_tasks.project_id', $readonlyProjectIds)
-                        ->where(function ($vq) {
-                            $vq->where('project_tasks.visibility', 1)
-                                ->orWhereNull('project_tasks.visibility')
-                                ->orWhere('project_tasks.visibility', 0);
-                        })
-                        ->where(function ($pq) {
-                            $pq->where('project_tasks.parent_id', 0)
-                                ->orWhereNull('project_tasks.parent_id')
-                                ->orWhereNotExists(function ($sub) {
-                                    $sub->selectRaw('1')
-                                        ->from('project_tasks as vis_parent_dept')
-                                        ->whereColumn('vis_parent_dept.id', 'project_tasks.parent_id')
-                                        ->whereNotNull('vis_parent_dept.visibility')
-                                        ->whereNotIn('vis_parent_dept.visibility', [0, 1]);
-                                });
-                        });
                 });
+                if (!empty($readonlyProjectIds)) {
+                    $query->orWhere(function ($qReadonly) use ($readonlyProjectIds) {
+                        $qReadonly->whereIn('project_tasks.project_id', $readonlyProjectIds)
+                            ->publicEffectiveVisibility();
+                    });
+                }
+                if ($allowParentDialogMember) {
+                    $query->orWhere(function ($qDialog) {
+                        $qDialog->publicEffectiveVisibility();
+                    });
+                }
             });
         } else {
             $builder->visibleTo($user);
@@ -3124,6 +3126,8 @@ class ProjectController extends AbstractController
         $task = ProjectTask::userTask($task_id);
         $param = ProjectTask::normalizeTimes($param, $task);
         //
+        $hasCustomFields = Arr::exists($param, 'custom_fields') && is_array($param['custom_fields']) && (int)$task->parent_id === 0;
+        $checkedTaskUpdatePermission = false;
         if ($task->hasOwner()) {
             // 已经存在负责人，则需要检查权限（即：没有任务负责人时，不检查权限）
             $project = Project::userProject($task->project_id);
@@ -3134,6 +3138,11 @@ class ProjectController extends AbstractController
                 $permissionKey = ProjectPermission::TASK_STATUS;
             }
             ProjectPermission::userTaskPermission($project, $permissionKey, $task);
+            $checkedTaskUpdatePermission = ($permissionKey === ProjectPermission::TASK_UPDATE);
+        }
+        if ($hasCustomFields && !$checkedTaskUpdatePermission) {
+            $project ??= Project::userProject($task->project_id);
+            ProjectPermission::userTaskPermission($project, ProjectPermission::TASK_UPDATE, $task);
         }
         //
         $taskUser = ProjectTaskUser::select(['userid', 'owner'])->whereTaskId($task_id)->get();
@@ -3144,7 +3153,7 @@ class ProjectController extends AbstractController
         $updateMarking = [];
         $task->updateTask($param, $updateMarking);
         // 同步支持通过 task/update 直接更新自定义字段（供 AI 工具 / 开放接口使用）
-        if (Arr::exists($param, 'custom_fields') && is_array($param['custom_fields']) && (int)$task->parent_id === 0) {
+        if ($hasCustomFields) {
             ProjectFieldService::saveTaskValues(User::auth(), (int)$task->id, $param['custom_fields'], false);
         }
         //

@@ -493,17 +493,19 @@ class ProjectFieldService
      * @param User $user
      * @param int $taskId
      * @param array<int|string, mixed> $values
-     * @param bool $checkVisibility 是否校验任务可见性（默认 true；入口已校验权限并提交主更新时可传 false）
+     * @param bool $checkAccess 是否校验任务可见性与 TASK_UPDATE 权限（默认 true；入口已校验权限并提交主更新时可传 false）
      * @return array{task_id: int, custom_fields: array<string, mixed>|object}
      */
-    public static function saveTaskValues(User $user, int $taskId, array $values, bool $checkVisibility = true): array
+    public static function saveTaskValues(User $user, int $taskId, array $values, bool $checkAccess = true): array
     {
-        $task = ProjectTask::userTask($taskId, true, true, [], $checkVisibility);
+        $task = ProjectTask::userTask($taskId, true, true, [], $checkAccess);
         if ((int)$task->parent_id > 0) {
             throw new ApiException('子任务不支持自定义字段');
         }
-        $project = Project::userProject((int)$task->project_id);
-        ProjectPermission::userTaskPermission($project, ProjectPermission::TASK_UPDATE, $task);
+        if ($checkAccess) {
+            $project = Project::userProject((int)$task->project_id);
+            ProjectPermission::userTaskPermission($project, ProjectPermission::TASK_UPDATE, $task);
+        }
 
         $activeFields = self::activeFieldModels((int)$task->project_id);
         $existingRows = ProjectTaskFieldValue::where('task_id', $task->id)->get()->keyBy('field_id');

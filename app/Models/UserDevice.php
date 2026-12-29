@@ -265,7 +265,7 @@ class UserDevice extends AbstractModel
         } else {
             $info = Doo::tokenDecode($token);
             $userid = $info['userid'] ?? 0;
-            $expiredAt = $info['expired_at'];
+            $expiredAt = $info['expired_at'] ?? null;
         }
         $hash = md5($token);
         //

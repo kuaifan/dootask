@@ -22,6 +22,8 @@ use App\Models\ProjectUser;
 use App\Models\User;
 use App\Models\UserDepartment;
 use App\Models\UserDepartmentMember;
+use App\Models\WebSocketDialog;
+use App\Models\WebSocketDialogUser;
 use App\Module\AiAgent\AgentService;
 use App\Module\Base;
 use App\Module\Manticore\ManticoreTask;
@@ -1636,5 +1638,129 @@ class TaskVisibilitySecurityTest extends TestCase
 
         $this->actingAsUser($designated, ['task_id' => $subOfV3->id]);
         $this->assertSame($subOfV3->id, ProjectTask::userTask($subOfV3->id)->id);
+    }
+
+    /**
+     * 复审收口：
+     * 1. 默认 TASK_UPDATE 权限（不含 project_member）下，任务协助人同请求传 assist=[] 移出自己 + visibility=2 + custom_fields，不得因二次 userTaskPermission 报错丢字段；
+     * 2. 被拉入公开主任务群聊的非项目成员，调 task__lists?parent_id=P 可见公开子任务，不可见私密子任务。
+     */
+    public function test_assist_self_removal_with_custom_fields_and_parent_dialog_member_subtask_lists(): void
+    {
+        $owner = $this->makeUser('polish_owner');
+        $assignee = $this->makeUser('polish_assignee');
+        $assister = $this->makeUser('polish_assister');
+        $dialogOutsider = $this->makeUser('polish_dlg_out');
+
+        $project = $this->makeProject('Polish Compat Project', $owner);
+        $this->addProjectMember($project->id, $assignee);
+        $this->addProjectMember($project->id, $assister);
+
+        $now = Carbon::now();
+        $columnId = ProjectColumn::insertGetId([
+            'project_id' => $project->id,
+            'name' => 'Todo',
+            'sort' => 1,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        // 1. 默认 TASK_UPDATE 权限下，协助人同请求移出自己 + 改私密 + 写 custom_fields
+        $fieldId = ProjectField::insertGetId([
+            'project_id' => $project->id,
+            'name' => '工单号',
+            'type' => ProjectField::TYPE_TEXT,
+            'config' => json_encode([]),
+            'is_required' => 0,
+            'show_in_card' => 0,
+            'show_in_table' => 0,
+            'sort' => 1,
+            'userid' => $owner->userid,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $task = $this->makeTask($project, $owner, [
+            'column_id' => $columnId,
+            'name' => 'Default Perm Assist Self Remove',
+            'visibility' => 1,
+        ]);
+        $this->addTaskMember($task, $assignee, 1);
+        $this->addTaskMember($task, $assister, 0);
+
+        $origSystemSetting = Base::setting('system', false, true);
+        $sysSetting = is_array($origSystemSetting) ? $origSystemSetting : [];
+        $sysSetting['user_private_chat_mute'] = $sysSetting['user_private_chat_mute'] ?? 'open';
+        Base::setting('system', $sysSetting);
+
+        try {
+            $controller = new ProjectController();
+            $this->actingAsUser($assister, [
+                'task_id' => $task->id,
+                'assist' => [],
+                'visibility' => 2,
+                'visibility_appointor' => [],
+                'custom_fields' => [
+                    (string)$fieldId => 'TICKET-999',
+                ],
+            ], '/api/project/task/update', 'POST');
+
+            $updateRes = $controller->task__update();
+            $this->assertSame(1, $updateRes['ret']);
+            $this->assertSame(2, intval($updateRes['data']['visibility']));
+
+            $savedVal = ProjectTaskFieldValue::where('task_id', $task->id)
+                ->where('field_id', $fieldId)
+                ->first();
+            $this->assertNotNull($savedVal);
+            $this->assertSame('TICKET-999', $savedVal->value_text);
+
+            // 2. 公开主任务群聊非项目成员调 task__lists?parent_id=P：可见公开子任务，不可见私密子任务
+            $dialogId = WebSocketDialog::insertGetId([
+                'type' => 'group',
+                'group_type' => 'task',
+                'name' => 'Polish Public Task Dialog',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            WebSocketDialogUser::insert([
+                'dialog_id' => $dialogId,
+                'userid' => $dialogOutsider->userid,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            $publicParent = $this->makeTask($project, $owner, [
+                'column_id' => $columnId,
+                'name' => 'Public Parent With Dialog',
+                'visibility' => 1,
+                'dialog_id' => $dialogId,
+            ]);
+            $publicSub = $this->makeTask($project, $owner, [
+                'column_id' => $columnId,
+                'parent_id' => $publicParent->id,
+                'name' => 'Public Subtask Visible To Dialog Member',
+                'visibility' => 1,
+            ]);
+            $privateSub = $this->makeTask($project, $owner, [
+                'column_id' => $columnId,
+                'parent_id' => $publicParent->id,
+                'name' => 'Private Subtask Hidden From Dialog Member',
+                'visibility' => 2,
+            ]);
+
+            $this->actingAsUser($dialogOutsider, [
+                'parent_id' => $publicParent->id,
+                'timerange' => [0, 0],
+                'keys' => ['name' => '', 'tag' => '', 'status' => ''],
+                'pagesize' => 50,
+            ], '/api/project/task/lists', 'GET');
+            $listRes = $controller->task__lists();
+            $this->assertSame(1, $listRes['ret']);
+            $returnedIds = collect($listRes['data']['data'] ?? [])->pluck('id')->map(fn($v) => intval($v))->all();
+            $this->assertContains($publicSub->id, $returnedIds);
+            $this->assertNotContains($privateSub->id, $returnedIds);
+        } finally {
+            Base::setting('system', is_array($origSystemSetting) ? $origSystemSetting : []);
+        }
     }
 }
