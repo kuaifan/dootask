@@ -130,6 +130,9 @@ class AttachmentAdapter
             $trimmed = is_string($parsed) ? $parsed : '';
         }
         $decoded = rawurldecode($trimmed);
+        if ($decoded === '' || str_contains($decoded, "\0")) {
+            return null;
+        }
         $decoded = str_replace('\\', '/', $decoded);
         if (preg_match('/^.*?(uploads\/.*)$/', $decoded, $matches)) {
             $relative = $matches[1];

@@ -584,4 +584,11 @@ class FileSecurityP2Test extends TestCase
             ->assertJsonPath('ret', 1);
         $this->assertNotEmpty($guestOfficeRes->json('data.token'));
     }
+
+    public function test_attachment_adapter_rejects_url_encoded_null_byte_without_value_error(): void
+    {
+        $this->assertNull(\App\Module\AiFile\Adapters\AttachmentAdapter::normalizeUploadsPath('uploads/a%00.txt'));
+        $this->assertNull(\App\Module\AiFile\Adapters\AttachmentAdapter::normalizeUploadsPath('https://example.test/uploads/a%00.txt'));
+        $this->assertNull(\App\Module\AiFile\Adapters\AttachmentAdapter::normalizeUploadsPath("uploads/a\0.txt"));
+    }
 }
