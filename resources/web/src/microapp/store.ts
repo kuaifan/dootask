@@ -15,6 +15,7 @@ import {onBasicData} from '@/app/basic-data'
 import {onCacheRead} from '@/app/cache'
 import {$L, languageName} from '@/i18n'
 import {apiUrl} from '@/platform/url'
+import {refreshPluginSearchProviders} from '@/search/plugins'
 import {idbGet, idbSet} from '@/storage/idb'
 import {useFunctionsStore} from '@/system/functions'
 import {useSystemStore} from '@/system/settings'
@@ -198,7 +199,7 @@ export const useMicroAppStore = defineStore('microApps', () => {
             await idbSet('microAppsMinVersions', min)
         }
         await apply([...user.isAdmin ? [appstoreApp(installedResult.build)] : [], ...installedResult.apps, ...custom])
-        await Promise.all([useAppBadgeStore().load(), loadAssistant()])
+        await Promise.all([useAppBadgeStore().load(), loadAssistant(), refreshPluginSearchProviders()])
     }
 
     let loading: Promise<void> | null = null

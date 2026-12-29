@@ -106,8 +106,9 @@ class Apps
     }
 
     /**
-     * 读取已安装版本的包配置（docker/appstore/apps/{appid}/{version}/config.yml），
-     * 和应用商店一样先用安装参数（缺省取包里 .env 的默认值）替换 `${字段名}`。
+     * 读取已安装应用的包配置：以应用根目录 config.yml 为底，按同名键用版本目录
+     * （docker/appstore/apps/{appid}/{version}/config.yml）整体覆盖；
+     * 与应用商店一致，先用安装参数（缺省取包里 .env 的默认值）替换 `${字段名}`。
      *
      * @param string $appId
      * @return array|null 未安装或读不到返回 null
@@ -121,20 +122,42 @@ class Apps
         $result = null;
         $config = self::loadInstalledConfig($appId);
         $version = trim((string)($config['install_version'] ?? ''));
-        $file = self::appstorePath("apps/{$appId}/{$version}/config.yml");
-        if ($version !== '' && is_readable($file)) {
+        if ($version !== '') {
             $params = self::readEnvDefaults(self::appstorePath("apps/{$appId}/{$version}/.env"));
             foreach ((array)($config['params'] ?? []) as $name => $value) {
                 $params[$name] = is_scalar($value) ? (string)$value : '';
             }
-            try {
-                $parsed = Yaml::parse(self::substituteParams((string)file_get_contents($file), $params));
-                $result = is_array($parsed) ? $parsed : null;
-            } catch (\Throwable) {
-                $result = null;
+            $root = self::parsePackageConfigFile(self::appstorePath("apps/{$appId}/config.yml"), $params);
+            if ($root !== null) {
+                // upgrade_notice 仅版本目录生效，不从根目录继承
+                unset($root['upgrade_notice']);
+            }
+            $ver = self::parsePackageConfigFile(self::appstorePath("apps/{$appId}/{$version}/config.yml"), $params);
+            if ($root !== null || $ver !== null) {
+                $result = array_replace($root ?? [], $ver ?? []);
             }
         }
         return RequestContext::save($key, $result);
+    }
+
+    /**
+     * 读取并解析单个包 config.yml（带 `${字段名}` 参数替换）
+     *
+     * @param string $file
+     * @param array<string, string> $params
+     * @return array|null
+     */
+    private static function parsePackageConfigFile(string $file, array $params): ?array
+    {
+        if (!is_readable($file)) {
+            return null;
+        }
+        try {
+            $parsed = Yaml::parse(self::substituteParams((string)file_get_contents($file), $params));
+            return is_array($parsed) ? $parsed : null;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

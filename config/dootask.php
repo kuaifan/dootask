@@ -86,6 +86,9 @@ return [
     // 出站 HTTP 请求自定义 CA 证书路径（企业私有 CA 场景，文件存在可读时传递给 CURLOPT_CAINFO）
     'http_ca_bundle' => (string) env('HTTP_CA_BUNDLE', ''),
 
+    // 主程序后端内网访问插件 Nginx 路由的根地址（联邦插件搜索用）
+    'internal_nginx_url' => rtrim((string) env('INTERNAL_NGINX_URL', 'http://nginx'), '/'),
+
     // 应用最低版本：低于这里登记版本的应用不打开窗口、不加载扩展，提示需要更新（appid => 版本号）
     // 官方应用改用新协议发版后，在这里登记对应版本
     'app_min_versions' => [

@@ -13,6 +13,7 @@ use App\Models\WebSocketDialog;
 use App\Models\WebSocketDialogMsg;
 use App\Module\Base;
 use App\Module\Apps;
+use App\Module\PluginSearch;
 use App\Module\Manticore\ManticoreFile;
 use App\Module\Manticore\ManticoreUser;
 use App\Module\Manticore\ManticoreProject;
@@ -622,5 +623,55 @@ class SearchController extends AbstractController
         }
 
         return $result;
+    }
+
+    /**
+     * @api {get} api/search/providers 获取已安装插件搜索源清单
+     *
+     * @apiDescription 需要token身份，按当前用户可见范围返回已安装插件声明的联邦搜索源
+     * @apiVersion 1.0.0
+     * @apiGroup search
+     * @apiName providers
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Array}  data    插件搜索源列表
+     */
+    public function providers()
+    {
+        $user = User::auth();
+        $lang = trim((string)Request::header('Language', 'zh'));
+        return Base::retSuccess('success', PluginSearch::providersForUser($user, $lang));
+    }
+
+    /**
+     * @api {get} api/search/plugin 代理搜索单个插件内容
+     *
+     * @apiDescription 需要token身份，签发当前用户应用令牌并经内网转发至插件搜索端点（2秒超时）
+     * @apiVersion 1.0.0
+     * @apiGroup search
+     * @apiName plugin
+     *
+     * @apiParam {String} appid                已安装插件 ID
+     * @apiParam {String} [provider=default]   插件搜索源 key
+     * @apiParam {String} key                  搜索关键词
+     * @apiParam {Number} [take=10]            获取数量（默认：10，最大：50）
+     * @apiParam {String} [cursor]             游标分页参数
+     *
+     * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
+     * @apiSuccess {String} msg     返回信息（错误描述）
+     * @apiSuccess {Object} data    搜索结果（entries / isPaginated / cursor）
+     */
+    public function plugin()
+    {
+        $user = User::auth();
+        $appId = trim((string)Request::input('appid', ''));
+        $providerKey = trim((string)Request::input('provider', 'default'));
+        $key = trim((string)Request::input('key', ''));
+        $take = Base::getPaginate(50, 10, 'take');
+        $cursor = trim((string)Request::input('cursor', ''));
+        $lang = trim((string)Request::header('Language', 'zh'));
+
+        return Base::retSuccess('success', PluginSearch::search($user, $appId, $providerKey, $key, $take, $cursor, $lang));
     }
 }

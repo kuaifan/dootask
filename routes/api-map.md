@@ -2,7 +2,7 @@
 
 > 此文件由 `php artisan doc:api-map` 生成，勿手改。
 
-接口总数：409
+接口总数：411
 
 ## 路由规则
 
@@ -513,6 +513,8 @@ API 使用动态路由（见 `routes/web.php`），URL 段映射为控制器方�
 | api/search/task | task() | get | 搜索任务 |
 | api/search/file | file() | get | 搜索文件 |
 | api/search/message | message() | get | 搜索消息 |
+| api/search/providers | providers() | get | 获取已安装插件搜索源清单 |
+| api/search/plugin | plugin() | get | 代理搜索单个插件内容 |
 
 ## apps（AppsController）
 
