@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {backSteps, isBackPage} from './navigation'
+import {backSteps, canTurnToBack, isBackPage} from './navigation'
 
 describe('isBackPage', () => {
     const page = (fullPath: string) => {
@@ -46,5 +46,34 @@ describe('backSteps', () => {
     it('不穿过任何页面时只认上一页', () => {
         expect(backSteps(['/manage/file/1'], '/manage/file/1', () => false)).toBe(1)
         expect(backSteps(['/manage/file/2', '/manage/file/1'], '/manage/file/1', () => false)).toBe(0)
+    })
+})
+
+describe('canTurnToBack', () => {
+    const base = {
+        replace: false,
+        portrait: true,
+        shellActive: false,
+        arrivedLength: 10,
+        historyLength: 10,
+        blocked: false,
+    }
+
+    it('竖屏普通页面在历史未增长且未被拦截时允许转为后退', () => {
+        expect(canTurnToBack(base)).toBe(true)
+        expect(canTurnToBack({...base, arrivedLength: 50, historyLength: 50})).toBe(true)
+    })
+
+    it('桌面端（非竖屏）一律不转为后退', () => {
+        expect(canTurnToBack({...base, portrait: false})).toBe(false)
+        expect(canTurnToBack({...base, portrait: false, arrivedLength: 50, historyLength: 50})).toBe(false)
+    })
+
+    it('原地替换、共享 WebView、历史有变化或被微应用拦截时一律不转为后退', () => {
+        expect(canTurnToBack({...base, replace: true})).toBe(false)
+        expect(canTurnToBack({...base, shellActive: true})).toBe(false)
+        expect(canTurnToBack({...base, blocked: true})).toBe(false)
+        expect(canTurnToBack({...base, arrivedLength: null})).toBe(false)
+        expect(canTurnToBack({...base, historyLength: 11})).toBe(false)
     })
 })

@@ -2,9 +2,9 @@
  * 页面跳转：业务代码统一用 goForward / goBack，不直接用 router.push
  * - 地址：带 / 的是路径；本服务器的完整地址转成路径；外部地址整页打开
  * - Electron 子窗口里跳转：交给主窗口跳并激活主窗口
- * - 前进到的正是上一页时改为后退，免得两个页面互相打开越叠越深（如任务页 ↔ 任务讨论、会话 ↔ 应用页）：
+ * - 前进到的正是上一页时改为后退（仅竖屏 / 移动端页面栈，桌面端无页面栈一律照常前进），免得两个页面互相打开越叠越深（如任务页 ↔ 任务讨论、会话 ↔ 应用页）：
  *   地址完全相同，或同一路径且目标不带参数；目标带别的参数（如定位到某条消息）时照常前进；
- *   进入当前页后应用 iframe（整页或浮动窗口）里换过页时也照常前进：iframe 换页会加进浏览器历史，后退只会退应用里的页
+ *   进入当前页后历史有前进记录或条数已变，或当前微应用 iframe 已跳转 / 达到浏览器历史上限（50 条）无法确认未跳转时照常前进：iframe 换页会加进浏览器历史，后退只会退应用里的页
  * - 返回：应用内有上一页就后退，没有（直接打开的深链接）就回首页（管理页里直接回仪表盘，不卸载外壳）；App 共享 WebView 里按层内历史后退，上层到底时退出本层（shared-webview/shell.ts）
  * - 往上一级走（如文件夹面包屑）：goBackTo 在历史里找到那一页就一次后退多步；找不到用 replaceBack 原地替换，移动端页面栈按返回播放动画
  */
@@ -14,6 +14,7 @@ import {electronBroadcast, electronListen, electronSend} from '@/platform/electr
 import {apiUrl} from '@/platform/url'
 import {isShellActive, shellCanGoBack, shellGoBack, shellLayerHistory} from '@/shared-webview/shell'
 import {router} from './router'
+import {windowState} from './window-state'
 
 const CHANNEL = 'goForward'
 
@@ -44,12 +45,39 @@ export function isBackPage(back: unknown, target: {path: string, fullPath: strin
     return back === target.fullPath || (!target.hasQuery && back.split(/[?#]/)[0] === target.path)
 }
 
+/** 主流浏览器单标签页 window.history.length 上限，达到后 iframe 换页不再增大 length */
+export const HISTORY_LIMIT = 50
+
 /** 进入当前页时的浏览器历史条数，前面还有前进历史时记 null；iframe 换页会让条数变多 */
 let arrivedLength: number | null = null
 
-/** 当前页之后浏览器历史有没有多出别的记录（应用 iframe 里换页） */
-function historyGrown(): boolean {
-    return arrivedLength === null || window.history.length !== arrivedLength
+/** 登记「禁止 goForward 改为 router.back()」的检查（如当前微应用 iframe 已跳转或无法确认未跳转） */
+const backBlockers = new Set<() => boolean>()
+
+export function onForwardBackBlocked(check: () => boolean): () => void {
+    backBlockers.add(check)
+    return () => backBlockers.delete(check)
+}
+
+export interface ForwardBackCheck {
+    replace: boolean
+    portrait: boolean
+    shellActive: boolean
+    arrivedLength: number | null
+    historyLength: number
+    blocked: boolean
+}
+
+/**
+ * 此次 goForward 能否在「目标正是上一页」时改为 router.back()：
+ * - 仅竖屏 / 移动端页面栈需要防叠层（桌面端无页面栈，切导航 / 切应用一律照常前进）
+ * - 原地替换、App 共享 WebView、历史有前进记录或条数已变、或被拦截时照常前进
+ */
+export function canTurnToBack(check: ForwardBackCheck): boolean {
+    if (check.replace || !check.portrait || check.shellActive || check.blocked) {
+        return false
+    }
+    return check.arrivedLength !== null && check.historyLength === check.arrivedLength
 }
 
 export function goForward(target: NavigationTarget, replace = false): void {
@@ -67,7 +95,15 @@ export function goForward(target: NavigationTarget, replace = false): void {
         }
         return
     }
-    if (!replace && !isShellActive() && !historyGrown()) {
+    const blocked = Array.from(backBlockers).some(check => check())
+    if (canTurnToBack({
+        replace,
+        portrait: windowState.portrait,
+        shellActive: isShellActive(),
+        arrivedLength,
+        historyLength: window.history.length,
+        blocked,
+    })) {
         const resolved = router.resolve(location)
         const target = {path: resolved.path, fullPath: resolved.fullPath, hasQuery: Object.keys(resolved.query).length > 0}
         if (isBackPage(router.options.history.state['back'], target)) {

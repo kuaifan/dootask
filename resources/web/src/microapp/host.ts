@@ -22,7 +22,7 @@ import type {RouteLocationNormalized, RouteLocationNormalizedLoaded, RouteLocati
 import {post} from '@/api/client'
 import {onWindowClose} from '@/app/electron-shell'
 import {alertApiError} from '@/api/feedback'
-import {canGoBack, goBack, goForward, replaceBack} from '@/app/navigation'
+import {canGoBack, goBack, goForward, HISTORY_LIMIT, onForwardBackBlocked, replaceBack} from '@/app/navigation'
 import {openWindow} from '@/app/open'
 import {router} from '@/app/router'
 import {windowState} from '@/app/window-state'
@@ -487,14 +487,33 @@ function isHistoryBack(to: RouteLocationNormalized, from: RouteLocationNormalize
 }
 
 /**
+ * 当前路由页的微应用 iframe 是否可能已在浏览器历史里新增记录（用来阻止 goForward 误转 router.back()）：
+ * - 同源且支持 Navigation API：直接比对当前 entry.index 与进入时的基准（不受顶层 history.length 50 上限影响）；
+ *   iframe 自身也达上限（>= HISTORY_LIMIT - 1）时保守视为可能已跳转
+ * - 跨域或不支持 Navigation API：顶层 history.length 达到上限时无法判断是否增长，保守拦截；
+ *   未达上限时交由 navigation.ts 的 historyLength 对比兜底
+ */
+export function isPageHistoryUncertain(
+    baseIndex: number | null | undefined,
+    currentIndex: number | null,
+    historyLength: number,
+): boolean {
+    if (currentIndex !== null && baseIndex != null) {
+        return currentIndex !== baseIndex || currentIndex >= HISTORY_LIMIT - 1
+    }
+    return historyLength >= HISTORY_LIMIT
+}
+
+/**
  * 移动网页离开正在显示的应用（MicroAppHost 登记一次）：
  * - 关闭：放行，页面卸载时销毁
  * - 返回（浏览器返回、左边缘右滑）且应用登记了 onNativeBack：不离开，发 native_back 给应用
  * - 其余（返回、胶囊 ×）：转到后台，超出上限时挤掉最早的（trimBackground）
+ * - 同时登记 goForward 后退拦截：当前应用 iframe 已跳转或无法确认未跳转时照常前进
  * 跳到别的页面（前进）不算离开，应用留在页面栈下面
  */
 export function guardMobileBack(): () => void {
-    return router.beforeEach(async (to, from) => {
+    const stopBeforeEach = router.beforeEach(async (to, from) => {
         const intent = backIntent
         backIntent = null
         const name = routeAppName(from)
@@ -517,6 +536,17 @@ export function guardMobileBack(): () => void {
         void trimBackground(name)
         return true
     })
+    const stopForwardBack = onForwardBackBlocked(() => {
+        const name = displayedPage()
+        if (!name) {
+            return false
+        }
+        return isPageHistoryUncertain(pageHistoryBase.get(name)?.index, frameHistoryIndex(name), window.history.length)
+    })
+    return () => {
+        stopBeforeEach()
+        stopForwardBack()
+    }
 }
 
 /** 页面栈要停放的页面：转到后台的应用（地址就是它的路由页） */
