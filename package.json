@@ -98,6 +98,7 @@
         "md-editor-v3": "^7.1.0",
         "mermaid": "^12.3.0",
         "photoswipe": "^5.4.4",
+        "pinyin-pro": "^3.29.5",
         "qrcode": "^1.5.4",
         "sortablejs": "^1.15.7",
         "spark-md5": "^3.0.2",

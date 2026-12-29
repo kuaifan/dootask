@@ -54430,5 +54430,53 @@
         "fr": "Échec de l'enregistrement du fichier audio temporaire",
         "id": "Gagal menyimpan file audio sementara",
         "ru": "Не удалось сохранить временный аудиофайл"
+    },
+    {
+        "key": "搜索应用",
+        "zh": "",
+        "zh-CHT": "搜尋應用",
+        "en": "Search apps",
+        "ko": "앱 검색",
+        "ja": "アプリを検索",
+        "de": "Apps durchsuchen",
+        "fr": "Rechercher des applications",
+        "id": "Cari aplikasi",
+        "ru": "Поиск приложений"
+    },
+    {
+        "key": "暂无相关应用",
+        "zh": "",
+        "zh-CHT": "暫無相關應用",
+        "en": "No matching apps",
+        "ko": "관련 앱이 없습니다",
+        "ja": "該当するアプリがありません",
+        "de": "Keine passenden Apps",
+        "fr": "Aucune application correspondante",
+        "id": "Tidak ada aplikasi yang cocok",
+        "ru": "Подходящих приложений не найдено"
+    },
+    {
+        "key": "清空搜索",
+        "zh": "",
+        "zh-CHT": "清空搜尋",
+        "en": "Clear search",
+        "ko": "검색 지우기",
+        "ja": "検索をクリア",
+        "de": "Suche leeren",
+        "fr": "Effacer la recherche",
+        "id": "Hapus pencarian",
+        "ru": "Очистить поиск"
+    },
+    {
+        "key": "系统功能",
+        "zh": "",
+        "zh-CHT": "系統功能",
+        "en": "System feature",
+        "ko": "시스템 기능",
+        "ja": "システム機能",
+        "de": "Systemfunktion",
+        "fr": "Fonctionnalité système",
+        "id": "Fitur sistem",
+        "ru": "Системная функция"
     }
 ]

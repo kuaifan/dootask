@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
  * 全局搜索面板（输入框、类型栏、结果列表）：桌面端由 SearchModal 放在弹窗里，手机端由 SearchPage 承载（page）
- * - 类型栏只列出有结果的类型，放不下时横向滑动，两端渐隐
- * - 「全部」下每类显示 10 条（手机 3 条），超出或可能还有更多时分类标题右侧「查看全部」
+ * - 类型栏只列出有结果的类型（支持内置源与动态插件内容源），放不下时横向滑动，两端渐隐
+ * - 「全部」下每类按 groupLimit / provider.allLimit 截断，超出或可能还有更多时分类标题右侧「查看全部」
+ * - 桌面端支持方向键 ↑ / ↓ 选择结果、Enter 直接打开（应用项支持 ⌘ / Ctrl + Enter 独立窗口打开）
  * - 触屏设备有结果时打开不聚焦（免得键盘挡住结果），force 时总是聚焦；拖动结果时收起 App 键盘
  * - AI 可用时结果上方是 AI 搜索（SearchAnswer）：搜索框按 Tab 搜当前输入；回答显示时不显示空状态；App 隐藏 AI 时去掉 AI 机器人单聊结果
  * - 关键词交给 AI 助手页面上下文（searchViewing，弹窗、搜索页各一份）
@@ -16,6 +17,7 @@ import {CircleX, Search, X} from 'lucide-vue-next'
 import SearchAnswer from '@/ai/SearchAnswer.vue'
 import type {DootaskLinkType} from '@/app/dootask-link'
 import {goForward} from '@/app/navigation'
+import {openGlobalSystemCard} from '@/application/open'
 import DialogAvatar from '@/dialog/DialogAvatar.vue'
 import FileIcon from '@/file/FileIcon.vue'
 import {shakeFile} from '@/file/shake'
@@ -29,7 +31,7 @@ import EmptyIcon from '@/ui/EmptyIcon.vue'
 import {dialog} from '@/ui/dialog'
 import {useTouch} from '@/ui/viewport'
 import UserAvatar from '@/user/UserAvatar.vue'
-import {formatActivity, SEARCH_TYPES, type SearchItem, type SearchTag, type SearchType} from './sources'
+import {formatActivity, type SearchItem, type SearchTag, type SearchType} from './sources'
 import {useSearch} from './use-search'
 import {searchViewing} from './viewing'
 
@@ -51,7 +53,7 @@ const aiAnswer = useTemplateRef<InstanceType<typeof SearchAnswer>>('aiAnswer')
 const microApps = useMicroAppStore()
 const system = useSystemStore()
 
-const {keyword, action, searching, items, groups, tagTypes, reset: resetSearch} = useSearch(computed(() => page ? 3 : 10), computed(() => system.appAiHidden))
+const {keyword, action, searching, items, groups, tagTypes, tagTabs, reset: resetSearch} = useSearch(computed(() => page ? 3 : 10), computed(() => system.appAiHidden))
 
 const viewingKey = page ? 'pageKeyword' : 'modalKeyword'
 watch(() => keyword.value.trim(), value => (searchViewing[viewingKey] = value), {immediate: true})
@@ -75,8 +77,6 @@ const placeholder = computed(() => {
     return page ? $L('搜索，或让 AI 帮你找') : $L('搜索关键字，或用一句话描述让 AI 帮你找')
 })
 
-const showTags = computed(() => [{type: '' as const, name: '全部'}, ...SEARCH_TYPES.filter(({type}) => tagTypes.value.includes(type))])
-
 const shortKey = computed(() => {
     const chars = Array.from(keyword.value.trim())
     return chars.length > 12 ? `${chars.slice(0, 12).join('')}…` : chars.join('')
@@ -88,6 +88,38 @@ const TAG_TONES: Record<SearchTag['tone'], string> = {
     warning: 'bg-warning',
     muted: 'bg-text-4',
     info: 'bg-info',
+}
+
+/* ---------- 键盘上下选择与回车打开 ---------- */
+
+const flatItems = computed(() => groups.value.flatMap(group => group.items))
+const activeKey = ref('')
+
+function itemKey(item: SearchItem): string {
+    return `${item.type}:${item.uid}`
+}
+
+watch([flatItems, touch], ([list, isTouch]) => {
+    if (isTouch || list.length === 0) {
+        activeKey.value = ''
+        return
+    }
+    if (!list.some(item => itemKey(item) === activeKey.value)) {
+        activeKey.value = itemKey(list[0]!)
+    }
+}, {immediate: true})
+
+function moveActive(delta: 1 | -1) {
+    const list = flatItems.value
+    if (list.length === 0) {
+        return
+    }
+    const current = list.findIndex(item => itemKey(item) === activeKey.value)
+    const next = current < 0 ? (delta > 0 ? 0 : list.length - 1) : (current + delta + list.length) % list.length
+    activeKey.value = itemKey(list[next]!)
+    void nextTick(() => {
+        listEl.value?.querySelector<HTMLElement>('[data-search-active]')?.scrollIntoView({block: 'nearest'})
+    })
 }
 
 // 类型栏两端渐隐：还能往哪边滑就在哪边渐隐
@@ -135,8 +167,16 @@ function leaveIfInMessenger() {
     }
 }
 
-function open(item: SearchItem) {
+function open(item: SearchItem, newWindow = false) {
     switch (item.type) {
+        case 'app':
+            emit('leave')
+            if (item.raw.kind === 'micro' && item.raw.micro) {
+                runCommand('microapp.open', {...item.raw.micro, newWindow})
+            } else if (item.raw.kind === 'system' && item.raw.system) {
+                openGlobalSystemCard(item.raw.system)
+            }
+            break
         case 'task':
             runCommand('task.open', item.id)
             break
@@ -167,17 +207,46 @@ function open(item: SearchItem) {
             goForward({name: 'manage-file', params: {folderId: item.raw.pid}})
             shakeFile(item.id)
             break
+        default:
+            // 未来插件内容搜索源（plugin:<appid>）复用同一微应用打开命令与 query 直达详情
+            emit('leave')
+            runCommand('microapp.open', {id: item.raw.appId, key: item.raw.key, query: item.raw.query, newWindow})
+            break
     }
 }
 
-/** Tab：AI 搜索当前输入 */
+/** Tab：AI 搜索当前输入；方向键 ↑ / ↓ 切换结果，Enter 直接打开 */
 function onKeydown(event: KeyboardEvent) {
-    if (event.key !== 'Tab' || event.shiftKey || !aiAvailable.value || !keyword.value.trim()) {
+    if (event.isComposing) {
         return
     }
-    event.preventDefault()
-    aiAnswer.value?.trigger()
-    setScrollTop(0)
+    if (event.key === 'Tab' && !event.shiftKey && aiAvailable.value && keyword.value.trim()) {
+        event.preventDefault()
+        aiAnswer.value?.trigger()
+        setScrollTop(0)
+        return
+    }
+    if (event.key === 'ArrowDown') {
+        if (flatItems.value.length > 0) {
+            event.preventDefault()
+            moveActive(1)
+        }
+        return
+    }
+    if (event.key === 'ArrowUp') {
+        if (flatItems.value.length > 0) {
+            event.preventDefault()
+            moveActive(-1)
+        }
+        return
+    }
+    if (event.key === 'Enter' && !page && flatItems.value.length > 0) {
+        const target = flatItems.value.find(item => itemKey(item) === activeKey.value) ?? flatItems.value[0]
+        if (target) {
+            event.preventDefault()
+            open(target, event.metaKey || event.ctrlKey)
+        }
+    }
 }
 
 /** AI 回答里点了链接 / 继续追问：任务浮窗叠在上面不收起；会话打开后在消息页才收起 */
@@ -289,7 +358,7 @@ defineExpose({
                 @scroll="updateFade"
             >
                 <button
-                    v-for="tag in showTags"
+                    v-for="tag in tagTabs"
                     :key="tag.type"
                     type="button"
                     class="shrink-0 cursor-pointer whitespace-nowrap transition-colors duration-200"
@@ -302,7 +371,7 @@ defineExpose({
                     :data-active="tag.type === action || undefined"
                     @click="selectTag(tag.type, $event.currentTarget as HTMLElement)"
                 >
-                    {{ $L(tag.name) }}
+                    {{ tag.translated ? tag.name : $L(tag.name) }}
                 </button>
             </div>
         </div>
@@ -342,17 +411,30 @@ defineExpose({
                 </div>
                 <ul v-for="group in groups" :key="group.type" class="p-2.5" :class="page && 'first:mt-1'">
                     <li v-if="!action" class="sticky -top-px z-9 flex items-center justify-between bg-surface px-3 py-2">
-                        <span>{{ $L(group.name) }}</span>
+                        <span>{{ group.translated ? group.name : $L(group.name) }}</span>
                         <button v-if="group.more" type="button" class="cursor-pointer text-[12px] text-primary" @click="selectTag(group.type)">{{ $L('查看全部') }}</button>
                     </li>
                     <li
                         v-for="item in group.items"
                         :key="item.uid"
                         class="flex cursor-pointer items-start rounded-lg p-3 transition-colors duration-150 hover:bg-fill-hover touch:active:bg-fill"
-                        @click="open(item)"
+                        :class="activeKey === itemKey(item) && 'bg-fill-hover'"
+                        :data-search-active="activeKey === itemKey(item) || undefined"
+                        @mouseenter="!touch && (activeKey = itemKey(item))"
+                        @click="open(item, $event.metaKey || $event.ctrlKey)"
                     >
                         <span class="m-0.5 flex size-9.5 shrink-0">
-                            <FileIcon v-if="item.icon.kind === 'file'" :type="item.icon.fileType" :share="item.icon.share" class="size-full" />
+                            <span v-if="item.icon.kind === 'app'" class="relative flex size-full items-center justify-center">
+                                <div
+                                    class="size-9 bg-contain bg-center bg-no-repeat"
+                                    :style="item.icon.icon ? {backgroundImage: `url(${item.icon.icon})`} : undefined"
+                                />
+                                <span v-if="(item.icon.badgeCount ?? 0) > 0 || item.icon.badgeDot" class="absolute -top-1 -right-1 flex">
+                                    <DooBadge v-if="(item.icon.badgeCount ?? 0) > 0" size="small" :count="item.icon.badgeCount!" />
+                                    <DooBadge v-else-if="item.icon.badgeDot" size="small" dot />
+                                </span>
+                            </span>
+                            <FileIcon v-else-if="item.icon.kind === 'file'" :type="item.icon.fileType" :share="item.icon.share" class="size-full" />
                             <UserAvatar v-else-if="item.icon.kind === 'user'" :userid="item.icon.userid" :size="38" />
                             <DialogAvatar v-else-if="item.icon.kind === 'dialog'" :avatar="item.icon.avatar" :group-type="item.icon.groupType" :person="item.icon.person" :size="38" />
                             <DialogAvatar v-else :group-type="item.icon.kind" :size="38" />
@@ -362,7 +444,7 @@ defineExpose({
                                 <span class="min-w-0 flex-1 truncate font-medium">{{ item.title }}</span>
                                 <span v-if="item.activity" class="shrink-0 pl-6 text-text-3/70" :title="item.activity">{{ formatActivity(item.activity) }}</span>
                             </div>
-                            <div class="line-clamp-2 pt-0.5 break-all">
+                            <div v-if="item.tags.length > 0 || item.desc" class="line-clamp-2 pt-0.5 break-all">
                                 <span
                                     v-for="(tag, index) in item.tags"
                                     :key="index"

@@ -3,6 +3,7 @@ import type {MicroAppMenu} from '@/microapp/menus'
 import {applySavedOrder, collectCards, mergeCards, normalizeSorts, sortChanged, sortPayload, systemCards, type AppCard} from './cards'
 import {createCustomMenu, duplicateCustomMenu, formatCustomMenu, normalizeCustomMenus} from './custom-menus'
 import {parseScan} from './scan'
+import {collectGlobalAppCards, filterAppCards, scoreAppCard, shortAppId} from './search'
 
 vi.mock('@/i18n', () => ({$L: (text: string) => text}))
 
@@ -126,5 +127,97 @@ describe('扫一扫', () => {
         expect(parseScan('https://other.com/login?qrcode=abc', 'demo.com')).toEqual({kind: 'login-mismatch', host: 'other.com', current: 'demo.com'})
         expect(parseScan('http://x.com/a', 'demo.com')).toEqual({kind: 'url', url: 'http://x.com/a'})
         expect(parseScan('hello', 'demo.com')).toEqual({kind: 'text', text: 'hello'})
+    })
+})
+
+describe('应用搜索', () => {
+    const micro = (id: string, label: string, location?: MicroAppMenu['location']): MicroAppMenu => ({
+        id,
+        key: 'home',
+        name: `${id}:home`,
+        label,
+        icon: '',
+        url: `apps/${id}/`,
+        location,
+        presentation: 'page',
+        chrome: 'immersive',
+        popout: true,
+        external: false,
+        badge_clear_on_open: true,
+        custom: false,
+        origins: [],
+    })
+
+    it('提取社区应用短 ID，官方应用保持原样', () => {
+        expect(shortAppId('community_kuaifan_bi-insights')).toBe('bi-insights')
+        expect(shortAppId('community_kuaifan_payslip')).toBe('payslip')
+        expect(shortAppId('meeting-room')).toBe('meeting-room')
+    })
+
+    it('按名称、短 ID、分词片段和多词匹配，且按相关度稳定排序', () => {
+        const cards: AppCard[] = [
+            {key: 'micro:1', kind: 'micro', menu: micro('community_kuaifan_bi-insights', '效能 BI', 'application')},
+            {key: 'micro:2', kind: 'micro', menu: micro('community_kuaifan_payslip', '工资条', 'application')},
+            {key: 'micro:3', kind: 'micro', menu: micro('community_kuaifan_crm', '客户关系管理', 'application')},
+            {key: 'system:report', kind: 'system', system: {value: 'report', label: '工作报告', icon: 'report', sort: 50}},
+        ]
+
+        expect(filterAppCards(cards, '')).toHaveLength(4)
+        expect(keys(filterAppCards(cards, 'payslip'))).toEqual(['micro:2'])
+        expect(keys(filterAppCards(cards, 'CRM'))).toEqual(['micro:3'])
+        expect(keys(filterAppCards(cards, 'insights'))).toEqual(['micro:1'])
+        expect(keys(filterAppCards(cards, '客户 管理'))).toEqual(['micro:3'])
+        expect(keys(filterAppCards(cards, '工'))).toEqual(['micro:2', 'system:report'])
+        expect(scoreAppCard(cards[1]!, '工资条')).toBeGreaterThan(scoreAppCard(cards[1]!, 'payslip'))
+        expect(scoreAppCard(cards[1]!, 'payslip')).toBeGreaterThan(scoreAppCard(cards[1]!, '工资'))
+        expect(scoreAppCard(cards[1]!, '工资')).toBeGreaterThan(scoreAppCard(cards[1]!, 'pay'))
+        expect(scoreAppCard(cards[1]!, 'pay')).toBeGreaterThan(scoreAppCard(cards[1]!, 'slip'))
+    })
+
+    it('支持中文拼音全拼、首字母与中英混排搜索', () => {
+        const cards: AppCard[] = [
+            {key: 'micro:1', kind: 'micro', menu: micro('community_kuaifan_bi-insights', '效能 BI', 'application')},
+            {key: 'micro:2', kind: 'micro', menu: micro('community_kuaifan_payslip', '工资条', 'application')},
+            {key: 'micro:3', kind: 'micro', menu: micro('community_kuaifan_crm', '客户关系管理', 'application')},
+            {key: 'micro:4', kind: 'micro', menu: micro('community_kuaifan_travel', '差旅报销', 'application')},
+            {key: 'system:report', kind: 'system', system: {value: 'report', label: '工作报告', icon: 'report', sort: 50}},
+        ]
+
+        // 完整全拼与完整首字母
+        expect(keys(filterAppCards(cards, 'gongzitiao'))).toEqual(['micro:2'])
+        expect(keys(filterAppCards(cards, 'gzt'))).toEqual(['micro:2'])
+        expect(keys(filterAppCards(cards, 'GZT'))).toEqual(['micro:2'])
+        expect(keys(filterAppCards(cards, 'gzbg'))).toEqual(['system:report'])
+        // 前缀与多词拼音
+        expect(keys(filterAppCards(cards, 'gz'))).toEqual(['micro:2', 'system:report'])
+        expect(keys(filterAppCards(cards, 'kh gl'))).toEqual(['micro:3'])
+        // 中英混排（「效能 BI」→ xiaonengbi / xnbi / xn）
+        expect(keys(filterAppCards(cards, 'xn'))).toEqual(['micro:1'])
+        expect(keys(filterAppCards(cards, 'xnbi'))).toEqual(['micro:1'])
+        // ü 转 v（差旅报销 → chalvbaoxiao）
+        expect(keys(filterAppCards(cards, 'chalv'))).toEqual(['micro:4'])
+        // 权重：精确全拼/首字母 > 全拼前缀 > 子串
+        expect(scoreAppCard(cards[1]!, 'gzt')).toBeGreaterThan(scoreAppCard(cards[1]!, 'gz'))
+        expect(scoreAppCard(cards[1]!, 'gz')).toBeGreaterThan(scoreAppCard(cards[1]!, 'zitiao'))
+    })
+
+    it('全局搜索收集有菜单位置的微应用（去重）和可全局直达的系统功能', () => {
+        const systems = systemCards({enabled: () => true, isAdmin: true, portrait: true, app: true})
+        const menus = [
+            micro('community_kuaifan_crm', '客户关系管理', 'application'),
+            micro('community_kuaifan_crm', '客户关系管理', 'application'),
+            micro('okr', 'OKR 详情'),
+            micro('appstore', '应用商店', 'application/admin'),
+        ]
+        const list = collectGlobalAppCards(menus, systems)
+        const resultKeys = keys(list)
+        expect(resultKeys).toContain('micro:community_kuaifan_crm:home')
+        expect(resultKeys).toContain('micro:appstore:home')
+        expect(resultKeys).not.toContain('micro:okr:home')
+        expect(resultKeys).toContain('system:report')
+        expect(resultKeys).toContain('system:allUser')
+        expect(resultKeys).not.toContain('system:vote')
+        expect(resultKeys).not.toContain('system:ldap')
+        expect(resultKeys).not.toContain('system:scan')
     })
 })

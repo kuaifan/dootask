@@ -8,10 +8,9 @@
  * - LDAP、邮件通知、APP 推送、举报管理、团队管理的内容随第 7 批系统设置接入
  */
 import {computed, onActivated, onMounted, reactive, ref, watch} from 'vue'
-import {Ellipsis, Move} from 'lucide-vue-next'
+import {Ellipsis, Move, Search} from 'lucide-vue-next'
 import {get, post} from '@/api/client'
 import {alertApiError} from '@/api/feedback'
-import {goForward} from '@/app/navigation'
 import {openWindow} from '@/app/open'
 import {usePageTitle} from '@/app/title'
 import {windowState} from '@/app/window-state'
@@ -20,16 +19,16 @@ import {useAppBadgeStore} from '@/microapp/badges'
 import type {MicroAppMenu} from '@/microapp/menus'
 import {useMicroAppStore} from '@/microapp/store'
 import {isApp} from '@/platform/env'
-import {apiUrl} from '@/platform/url'
+import {hideKeyboard, setKeyboardAvoid} from '@/platform/keyboard'
 import AppPushSetting from '@/setting/admin/AppPushSetting.vue'
 import EmailSetting from '@/setting/admin/EmailSetting.vue'
 import LdapSetting from '@/setting/admin/LdapSetting.vue'
 import {useBadgeStore} from '@/shell/badges'
 import {shellOpenNative} from '@/shared-webview/shell'
 import {runCommand} from '@/shell/commands'
-import {showDrawer} from '@/shell/drawers'
 import LargeHeader from '@/shell/mobile/LargeHeader.vue'
 import {useFunctionsStore} from '@/system/functions'
+import EmptyIcon from '@/ui/EmptyIcon.vue'
 import {dialog} from '@/ui/dialog'
 import type {DropdownOption} from '@/ui/dropdown'
 import {useSortable} from '@/ui/sortable'
@@ -37,9 +36,11 @@ import {toast} from '@/ui/toast'
 import UserSelectModal from '@/user/select/UserSelectModal.vue'
 import type {SelectKey} from '@/user/select/items'
 import {useUserStore} from '@/user/store'
-import {applySavedOrder, CARD_GROUPS, collectCards, mergeCards, normalizeSorts, sortChanged, sortPayload, systemCards, type AppCard, type CardGroup, type CardSorts, type SystemCard} from './cards'
+import {applySavedOrder, CARD_GROUPS, collectCards, mergeCards, normalizeSorts, sortChanged, sortPayload, systemCards, type AppCard, type CardGroup, type CardSorts} from './cards'
 import CustomMenuModal from './CustomMenuModal.vue'
+import {openGlobalSystemCard, systemCardIcon} from './open'
 import {currentHost, openScanner, parseScan} from './scan'
+import {filterAppCards} from './search'
 
 defineOptions({name: 'ApplicationPage'})
 
@@ -93,23 +94,49 @@ onActivated(() => {
     void microApps.refresh()
 })
 
-/* ---------- 排序 ---------- */
+/* ---------- 搜索与排序 ---------- */
 
+const keyword = ref('')
 const sorting = ref(false)
 const sortSaving = ref(false)
 const sortLists = reactive<Record<CardGroup, AppCard[]>>({base: [], admin: []})
 let sortInitial: CardSorts = {base: [], admin: []}
 const sortableRef = useSortable({disabled: () => !sorting.value})
 
-const cardsOf = (group: CardGroup) => sorting.value ? sortLists[group] : display.value[group]
-const groups = computed(() => CARD_GROUPS.filter(group => group === 'base' || cardsOf('admin').length > 0))
+const searching = computed(() => !sorting.value && !!keyword.value.trim())
+const filtered = computed<Record<CardGroup, AppCard[]>>(() => ({
+    base: filterAppCards(display.value.base, keyword.value),
+    admin: filterAppCards(display.value.admin, keyword.value),
+}))
+const cardsOf = (group: CardGroup) => sorting.value ? sortLists[group] : filtered.value[group]
+const groups = computed(() => CARD_GROUPS.filter(group => searching.value
+    ? cardsOf(group).length > 0
+    : (group === 'base' || cardsOf('admin').length > 0)))
+const showGroupTitle = computed(() => groups.value.length > 1 || (searching.value && display.value.admin.length > 0))
+const searchEmpty = computed(() => searching.value && groups.value.length === 0)
 const hasChanges = computed(() => sorting.value && sortChanged(sortLists, sortInitial))
+
+function openFirstResult(event?: Event) {
+    if (windowState.portrait) {
+        hideKeyboard()
+    }
+    if (!searching.value) {
+        return
+    }
+    const first = groups.value.flatMap(group => cardsOf(group))[0]
+    if (!first) {
+        return
+    }
+    const ke = event instanceof KeyboardEvent ? event : null
+    openCard(first, false, !!(ke?.metaKey || ke?.ctrlKey))
+}
 
 function fillSortLists(source: Record<CardGroup, AppCard[]>) {
     CARD_GROUPS.forEach(group => sortLists[group].splice(0, sortLists[group].length, ...source[group]))
 }
 
 async function enterSort() {
+    keyword.value = ''
     if (!sortsLoaded.value) {
         await loadSorts()
     }
@@ -196,10 +223,6 @@ function microBadge(menu: MicroAppMenu) {
     return appBadges.badge(menu.id, menu.key ?? '')
 }
 
-function iconOf(system: SystemCard): string {
-    return apiUrl(`../images/application/${system.icon}.svg`)
-}
-
 /** newWindow：⌘ / Ctrl + 点击，应用直接在独立窗口打开 */
 function openCard(card: AppCard, fromBadge = false, newWindow = false) {
     if (sorting.value) {
@@ -209,37 +232,10 @@ function openCard(card: AppCard, fromBadge = false, newWindow = false) {
         runCommand('microapp.open', {id: card.menu.id, key: card.menu.key, newWindow})
         return
     }
+    if (openGlobalSystemCard(card.system.value, {reportFromBadge: fromBadge})) {
+        return
+    }
     switch (card.system.value) {
-        case 'calendar':
-        case 'file':
-        case 'setting':
-            goForward({name: `manage-${card.system.value}`})
-            break
-        case 'report':
-            runCommand('report.open', fromBadge ? 'receive' : 'my')
-            break
-        case 'favorite':
-        case 'recent':
-        case 'mybot':
-        case 'meeting':
-        case 'complaint':
-            showDrawer(card.system.value)
-            break
-        case 'allUser':
-            showDrawer('team')
-            break
-        case 'signin':
-            showDrawer('checkin')
-            break
-        case 'createGroup':
-            runCommand('group.create')
-            break
-        case 'addProject':
-            runCommand('project.add')
-            break
-        case 'addTask':
-            runCommand('task.add')
-            break
         case 'word-chain':
         case 'vote':
             selectGroup(card.system.value)
@@ -371,15 +367,45 @@ async function confirmScanLogin() {
                     </button>
                 </DooDropdown>
             </template>
+            <form v-if="!sorting" class="px-4 pt-3" action="javascript:void(0)" @submit.prevent="openFirstResult">
+                <div class="flex h-9 items-center overflow-hidden rounded-[10px] bg-fill px-1.5">
+                    <div class="-mr-1.5 flex size-8 shrink-0 items-center justify-center text-[16px] text-text-3">
+                        <DooIcon :icon="Search" />
+                    </div>
+                    <DooInput
+                        v-model="keyword"
+                        class="flex-1 px-2"
+                        type="search"
+                        plain
+                        clearable
+                        :placeholder="$L('搜索应用')"
+                        @focus="setKeyboardAvoid(false)"
+                        @blur="setKeyboardAvoid(true)"
+                        @keydown.esc="keyword = ''"
+                    />
+                </div>
+            </form>
         </LargeHeader>
-        <div v-else class="titlebar-area mx-8 mt-8 mb-6 flex shrink-0 items-center">
+        <div v-else class="titlebar-area mx-8 mt-8 mb-6 flex shrink-0 items-center gap-3">
             <h1 class="flex-1 truncate text-[28px] font-semibold text-text">{{ $L('应用') }}</h1>
+            <DooInput
+                v-if="!sorting"
+                v-model="keyword"
+                type="search"
+                class="titlebar-no-drag w-40! [--input-padding:14px] [--input-radius:16px]"
+                :placeholder="$L('搜索应用')"
+                clearable
+                @enter="openFirstResult"
+                @keydown.esc="keyword = ''"
+            >
+                <template #suffix><DooIcon :icon="Search" /></template>
+            </DooInput>
             <DooDropdown :items="actionMenu" placement="bottom-end" @command="onAction">
                 <DooButton :icon="Ellipsis" :aria-label="$L('更多')" />
             </DooDropdown>
         </div>
 
-        <div :class="windowState.portrait ? 'px-4 pt-4 pb-6' : 'px-8 pb-8'">
+        <div :class="windowState.portrait ? 'px-4 pt-4 pb-6' : 'px-8 pb-8'" @touchstart.passive="hideKeyboard">
             <div v-if="sorting" class="mb-5 flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-primary px-4 py-3">
                 <div class="flex min-w-0 flex-1 items-center gap-2 text-text-2">
                     <DooIcon class="shrink-0 text-primary" :icon="Move" />
@@ -392,8 +418,14 @@ async function confirmScanLogin() {
                 </div>
             </div>
 
+            <div v-if="searchEmpty" class="flex flex-col items-center justify-center py-16 text-center leading-[1.6]">
+                <EmptyIcon class="py-1 text-[44px]" />
+                <span class="text-[15px] font-medium text-text">{{ $L('暂无相关应用') }}</span>
+                <DooButton class="mt-4" @click="keyword = ''">{{ $L('清空搜索') }}</DooButton>
+            </div>
+
             <template v-for="group in groups" :key="group">
-                <div v-if="groups.length > 1" class="mt-6 mb-4 text-[15px] font-medium text-text first:mt-0">
+                <div v-if="showGroupTitle" class="mt-6 mb-4 text-[15px] font-medium text-text first:mt-0">
                     {{ group === 'base' ? $L('常用') : $L('管理员') }}
                 </div>
                 <div
@@ -414,7 +446,7 @@ async function confirmScanLogin() {
                             @command="onExport"
                         >
                             <div :class="[CARD_CLASS, sorting && CARD_SORTING_CLASS]">
-                                <img class="size-10 shrink-0" :src="iconOf(card.system)" alt="">
+                                <img class="size-10 shrink-0" :src="systemCardIcon(card.system.icon)" alt="">
                                 <p :class="LABEL_CLASS">{{ card.system.label }}</p>
                             </div>
                         </DooDropdown>
@@ -425,7 +457,7 @@ async function confirmScanLogin() {
                                     class="size-full bg-contain bg-center bg-no-repeat"
                                     :style="{backgroundImage: `url(${card.menu.icon})`}"
                                 />
-                                <img v-else class="size-full" :src="iconOf(card.system)" alt="">
+                                <img v-else class="size-full" :src="systemCardIcon(card.system.icon)" alt="">
                                 <div v-if="!sorting" class="absolute -top-2 -right-2 flex">
                                     <template v-if="card.kind === 'micro'">
                                         <DooBadge v-if="microBadge(card.menu).count > 0" :count="microBadge(card.menu).count" />
