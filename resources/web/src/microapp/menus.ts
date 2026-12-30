@@ -74,6 +74,8 @@ export interface InstalledApp {
     name?: string
     version?: string
     install_at?: string
+    /** 应用商店规整后的业务分类 slug 列表 */
+    categories?: string[]
     menu_items?: unknown[]
     /** 应用令牌能调用的主程序接口 */
     permissions?: string[]
@@ -87,6 +89,8 @@ export interface InstalledApp {
 export interface MicroAppMenu extends MicroAppMenuItem {
     id: string
     name: string
+    /** 应用所属业务分类 slug 列表（应用商店透传，自定义菜单为空） */
+    categories: string[]
     /** 管理员自定义的菜单 */
     custom: boolean
     /** 应用登记的 external 页面域名（origin） */
@@ -263,7 +267,10 @@ export function buildMenus(apps: readonly InstalledApp[]): MicroAppMenu[] {
             if (!item || menus.some(menu => menu.name === name)) {
                 continue
             }
-            menus.push({...item, label: item.label || app.name || app.id, id: app.id, name, custom: app.custom === true, origins})
+            const categories = Array.isArray(app.categories)
+                ? app.categories.filter((item): item is string => typeof item === 'string').map(item => item.trim()).filter(Boolean)
+                : []
+            menus.push({...item, label: item.label || app.name || app.id, id: app.id, name, categories, custom: app.custom === true, origins})
         }
     }
     return menus

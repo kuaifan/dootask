@@ -1,13 +1,28 @@
 import {describe, expect, it, vi} from 'vitest'
 import type {MicroAppMenu} from '@/microapp/menus'
-import {applySavedOrder, collectCards, mergeCards, normalizeSorts, sortChanged, sortPayload, systemCards, type AppCard} from './cards'
+import {
+    applySavedOrder,
+    buildCategoryFilters,
+    cardCategories,
+    collectCards,
+    collectFavoriteCards,
+    filterCardsByCategory,
+    mergeCards,
+    normalizeCategorySlug,
+    normalizeSorts,
+    sortChanged,
+    sortPayload,
+    systemCards,
+    toggleFavoriteKey,
+    type AppCard,
+} from './cards'
 import {createCustomMenu, duplicateCustomMenu, formatCustomMenu, normalizeCustomMenus} from './custom-menus'
 import {parseScan} from './scan'
 import {collectGlobalAppCards, filterAppCards, scoreAppCard, shortAppId} from './search'
 
 vi.mock('@/i18n', () => ({$L: (text: string) => text}))
 
-const menu = (name: string) => ({id: name, name, label: name, url: `https://a.com/${name}`, location: 'application'}) as MicroAppMenu
+const menu = (name: string, categories: string[] = []) => ({id: name, name, label: name, url: `https://a.com/${name}`, location: 'application', categories}) as MicroAppMenu
 const keys = (cards: AppCard[]) => cards.map(card => card.key)
 
 describe('系统卡片', () => {
@@ -57,15 +72,55 @@ describe('卡片排序', () => {
 
     it('提交时和默认一样的组为空数组；变化检测', () => {
         const moved = applySavedOrder(base, ['system:report'])
-        expect(sortPayload({base: moved, admin}, {base, admin})).toEqual({base: keys(moved), admin: []})
-        const initial = {base: keys(base), admin: keys(admin)}
+        expect(sortPayload({base: moved, admin}, {base, admin}, ['micro:okr'])).toEqual({favorites: ['micro:okr'], base: keys(moved), admin: []})
+        const initial = {favorites: ['micro:okr'], base: keys(base), admin: keys(admin)}
         expect(sortChanged({base, admin}, initial)).toBe(false)
         expect(sortChanged({base: moved, admin}, initial)).toBe(true)
+        expect(sortChanged({base, admin}, initial, ['system:report', 'micro:okr'])).toBe(true)
     })
 
-    it('接口排序只留非空字符串', () => {
-        expect(normalizeSorts({base: [' a ', '', 1, 'b'], admin: null})).toEqual({base: ['a', 'b'], admin: []})
-        expect(normalizeSorts(null)).toEqual({base: [], admin: []})
+    it('接口排序只留非空字符串且保留 favorites', () => {
+        expect(normalizeSorts({favorites: [' micro:okr ', '', 'micro:okr'], base: [' a ', '', 1, 'b'], admin: null})).toEqual({
+            favorites: ['micro:okr'],
+            base: ['a', 'b'],
+            admin: [],
+        })
+        expect(normalizeSorts(null)).toEqual({favorites: [], base: [], admin: []})
+    })
+})
+
+describe('收藏与业务分类筛选', () => {
+    const systems = systemCards({enabled: () => true, isAdmin: false, portrait: false, app: false})
+    const cards = collectCards([
+        menu('wiki', ['knowledge']),
+        menu('crm', ['customer', 'sales']),
+        menu('bom', ['manufacturing']),
+        menu('custom-link', []),
+    ], systems, 'base')
+
+    it('收藏切换：新增置顶、再次点击移出；收集时自动跳过不存在的 key', () => {
+        const added = toggleFavoriteKey(['system:report'], 'micro:wiki')
+        expect(added).toEqual({next: ['micro:wiki', 'system:report'], favorited: true})
+        const removed = toggleFavoriteKey(added.next, 'micro:wiki')
+        expect(removed).toEqual({next: ['system:report'], favorited: false})
+        expect(keys(collectFavoriteCards(cards, ['micro:crm', 'micro:gone', 'system:report']))).toEqual(['micro:crm', 'system:report'])
+    })
+
+    it('分类规整与统计：系统卡片归系统功能，旧/社区 slug 平滑映射，空分类归其他', () => {
+        expect(normalizeCategorySlug('knowledge')).toBe('document')
+        expect(normalizeCategorySlug('manufacturing')).toBe('admin')
+        expect(normalizeCategorySlug('unknown_xyz')).toBeNull()
+        expect(cardCategories(cards[0]!)).toEqual(['document'])
+        expect(cardCategories(cards[1]!)).toEqual(['customer'])
+        expect(cardCategories(cards[2]!)).toEqual(['admin'])
+        expect(cardCategories(cards[3]!)).toEqual(['other'])
+        expect(cardCategories(cards.find(c => c.key === 'system:report')!)).toEqual(['system'])
+
+        const filters = buildCategoryFilters(cards)
+        expect(filters.map(item => item.key)).toEqual(['system', 'admin', 'customer', 'document', 'other'])
+        expect(keys(filterCardsByCategory(cards, 'document'))).toEqual(['micro:wiki'])
+        expect(keys(filterCardsByCategory(cards, 'other'))).toEqual(['micro:custom-link'])
+        expect(filterCardsByCategory(cards, 'all')).toHaveLength(cards.length)
     })
 })
 
@@ -146,6 +201,7 @@ describe('应用搜索', () => {
         badge_clear_on_open: true,
         custom: false,
         origins: [],
+        categories: [],
     })
 
     it('提取社区应用短 ID，官方应用保持原样', () => {

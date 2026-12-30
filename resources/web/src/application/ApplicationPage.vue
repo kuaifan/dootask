@@ -1,15 +1,15 @@
 <script setup lang="ts">
 /**
  * 应用中心（/manage/application）
- * - 分「常用」「管理员」两组卡片：微应用菜单 + 系统功能卡片（规则见 cards.ts），微应用和工作报告带角标
- * - 右上角更多：调整排序 / 退出排序；管理员多出自定义应用菜单
- * - 排序模式：每组内拖动，保存后仅自己可见（users/appsort）；排序中装 / 卸应用时合并到当前顺序
+ * - 分「收藏」「常用」「管理员」三区：收藏非空时置顶于常用上方且保留原卡片在常用内；微应用和工作报告带角标
+ * - 常用区超过阈值（12 个）自动出现业务分类筛选：桌面端为无边框柔底胶囊条，移动端收进常用右侧切换按钮 + 系统原生底部弹窗
+ * - 右上角更多：调整排序 / 退出排序、移动端管理收藏；管理员多出自定义应用菜单
+ * - 排序模式：各分区内拖动，保存后仅自己可见（users/appsort）；排序中装 / 卸应用时合并到当前顺序
  * - 群接龙 / 群投票先选群组，打开会话后弹创建窗口；扫一扫只在 App 里有
- * - LDAP、邮件通知、APP 推送、举报管理、团队管理的内容随第 7 批系统设置接入
  */
 import {computed, onActivated, onMounted, reactive, ref, watch} from 'vue'
-import {Ellipsis, Move, Search} from 'lucide-vue-next'
-import {get, post} from '@/api/client'
+import {ChevronDown, Ellipsis, Move, Search, Star} from 'lucide-vue-next'
+import {get} from '@/api/client'
 import {alertApiError} from '@/api/feedback'
 import {openWindow} from '@/app/open'
 import {usePageTitle} from '@/app/title'
@@ -30,17 +30,34 @@ import LargeHeader from '@/shell/mobile/LargeHeader.vue'
 import {useFunctionsStore} from '@/system/functions'
 import EmptyIcon from '@/ui/EmptyIcon.vue'
 import {dialog} from '@/ui/dialog'
-import type {DropdownOption} from '@/ui/dropdown'
+import type {DropdownEntry, DropdownOption} from '@/ui/dropdown'
 import {useSortable} from '@/ui/sortable'
 import {toast} from '@/ui/toast'
 import UserSelectModal from '@/user/select/UserSelectModal.vue'
 import type {SelectKey} from '@/user/select/items'
 import {useUserStore} from '@/user/store'
-import {applySavedOrder, CARD_GROUPS, collectCards, mergeCards, normalizeSorts, sortChanged, sortPayload, systemCards, type AppCard, type CardGroup, type CardSorts} from './cards'
+import {
+    applySavedOrder,
+    buildCategoryFilters,
+    CARD_GROUPS,
+    CATEGORY_BAR_THRESHOLD,
+    collectCards,
+    collectFavoriteCards,
+    filterCardsByCategory,
+    mergeCards,
+    sortChanged,
+    sortPayload,
+    systemCards,
+    type AppCard,
+    type AppCategoryKey,
+    type CardGroup,
+    type CardSorts,
+} from './cards'
 import CustomMenuModal from './CustomMenuModal.vue'
 import {openGlobalSystemCard, systemCardIcon} from './open'
 import {currentHost, openScanner, parseScan} from './scan'
 import {filterAppCards} from './search'
+import {useAppSortStore} from './sorts'
 
 defineOptions({name: 'ApplicationPage'})
 
@@ -51,11 +68,12 @@ const functions = useFunctionsStore()
 const microApps = useMicroAppStore()
 const appBadges = useAppBadgeStore()
 const badges = useBadgeStore()
+const appSortStore = useAppSortStore()
 
 /* ---------- 卡片 ---------- */
 
 /** 窄屏（≤ 510）改为图标在上、无底色的居中排列 */
-const CARD_CLASS = 'flex cursor-pointer items-center gap-3 rounded-lg border border-transparent bg-fill-hover p-3 max-[510px]:flex-col max-[510px]:gap-2 max-[510px]:bg-transparent max-[510px]:p-0'
+const CARD_CLASS = 'group/card relative flex cursor-pointer items-center gap-3 rounded-lg border border-transparent bg-fill-hover p-3 transition-colors hover:bg-fill max-[510px]:flex-col max-[510px]:gap-2 max-[510px]:bg-transparent max-[510px]:p-0 max-[510px]:hover:bg-transparent'
 const CARD_SORTING_CLASS = 'cursor-move! border-dashed border-primary max-[510px]:p-1'
 const LABEL_CLASS = 'min-w-0 flex-1 truncate text-sm text-text max-[510px]:w-full max-[510px]:text-center max-[510px]:text-[13px]'
 
@@ -71,36 +89,30 @@ const defaults = computed<Record<CardGroup, AppCard[]>>(() => ({
     admin: collectCards(microApps.adminMenus, systems.value, 'admin'),
 }))
 
-const savedSorts = ref<CardSorts>({base: [], admin: []})
-const sortsLoaded = ref(false)
-
 const display = computed<Record<CardGroup, AppCard[]>>(() => ({
-    base: applySavedOrder(defaults.value.base, savedSorts.value.base),
-    admin: applySavedOrder(defaults.value.admin, savedSorts.value.admin),
+    base: applySavedOrder(defaults.value.base, appSortStore.sorts.base),
+    admin: applySavedOrder(defaults.value.admin, appSortStore.sorts.admin),
 }))
 
-async function loadSorts() {
-    try {
-        const {data} = await get<{sorts?: unknown}>('users/appsort')
-        savedSorts.value = normalizeSorts(data.sorts)
-        sortsLoaded.value = true
-    } catch {
-        // 拿不到个人排序时按默认顺序显示
-    }
-}
+const favoriteCards = computed(() => collectFavoriteCards(display.value.base, appSortStore.sorts.favorites))
 
-onMounted(loadSorts)
+onMounted(() => {
+    void appSortStore.load()
+})
 onActivated(() => {
     void microApps.refresh()
+    void appSortStore.load()
 })
 
-/* ---------- 搜索与排序 ---------- */
+/* ---------- 搜索、分类筛选、收藏管理与排序 ---------- */
 
 const keyword = ref('')
+const activeCategory = ref<AppCategoryKey | 'all'>('all')
+const editingFavorites = ref(false)
 const sorting = ref(false)
-const sortSaving = ref(false)
+const sortFavorites = reactive<AppCard[]>([])
 const sortLists = reactive<Record<CardGroup, AppCard[]>>({base: [], admin: []})
-let sortInitial: CardSorts = {base: [], admin: []}
+let sortInitial: CardSorts = {favorites: [], base: [], admin: []}
 const sortableRef = useSortable({disabled: () => !sorting.value})
 
 const searching = computed(() => !sorting.value && !!keyword.value.trim())
@@ -108,13 +120,121 @@ const filtered = computed<Record<CardGroup, AppCard[]>>(() => ({
     base: filterAppCards(display.value.base, keyword.value),
     admin: filterAppCards(display.value.admin, keyword.value),
 }))
-const cardsOf = (group: CardGroup) => sorting.value ? sortLists[group] : filtered.value[group]
-const groups = computed(() => CARD_GROUPS.filter(group => searching.value
-    ? cardsOf(group).length > 0
-    : (group === 'base' || cardsOf('admin').length > 0)))
-const showGroupTitle = computed(() => groups.value.length > 1 || (searching.value && display.value.admin.length > 0))
-const searchEmpty = computed(() => searching.value && groups.value.length === 0)
-const hasChanges = computed(() => sorting.value && sortChanged(sortLists, sortInitial))
+
+const categoryFilters = computed(() => buildCategoryFilters(display.value.base))
+const showCategoryBar = computed(() => (
+    !searching.value
+    && !sorting.value
+    && display.value.base.length > CATEGORY_BAR_THRESHOLD
+    && categoryFilters.value.length > 1
+))
+
+watch(categoryFilters, list => {
+    if (activeCategory.value !== 'all' && !list.some(item => item.key === activeCategory.value)) {
+        activeCategory.value = 'all'
+    }
+})
+
+watch(() => windowState.portrait, portrait => {
+    if (!portrait) {
+        editingFavorites.value = false
+    }
+})
+
+const activeCategoryLabel = computed(() => (
+    activeCategory.value === 'all'
+        ? $L('全部')
+        : (categoryFilters.value.find(item => item.key === activeCategory.value)?.label ?? $L('全部'))
+))
+
+const desktopCategoryTabs = computed(() => [
+    {key: 'all' as const, label: $L('全部'), count: display.value.base.length},
+    ...categoryFilters.value,
+])
+
+const categoryDropdownItems = computed<DropdownEntry[]>(() => [
+    {group: $L('按分类筛选')},
+    ...desktopCategoryTabs.value.map(item => ({
+        label: item.label,
+        hint: String(item.count),
+        command: item.key,
+        checked: activeCategory.value === item.key,
+    })),
+])
+
+function onCategoryCommand(command: DropdownOption['command']) {
+    if (typeof command === 'string') {
+        activeCategory.value = command as AppCategoryKey | 'all'
+    }
+}
+
+const shownBase = computed(() => {
+    if (sorting.value) {
+        return sortLists.base
+    }
+    if (searching.value) {
+        return filtered.value.base
+    }
+    if (showCategoryBar.value && activeCategory.value !== 'all') {
+        return filterCardsByCategory(display.value.base, activeCategory.value)
+    }
+    return display.value.base
+})
+
+const shownAdmin = computed(() => sorting.value ? sortLists.admin : filtered.value.admin)
+const shownFavorites = computed(() => sorting.value ? sortFavorites : favoriteCards.value)
+
+interface AppSection {
+    id: 'favorites' | CardGroup
+    title: string
+    cards: AppCard[]
+    sortList: AppCard[]
+    allowFavorite: boolean
+    inBase: boolean
+}
+
+const sections = computed<AppSection[]>(() => {
+    const list: AppSection[] = []
+    if (!searching.value && shownFavorites.value.length > 0) {
+        list.push({
+            id: 'favorites',
+            title: $L('收藏'),
+            cards: shownFavorites.value,
+            sortList: sortFavorites,
+            allowFavorite: true,
+            inBase: false,
+        })
+    }
+    if (!searching.value || shownBase.value.length > 0) {
+        list.push({
+            id: 'base',
+            title: $L('常用'),
+            cards: shownBase.value,
+            sortList: sortLists.base,
+            allowFavorite: true,
+            inBase: true,
+        })
+    }
+    if (shownAdmin.value.length > 0) {
+        list.push({
+            id: 'admin',
+            title: $L('管理员'),
+            cards: shownAdmin.value,
+            sortList: sortLists.admin,
+            allowFavorite: false,
+            inBase: false,
+        })
+    }
+    return list
+})
+
+const showSectionTitle = computed(() => (
+    sections.value.length > 1
+    || showCategoryBar.value
+    || (searching.value && display.value.admin.length > 0)
+))
+const searchEmpty = computed(() => searching.value && sections.value.length === 0)
+const hasChanges = computed(() => sorting.value && sortChanged(sortLists, sortInitial, sortFavorites.map(card => card.key)))
 
 function openFirstResult(event?: Event) {
     if (windowState.portrait) {
@@ -123,7 +243,7 @@ function openFirstResult(event?: Event) {
     if (!searching.value) {
         return
     }
-    const first = groups.value.flatMap(group => cardsOf(group))[0]
+    const first = sections.value.flatMap(section => section.cards)[0]
     if (!first) {
         return
     }
@@ -137,19 +257,31 @@ function fillSortLists(source: Record<CardGroup, AppCard[]>) {
 
 async function enterSort() {
     keyword.value = ''
-    if (!sortsLoaded.value) {
-        await loadSorts()
+    editingFavorites.value = false
+    if (!appSortStore.loaded) {
+        await appSortStore.load()
     }
+    sortFavorites.splice(0, sortFavorites.length, ...favoriteCards.value)
     fillSortLists(display.value)
-    sortInitial = {base: display.value.base.map(card => card.key), admin: display.value.admin.map(card => card.key)}
+    sortInitial = {
+        favorites: favoriteCards.value.map(card => card.key),
+        base: display.value.base.map(card => card.key),
+        admin: display.value.admin.map(card => card.key),
+    }
     sorting.value = true
 }
 
 // 排序中卡片来源变了（装 / 卸应用、权限变化）：保留当前顺序合并；新卡片也记进初始顺序，不算作改动
-watch(display, source => {
+watch([display, favoriteCards], ([source, favs]) => {
     if (!sorting.value) {
         return
     }
+    const mergedFavs = mergeCards(sortFavorites, favs)
+    const favKeys = new Set(mergedFavs.map(card => card.key))
+    const keptFavs = sortInitial.favorites.filter(key => favKeys.has(key))
+    sortInitial.favorites = [...keptFavs, ...[...favKeys].filter(key => !keptFavs.includes(key))]
+    sortFavorites.splice(0, sortFavorites.length, ...mergedFavs)
+
     const merged = {base: mergeCards(sortLists.base, source.base), admin: mergeCards(sortLists.admin, source.admin)}
     CARD_GROUPS.forEach(group => {
         const keys = new Set(merged[group].map(card => card.key))
@@ -168,17 +300,20 @@ async function saveSort() {
         sorting.value = false
         return
     }
-    const sorts = sortPayload(sortLists, defaults.value)
-    sortSaving.value = true
+    const sorts = sortPayload(sortLists, defaults.value, sortFavorites.map(card => card.key))
     try {
-        const {data, msg} = await post<{sorts?: unknown}>('users/appsort/save', {sorts})
-        savedSorts.value = normalizeSorts(data?.sorts ?? sorts)
+        const msg = await appSortStore.save(sorts)
         sorting.value = false
         toast.success(msg || $L('保存成功'))
     } catch (error) {
         alertApiError(error)
-    } finally {
-        sortSaving.value = false
+    }
+}
+
+async function onToggleFavorite(card: AppCard) {
+    const favorited = await appSortStore.toggleFavorite(card.key)
+    if (favorited !== null) {
+        toast.success(favorited ? $L('已收藏') : $L('已取消收藏'))
     }
 }
 
@@ -187,12 +322,17 @@ async function saveSort() {
 const customMenuOpen = ref(false)
 
 const actionMenu = computed<DropdownOption[]>(() => [
+    ...windowState.portrait && !sorting.value
+        ? [{label: editingFavorites.value ? $L('完成') : $L('管理收藏'), command: 'toggleEditFavorites'}]
+        : [],
     sorting.value ? {label: $L('退出排序'), command: 'cancelSort'} : {label: $L('调整排序'), command: 'sort'},
     ...user.isAdmin ? [{label: $L('自定义应用菜单'), command: 'customMenu', divided: true}] : [],
 ])
 
 function onAction(command: DropdownOption['command']) {
-    if (command === 'sort') {
+    if (command === 'toggleEditFavorites') {
+        editingFavorites.value = !editingFavorites.value
+    } else if (command === 'sort') {
         void enterSort()
     } else if (command === 'cancelSort') {
         sorting.value = false
@@ -224,8 +364,14 @@ function microBadge(menu: MicroAppMenu) {
 }
 
 /** newWindow：⌘ / Ctrl + 点击，应用直接在独立窗口打开 */
-function openCard(card: AppCard, fromBadge = false, newWindow = false) {
+function openCard(card: AppCard, fromBadge = false, newWindow = false, allowFavorite = false) {
     if (sorting.value) {
+        return
+    }
+    if (windowState.portrait && editingFavorites.value) {
+        if (allowFavorite) {
+            void onToggleFavorite(card)
+        }
         return
     }
     if (card.kind === 'micro') {
@@ -414,8 +560,22 @@ async function confirmScanLogin() {
                 <div class="flex shrink-0 gap-2">
                     <DooButton @click="sorting = false">{{ $L('取消') }}</DooButton>
                     <DooButton @click="restoreDefault">{{ $L('恢复默认') }}</DooButton>
-                    <DooButton type="primary" :disabled="!hasChanges" :loading="sortSaving" @click="saveSort">{{ $L('保存') }}</DooButton>
+                    <DooButton type="primary" :disabled="!hasChanges" :loading="appSortStore.saving" @click="saveSort">{{ $L('保存') }}</DooButton>
                 </div>
+            </div>
+
+            <div
+                v-else-if="windowState.portrait && editingFavorites"
+                class="mb-4 flex items-center justify-between gap-2 rounded-[10px] bg-primary-soft px-3 py-2 text-[12.5px] text-primary-text"
+            >
+                <span>{{ $L('点击应用卡片收藏或取消收藏') }}</span>
+                <button
+                    type="button"
+                    class="shrink-0 cursor-pointer rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-on-accent active:opacity-80"
+                    @click="editingFavorites = false"
+                >
+                    {{ $L('完成') }}
+                </button>
             </div>
 
             <div v-if="searchEmpty" class="flex flex-col items-center justify-center py-16 text-center leading-[1.6]">
@@ -424,23 +584,56 @@ async function confirmScanLogin() {
                 <DooButton class="mt-4" @click="keyword = ''">{{ $L('清空搜索') }}</DooButton>
             </div>
 
-            <template v-for="group in groups" :key="group">
-                <div v-if="showGroupTitle" class="mt-6 mb-4 text-[15px] font-medium text-text first:mt-0">
-                    {{ group === 'base' ? $L('常用') : $L('管理员') }}
+            <template v-for="section in sections" :key="section.id">
+                <div v-if="showSectionTitle" class="mt-6 mb-3.5 flex items-center justify-between gap-2 first:mt-0">
+                    <span class="min-w-0 truncate text-[15px] font-medium text-text">{{ section.title }}</span>
+                    <DooDropdown
+                        v-if="windowState.portrait && !sorting && !searching && section.id === 'base' && showCategoryBar"
+                        :items="categoryDropdownItems"
+                        placement="bottom-end"
+                        @command="onCategoryCommand"
+                    >
+                        <button
+                            type="button"
+                            class="inline-flex h-7 cursor-pointer select-none items-center justify-center gap-1 rounded-full px-2.5 text-[13px] leading-none transition-colors active:bg-fill-button"
+                            :class="activeCategory !== 'all' ? 'bg-primary-soft font-medium text-primary-text' : 'bg-fill text-text-2'"
+                        >
+                            <span class="[text-box-trim:trim-both] [text-box-edge:cap_alphabetic]">{{ activeCategoryLabel }}</span>
+                            <DooIcon :icon="ChevronDown" class="text-[13px]" />
+                        </button>
+                    </DooDropdown>
                 </div>
+
                 <div
-                    :ref="sortableRef(sortLists[group])"
+                    v-if="section.id === 'base' && showCategoryBar && !windowState.portrait"
+                    class="mb-4 flex flex-wrap items-center gap-2"
+                >
+                    <button
+                        v-for="cat in desktopCategoryTabs"
+                        :key="cat.key"
+                        type="button"
+                        class="inline-flex h-[30px] shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-full px-3 text-[13px] leading-none transition-colors"
+                        :class="activeCategory === cat.key ? 'bg-primary font-medium text-on-accent' : 'bg-fill text-text-2 hover:bg-fill-button hover:text-text'"
+                        @click="activeCategory = cat.key"
+                    >
+                        <span class="[text-box-trim:trim-both] [text-box-edge:cap_alphabetic]">{{ cat.label }}</span>
+                        <span class="text-[11px] leading-none tabular-nums opacity-70 [text-box-trim:trim-both] [text-box-edge:cap_alphabetic]">{{ cat.count }}</span>
+                    </button>
+                </div>
+
+                <div
+                    :ref="sortableRef(section.sortList)"
                     class="grid grid-cols-4 gap-4 max-[510px]:gap-x-2 max-[510px]:gap-y-5 min-[1600px]:grid-cols-8"
                 >
                     <div
-                        v-for="card in cardsOf(group)"
+                        v-for="card in section.cards"
                         :key="card.key"
                         class="min-w-0"
                     >
                         <DooDropdown
                             v-if="card.kind === 'system' && card.system.value === 'exportManage'"
                             :items="exportMenu"
-                            :disabled="sorting"
+                            :disabled="sorting || (windowState.portrait && editingFavorites)"
                             block
                             placement="bottom-start"
                             @command="onExport"
@@ -450,7 +643,11 @@ async function confirmScanLogin() {
                                 <p :class="LABEL_CLASS">{{ card.system.label }}</p>
                             </div>
                         </DooDropdown>
-                        <div v-else :class="[CARD_CLASS, sorting && CARD_SORTING_CLASS]" @click="openCard(card, false, $event.metaKey || $event.ctrlKey)">
+                        <div
+                            v-else
+                            :class="[CARD_CLASS, sorting && CARD_SORTING_CLASS]"
+                            @click="openCard(card, false, $event.metaKey || $event.ctrlKey, section.allowFavorite)"
+                        >
                             <div class="relative size-10 shrink-0">
                                 <div
                                     v-if="card.kind === 'micro'"
@@ -458,7 +655,14 @@ async function confirmScanLogin() {
                                     :style="{backgroundImage: `url(${card.menu.icon})`}"
                                 />
                                 <img v-else class="size-full" :src="systemCardIcon(card.system.icon)" alt="">
-                                <div v-if="!sorting" class="absolute -top-2 -right-2 flex">
+                                <div
+                                    v-if="windowState.portrait && editingFavorites && section.allowFavorite"
+                                    class="absolute -top-1.5 -right-1.5 flex size-5.5 items-center justify-center rounded-full bg-surface shadow-sm"
+                                    :class="appSortStore.isFavorite(card.key) ? 'text-warning' : 'text-text-4'"
+                                >
+                                    <DooIcon :icon="Star" :fill="appSortStore.isFavorite(card.key)" class="text-[12px]" />
+                                </div>
+                                <div v-else-if="!sorting" class="absolute -top-2 -right-2 flex">
                                     <template v-if="card.kind === 'micro'">
                                         <DooBadge v-if="microBadge(card.menu).count > 0" :count="microBadge(card.menu).count" />
                                         <DooBadge v-else-if="microBadge(card.menu).dot" dot />
@@ -470,7 +674,22 @@ async function confirmScanLogin() {
                                     />
                                 </div>
                             </div>
-                            <p :class="LABEL_CLASS">{{ card.kind === 'micro' ? card.menu.label : card.system.label }}</p>
+                            <p :class="[LABEL_CLASS, !windowState.portrait && section.allowFavorite && !sorting && 'pr-5']">
+                                {{ card.kind === 'micro' ? card.menu.label : card.system.label }}
+                            </p>
+                            <button
+                                v-if="!windowState.portrait && section.allowFavorite && !sorting"
+                                type="button"
+                                class="absolute top-1.5 right-1.5 flex size-6 cursor-pointer items-center justify-center rounded-md text-[14px] transition-[opacity,background-color,color] hover:bg-fill-button hover:text-warning focus-visible:opacity-100"
+                                :class="appSortStore.isFavorite(card.key)
+                                    ? (section.inBase ? 'text-warning opacity-60 group-hover/card:opacity-100' : 'text-warning opacity-0 group-hover/card:opacity-100')
+                                    : 'text-text-4 opacity-0 group-hover/card:opacity-100'"
+                                :title="appSortStore.isFavorite(card.key) ? $L('取消收藏') : $L('收藏')"
+                                :aria-label="appSortStore.isFavorite(card.key) ? $L('取消收藏') : $L('收藏')"
+                                @click.stop="onToggleFavorite(card)"
+                            >
+                                <DooIcon :icon="Star" :fill="appSortStore.isFavorite(card.key)" />
+                            </button>
                         </div>
                     </div>
                 </div>

@@ -1,7 +1,8 @@
 /**
- * 应用中心的卡片与排序规则（纯函数）
- * - 卡片分「常用」「管理员」两组，每组是微应用菜单卡片 + 系统卡片
+ * 应用中心的卡片、分类与排序规则（纯函数）
+ * - 卡片分「常用」「管理员」两组，每组是微应用菜单卡片 + 系统卡片；另支持个人「收藏」置顶到「常用」上方
  * - 排序 key：微应用 `micro:<菜单 name>`，系统卡片 `system:<value>`
+ * - 业务分类对齐应用商店固定分类（category.go）：系统卡片归「系统功能」，微应用取 categories，未标注或自定义菜单归「其他」
  * - 已保存的顺序优先；不在已保存顺序里的卡片（如新装的应用）按默认顺序排在后面
  */
 import {$L} from '@/i18n'
@@ -11,6 +12,124 @@ import type {SystemFunction} from '@/system/functions'
 export type CardGroup = 'base' | 'admin'
 
 export const CARD_GROUPS: readonly CardGroup[] = ['base', 'admin']
+
+/** 常用区卡片数超过该阈值时才展示分类筛选，少量应用时保持零干扰 */
+export const CATEGORY_BAR_THRESHOLD = 12
+
+export type AppCategoryKey
+    = | 'system' | 'collaboration' | 'project' | 'hr' | 'finance' | 'admin'
+        | 'customer' | 'document' | 'ai' | 'ops' | 'data' | 'other'
+
+export interface AppCategoryFilter {
+    key: AppCategoryKey
+    label: string
+    count: number
+}
+
+const CATEGORY_ORDER: readonly AppCategoryKey[] = [
+    'system', 'collaboration', 'project', 'hr', 'finance', 'admin',
+    'customer', 'document', 'ai', 'ops', 'data', 'other',
+]
+
+const LEGACY_CATEGORY_MAP: Readonly<Record<string, AppCategoryKey>> = {
+    productivity: 'collaboration',
+    design: 'collaboration',
+    development: 'project',
+    integration: 'ops',
+    automation: 'ops',
+    security: 'ops',
+    governance: 'ops',
+    operations: 'admin',
+    administration: 'admin',
+    manufacturing: 'admin',
+    logistics: 'admin',
+    sales: 'customer',
+    service: 'customer',
+    marketing: 'customer',
+    knowledge: 'document',
+    compliance: 'finance',
+    business: 'finance',
+    education: 'hr',
+}
+
+const VALID_CATEGORIES = new Set<string>(CATEGORY_ORDER)
+
+export function categoryLabel(key: AppCategoryKey): string {
+    switch (key) {
+        case 'system': return $L('系统功能')
+        case 'collaboration': return $L('协作办公')
+        case 'project': return $L('项目研发')
+        case 'hr': return $L('人事培训')
+        case 'finance': return $L('财务商法')
+        case 'admin': return $L('行政资产')
+        case 'customer': return $L('客户服务')
+        case 'document': return $L('知识文档')
+        case 'ai': return $L('AI 智能')
+        case 'ops': return $L('运维安全')
+        case 'data': return $L('数据报表')
+        case 'other': return $L('其他')
+    }
+}
+
+export function normalizeCategorySlug(raw: string): AppCategoryKey | null {
+    const clean = raw.trim().toLowerCase()
+    if (!clean) {
+        return null
+    }
+    const mapped = LEGACY_CATEGORY_MAP[clean] ?? clean
+    return VALID_CATEGORIES.has(mapped) ? mapped as AppCategoryKey : null
+}
+
+/** 卡片归属的业务分类（系统卡片固定为 system，微应用取规整后的 categories，缺失时兜底为 other） */
+export function cardCategories(card: AppCard): AppCategoryKey[] {
+    if (card.kind === 'system') {
+        return ['system']
+    }
+    const list: AppCategoryKey[] = []
+    for (const raw of card.menu.categories ?? []) {
+        const slug = normalizeCategorySlug(raw)
+        if (slug && slug !== 'system' && !list.includes(slug)) {
+            list.push(slug)
+        }
+    }
+    return list.length > 0 ? list : ['other']
+}
+
+/** 统计当前列表实际命中的分类（按固定顺序，仅返回有卡片的分类） */
+export function buildCategoryFilters(cards: readonly AppCard[]): AppCategoryFilter[] {
+    const counts = new Map<AppCategoryKey, number>()
+    for (const card of cards) {
+        for (const cat of cardCategories(card)) {
+            counts.set(cat, (counts.get(cat) ?? 0) + 1)
+        }
+    }
+    return CATEGORY_ORDER
+        .filter(key => (counts.get(key) ?? 0) > 0)
+        .map(key => ({key, label: categoryLabel(key), count: counts.get(key)!}))
+}
+
+export function filterCardsByCategory(cards: readonly AppCard[], category: AppCategoryKey | 'all'): AppCard[] {
+    if (category === 'all') {
+        return [...cards]
+    }
+    return cards.filter(card => cardCategories(card).includes(category))
+}
+
+export function toggleFavoriteKey(favorites: readonly string[], key: string): {next: string[], favorited: boolean} {
+    if (favorites.includes(key)) {
+        return {next: favorites.filter(item => item !== key), favorited: false}
+    }
+    return {next: [key, ...favorites], favorited: true}
+}
+
+/** 按收藏顺序挑出当前仍存在的常用卡片 */
+export function collectFavoriteCards(baseCards: readonly AppCard[], favorites: readonly string[]): AppCard[] {
+    if (favorites.length === 0) {
+        return []
+    }
+    const byKey = new Map(baseCards.map(card => [card.key, card]))
+    return favorites.flatMap(key => byKey.get(key) ?? [])
+}
 
 export type SystemCardValue
     = | 'calendar' | 'file' | 'favorite' | 'recent' | 'report' | 'mybot' | 'signin' | 'meeting'
@@ -31,7 +150,11 @@ export type AppCard
     = | {key: string, kind: 'micro', menu: MicroAppMenu}
         | {key: string, kind: 'system', system: SystemCard}
 
-export type CardSorts = Record<CardGroup, string[]>
+export interface CardSorts {
+    favorites: string[]
+    base: string[]
+    admin: string[]
+}
 
 export function microCardKey(menu: MicroAppMenu): string {
     return `micro:${menu.name || menu.id || menu.url || menu.label || 'unknown'}`
@@ -70,24 +193,34 @@ export function mergeCards(current: readonly AppCard[], source: readonly AppCard
 export function normalizeSorts(raw: unknown): CardSorts {
     const source = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
     const pick = (value: unknown) => Array.isArray(value)
-        ? value.filter((item): item is string => typeof item === 'string').map(item => item.trim()).filter(Boolean)
+        ? [...new Set(value.filter((item): item is string => typeof item === 'string').map(item => item.trim()).filter(Boolean))]
         : []
-    return {base: pick(source['base']), admin: pick(source['admin'])}
+    return {favorites: pick(source['favorites']), base: pick(source['base']), admin: pick(source['admin'])}
 }
 
-/** 提交的排序：和默认顺序一样的组提交空数组 */
-export function sortPayload(lists: Record<CardGroup, readonly AppCard[]>, defaults: Record<CardGroup, readonly AppCard[]>): CardSorts {
+/** 提交的排序：常用/管理员和默认顺序一致时提交空数组；收藏直接保留有序清单 */
+export function sortPayload(
+    lists: Record<CardGroup, readonly AppCard[]>,
+    defaults: Record<CardGroup, readonly AppCard[]>,
+    favorites: readonly string[] = [],
+): CardSorts {
     const keys = (cards: readonly AppCard[]) => cards.map(card => card.key)
     const same = (a: string[], b: string[]) => a.length === b.length && a.every((key, index) => key === b[index])
     return {
+        favorites: [...favorites],
         base: same(keys(lists.base), keys(defaults.base)) ? [] : keys(lists.base),
         admin: same(keys(lists.admin), keys(defaults.admin)) ? [] : keys(lists.admin),
     }
 }
 
-/** 当前顺序和进入排序时是否不同 */
-export function sortChanged(lists: Record<CardGroup, readonly AppCard[]>, initial: CardSorts): boolean {
-    return CARD_GROUPS.some(group => {
+/** 当前顺序或收藏列表和进入排序时是否不同 */
+export function sortChanged(
+    lists: Record<CardGroup, readonly AppCard[]>,
+    initial: CardSorts,
+    favorites: readonly string[] = initial.favorites,
+): boolean {
+    const favChanged = favorites.length !== initial.favorites.length || favorites.some((key, index) => key !== initial.favorites[index])
+    return favChanged || CARD_GROUPS.some(group => {
         const keys = lists[group].map(card => card.key)
         return keys.length !== initial[group].length || keys.some((key, index) => key !== initial[group][index])
     })

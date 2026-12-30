@@ -4,7 +4,7 @@ import {mergeSwitcherApps, SWITCHER_LIMIT, type RunningApp} from './switcher'
 
 function menu(name: string, location: MicroAppMenu['location'] | null = 'application'): MicroAppMenu {
     const [id = '', key = ''] = name.split(':')
-    return {id, key, name, label: `${name} 名称`, icon: `${name}.svg`, url: 'x', presentation: 'page', chrome: 'default', popout: true, external: false, badge_clear_on_open: false, custom: false, origins: [], ...location ? {location} : {}}
+    return {id, key, name, label: `${name} 名称`, icon: `${name}.svg`, url: 'x', presentation: 'page', chrome: 'default', popout: true, external: false, badge_clear_on_open: false, custom: false, origins: [], categories: [], ...location ? {location} : {}}
 }
 
 function running(name: string, lastOpenAt: number): RunningApp {

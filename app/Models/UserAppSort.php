@@ -73,13 +73,14 @@ class UserAppSort extends AbstractModel
     public static function normalizeSorts($sorts): array
     {
         $result = [
+            'favorites' => [],
             'base' => [],
             'admin' => [],
         ];
         if (!is_array($sorts)) {
             return $result;
         }
-        foreach (['base', 'admin'] as $group) {
+        foreach (['favorites', 'base', 'admin'] as $group) {
             $list = $sorts[$group] ?? [];
             if (!is_array($list)) {
                 $list = [];

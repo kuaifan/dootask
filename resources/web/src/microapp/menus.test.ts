@@ -85,10 +85,10 @@ describe('normalizeMenuItem', () => {
 })
 
 describe('buildMenus', () => {
-    it('每个入口名称为 应用ID:key，同一应用 key 重复只留第一个，系统功能应用不展开，标题缺省用应用名', () => {
+    it('每个入口名称为 应用ID:key，同一应用 key 重复只留第一个，系统功能应用不展开，标题缺省用应用名，保留业务分类', () => {
         const menus = buildMenus([
-            {id: 'okr', name: 'OKR', menu_items: [{key: 'main', location: 'application', url: 'apps/okr/'}]},
-            {id: 'ai', menu_items: [
+            {id: 'okr', name: 'OKR', categories: ['project', '  '], menu_items: [{key: 'main', location: 'application', url: 'apps/okr/'}]},
+            {id: 'ai', categories: ['ai'], menu_items: [
                 {key: 'chat', location: 'application', label: '对话', url: 'apps/ai/chat'},
                 {key: 'chat', location: 'main/menu', url: 'apps/ai/other'},
                 {key: 'kb', location: 'main/menu', url: 'apps/ai/kb'},
@@ -97,11 +97,11 @@ describe('buildMenus', () => {
             {id: 'custom', custom: true, menu_items: [{key: 'menu1', location: 'application', url: 'https://c.com'}]},
             {id: 'empty'},
         ])
-        expect(menus.map(menu => [menu.name, menu.label, menu.custom])).toEqual([
-            ['okr:main', 'OKR', false],
-            ['ai:chat', '对话', false],
-            ['ai:kb', 'ai', false],
-            ['custom:menu1', 'custom', true],
+        expect(menus.map(menu => [menu.name, menu.label, menu.custom, menu.categories])).toEqual([
+            ['okr:main', 'OKR', false, ['project']],
+            ['ai:chat', '对话', false, ['ai']],
+            ['ai:kb', 'ai', false, ['ai']],
+            ['custom:menu1', 'custom', true, []],
         ])
     })
 })
