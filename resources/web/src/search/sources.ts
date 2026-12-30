@@ -111,6 +111,12 @@ export interface SearchProvider {
     allLimit?: number
     /** 后端是否可能存在超出单次请求上限的更多结果（本地全量源为 false） */
     paginated?: boolean
+    /** 插件搜索源所属应用 ID（用于当前应用自动带入、按需胶囊与应用行「搜应用内」） */
+    appId?: string
+    /** 插件搜索源图标地址（用于按需胶囊与单应用定向搜索） */
+    icon?: string
+    /** 按需触发：默认不随全局搜索自动扇出，仅在当前应用、单应用钻入或用户点击按需胶囊时查询 */
+    onDemand?: boolean
     search: (key: string, take: number, signal?: AbortSignal) => SearchItem[] | Promise<SearchItem[]>
 }
 

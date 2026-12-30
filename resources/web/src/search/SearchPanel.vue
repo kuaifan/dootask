@@ -13,7 +13,7 @@
 import {computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch} from 'vue'
 import {useEventListener, useResizeObserver} from '@vueuse/core'
 import {useRoute} from 'vue-router'
-import {CircleX, Search, X} from 'lucide-vue-next'
+import {ChevronDown, ChevronUp, CircleX, Search, X} from 'lucide-vue-next'
 import SearchAnswer from '@/ai/SearchAnswer.vue'
 import type {DootaskLinkType} from '@/app/dootask-link'
 import {goForward} from '@/app/navigation'
@@ -22,7 +22,9 @@ import DialogAvatar from '@/dialog/DialogAvatar.vue'
 import FileIcon from '@/file/FileIcon.vue'
 import {shakeFile} from '@/file/shake'
 import {$L} from '@/i18n'
+import {currentMicroAppId} from '@/microapp/host'
 import {useMicroAppStore} from '@/microapp/store'
+import {recentAppNames} from '@/microapp/switcher'
 import {hideKeyboard, setKeyboardAvoid} from '@/platform/keyboard'
 import {runCommand} from '@/shell/commands'
 import {useSystemStore} from '@/system/settings'
@@ -31,12 +33,15 @@ import EmptyIcon from '@/ui/EmptyIcon.vue'
 import {dialog} from '@/ui/dialog'
 import {useTouch} from '@/ui/viewport'
 import UserAvatar from '@/user/UserAvatar.vue'
+import {recentSearchAppIds, recordRecentSearchApp} from './plugins'
 import {formatActivity, type SearchItem, type SearchTag, type SearchType} from './sources'
-import {useSearch} from './use-search'
+import {ON_DEMAND_TOP_LIMIT, useSearch} from './use-search'
 import {searchViewing} from './viewing'
 
-const {page = false} = defineProps<{
+const {page = false, contextApp = ''} = defineProps<{
     page?: boolean
+    /** 手机搜索页由路由带入的来源应用 ID（桌面弹窗直接实时取 frontmostApp） */
+    contextApp?: string
 }>()
 
 const emit = defineEmits<{
@@ -53,13 +58,63 @@ const aiAnswer = useTemplateRef<InstanceType<typeof SearchAnswer>>('aiAnswer')
 const microApps = useMicroAppStore()
 const system = useSystemStore()
 
-const {keyword, action, searching, items, groups, tagTypes, tagTabs, reset: resetSearch} = useSearch(computed(() => page ? 3 : 10), computed(() => system.appAiHidden))
+function currentAppId(): string {
+    return page ? contextApp.trim() : currentMicroAppId(route)
+}
+
+const ACTION_PILL_BASE = 'inline-flex cursor-pointer items-center rounded-full bg-fill text-text-2 transition-colors duration-150 hover:bg-primary-soft hover:text-primary-text disabled:cursor-wait disabled:opacity-70'
+const ACTION_PILL_SIZE = computed(() => page
+    ? 'h-9 px-3.5 text-[13.5px]'
+    : 'h-7.5 px-2.75 text-[12.5px] pointer-coarse:h-9 pointer-coarse:px-3.5 pointer-coarse:text-[13.5px]')
+
+const {
+    keyword,
+    action,
+    searching,
+    items,
+    groups,
+    tagTypes,
+    tagTabs,
+    searchableAppIds,
+    contextAppMeta,
+    drillAppId,
+    drillAppMeta,
+    onDemandPills,
+    totalOnDemandCount,
+    batchProgress,
+    syncContextApp,
+    drillIntoApp,
+    exitDrillApp,
+    searchOnDemand,
+    searchAllOnDemand,
+    reset: resetSearch,
+} = useSearch(
+    computed(() => page ? 3 : 10),
+    computed(() => system.appAiHidden),
+    undefined,
+    {
+        getCurrentAppId: currentAppId,
+        getRecentAppNames: recentAppNames,
+        getRecentSearchAppIds: recentSearchAppIds,
+        recordRecentSearchApp,
+    },
+)
+
+const moreAppsOpen = ref(false)
+watch(keyword, () => {
+    moreAppsOpen.value = false
+})
+watch(() => contextApp, id => {
+    if (page) {
+        syncContextApp(id)
+    }
+}, {immediate: true})
 
 const viewingKey = page ? 'pageKeyword' : 'modalKeyword'
 watch(() => keyword.value.trim(), value => (searchViewing[viewingKey] = value), {immediate: true})
 onBeforeUnmount(() => (searchViewing[viewingKey] = ''))
 
-const aiAvailable = computed(() => microApps.assistantVisible)
+const aiAvailable = computed(() => microApps.assistantVisible && !drillAppId.value)
 const aiShowing = ref(false)
 
 /** 没有结果时的空状态：AI 回答显示时不显示；AI 可用时没输入由 AI 搜索的说明顶替 */
@@ -70,7 +125,38 @@ const showEmpty = computed(() => {
     return !aiAvailable.value || searching.value || !!keyword.value.trim()
 })
 
+const hasMoreOnDemand = computed(() => onDemandPills.value.length > ON_DEMAND_TOP_LIMIT)
+const visibleOnDemandPills = computed(() => (hasMoreOnDemand.value && !moreAppsOpen.value)
+    ? onDemandPills.value.slice(0, ON_DEMAND_TOP_LIMIT)
+    : onDemandPills.value)
+const uncheckedOnDemandCount = computed(() => onDemandPills.value.filter(pill => pill.status === 'idle' || pill.status === 'failed').length)
+const allOnDemandChecked = computed(() => onDemandPills.value.length > 0 && onDemandPills.value.every(pill => pill.status === 'loaded'))
+const anyOnDemandLoading = computed(() => batchProgress.value.active || onDemandPills.value.some(pill => pill.status === 'loading'))
+const showSearchAllOnDemand = computed(() => {
+    if (uncheckedOnDemandCount.value === 0) {
+        return false
+    }
+    return (hasMoreOnDemand.value && moreAppsOpen.value) || (!hasMoreOnDemand.value && onDemandPills.value.length >= 2)
+})
+const showOnDemandSection = computed(() => {
+    if (!keyword.value.trim() || drillAppId.value || action.value || onDemandPills.value.length === 0) {
+        return false
+    }
+    return !searching.value || items.value.length > 0 || anyOnDemandLoading.value
+})
+
 const placeholder = computed(() => {
+    if (drillAppMeta.value) {
+        return $L('在「(*)」中搜索', drillAppMeta.value.name)
+    }
+    if (contextAppMeta.value) {
+        if (!aiAvailable.value) {
+            return $L('搜索关键字（已含当前「(*)」）', contextAppMeta.value.name)
+        }
+        return page
+            ? $L('搜索，含当前「(*)」', contextAppMeta.value.name)
+            : $L('搜索关键字（已含当前「(*)」），或问 AI', contextAppMeta.value.name)
+    }
     if (!aiAvailable.value) {
         return $L('请输入关键字')
     }
@@ -161,6 +247,24 @@ function clearKeyword() {
     input.value?.focus()
 }
 
+function canDrillItem(item: SearchItem): item is Extract<SearchItem, {type: 'app'}> {
+    return item.type === 'app' && item.raw.kind === 'micro' && !!item.raw.micro?.id && searchableAppIds.value.has(item.raw.micro.id)
+}
+
+function onDrillIntoApp(appId: string) {
+    moreAppsOpen.value = false
+    drillIntoApp(appId)
+    setScrollTop(0)
+    void nextTick(() => input.value?.focus({cursor: 'end', preventScroll: true}))
+}
+
+function onExitDrill() {
+    moreAppsOpen.value = false
+    exitDrillApp()
+    setScrollTop(0)
+    void nextTick(() => input.value?.focus({cursor: 'end', preventScroll: true}))
+}
+
 function leaveIfInMessenger() {
     if (route.name === 'manage-messenger') {
         emit('leave')
@@ -215,9 +319,14 @@ function open(item: SearchItem, newWindow = false) {
     }
 }
 
-/** Tab：AI 搜索当前输入；方向键 ↑ / ↓ 切换结果，Enter 直接打开 */
+/** Tab：AI 搜索当前输入；Backspace（空输入时）退出单应用搜索；方向键 ↑ / ↓ 切换结果，Enter 直接打开 */
 function onKeydown(event: KeyboardEvent) {
     if (event.isComposing) {
+        return
+    }
+    if (event.key === 'Backspace' && !keyword.value && drillAppId.value) {
+        event.preventDefault()
+        onExitDrill()
         return
     }
     if (event.key === 'Tab' && !event.shiftKey && aiAvailable.value && keyword.value.trim()) {
@@ -292,6 +401,10 @@ defineExpose({
     },
     getScrollTop: () => listEl.value?.scrollTop ?? 0,
     setScrollTop,
+    /** 同步当前所在微应用（弹窗保活打开时调用：无保留内容时才绑定） */
+    syncContextApp(appId: string, force = false) {
+        syncContextApp(appId, force)
+    },
     /** 填入关键词开始搜索 */
     setKeyword(value: string) {
         keyword.value = value
@@ -299,6 +412,7 @@ defineExpose({
     },
     /** 清空关键词与结果 */
     reset() {
+        moreAppsOpen.value = false
         resetSearch()
         setScrollTop(0)
     },
@@ -317,6 +431,26 @@ defineExpose({
                         <i v-if="searching" class="size-3.5 animate-spin-fast rounded-full border-2 border-current border-r-transparent" />
                         <DooIcon v-else :icon="Search" />
                     </span>
+                    <div
+                        v-if="drillAppMeta"
+                        class="mr-0.5 ml-2 inline-flex h-6 max-w-38 shrink-0 items-center gap-1.5 rounded-md bg-fill pr-1 pl-1.5 text-[12.5px] font-medium text-text"
+                    >
+                        <span
+                            v-if="drillAppMeta.icon"
+                            class="size-3.5 shrink-0 rounded-[3px] bg-contain bg-center bg-no-repeat"
+                            :style="{backgroundImage: `url(${drillAppMeta.icon})`}"
+                        />
+                        <span class="truncate">{{ drillAppMeta.name }}</span>
+                        <button
+                            type="button"
+                            class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-text-3 hover:bg-fill-hover hover:text-text"
+                            :title="$L('返回全部搜索')"
+                            :aria-label="$L('返回全部搜索')"
+                            @click="onExitDrill"
+                        >
+                            <DooIcon :icon="X" class="text-[12px]" />
+                        </button>
+                    </div>
                     <form class="min-w-0 flex-1" action="javascript:void(0)" @submit.prevent="hideKeyboard" @focusin="onFocusin" @focusout="onFocusout">
                         <DooInput
                             ref="input"
@@ -350,7 +484,7 @@ defineExpose({
                 </button>
             </div>
             <div
-                v-if="tagTypes.length > 0"
+                v-if="tagTypes.length > 0 && !drillAppId"
                 ref="tags"
                 class="flex overflow-x-auto overflow-y-hidden scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 :class="page ? '-mx-3 gap-2 px-3 pt-3' : 'gap-2.5 border-t border-separator px-5 pt-3.5'"
@@ -376,7 +510,7 @@ defineExpose({
             </div>
         </div>
 
-        <div class="flex min-h-0 flex-auto flex-col" :class="!page && tagTypes.length === 0 && 'border-t border-separator'">
+        <div class="flex min-h-0 flex-auto flex-col" :class="!page && (tagTypes.length === 0 || !!drillAppId) && 'border-t border-separator'">
             <div
                 ref="list"
                 class="overflow-auto overscroll-contain"
@@ -396,28 +530,44 @@ defineExpose({
                 <div
                     v-if="showEmpty"
                     class="flex flex-col items-center justify-center text-center leading-[1.6]"
-                    :class="aiAvailable ? 'px-6 pt-8 pb-10' : 'h-67 px-6 pt-3.5 pb-12'"
+                    :class="aiAvailable || showOnDemandSection ? 'px-6 pt-8 pb-6' : 'h-67 px-6 pt-3.5 pb-12'"
                 >
-                    <EmptyIcon class="py-1 text-[44px]" />
+                    <span
+                        v-if="drillAppMeta && !keyword.trim() && drillAppMeta.icon"
+                        class="mb-2 size-11 rounded-[10px] bg-contain bg-center bg-no-repeat"
+                        :style="{backgroundImage: `url(${drillAppMeta.icon})`}"
+                    />
+                    <EmptyIcon v-else class="py-1 text-[44px]" />
                     <template v-if="searching">
                         <span class="text-[15px] font-medium">{{ $L('正在拼命搜索...') }}</span>
                         <span class="max-w-full truncate opacity-80">{{ $L('正在查找跟「(*)」相关的结果', shortKey) }}</span>
                     </template>
-                    <span v-else-if="!keyword.trim()" class="max-w-75 break-all opacity-80">{{ $L('请输入关键字搜索') }}</span>
+                    <template v-else-if="!keyword.trim()">
+                        <template v-if="drillAppMeta">
+                            <span class="text-[15px] font-medium">{{ $L('在「(*)」内搜索', drillAppMeta.name) }}</span>
+                            <span class="mt-0.5 max-w-75 text-[13px] text-text-3">{{ $L('输入关键词后仅搜索该应用') }}</span>
+                        </template>
+                        <span v-else class="max-w-75 break-all opacity-80">{{ $L('请输入关键字搜索') }}</span>
+                    </template>
                     <template v-else>
                         <span class="text-[15px] font-medium">{{ $L('暂无相关结果') }}</span>
-                        <span class="max-w-full truncate opacity-80">{{ $L('未搜到跟「(*)」相关的结果', shortKey) }}</span>
+                        <span class="max-w-full truncate opacity-80">
+                            {{ drillAppMeta ? $L('在「(*)」中未搜到「(*)」', drillAppMeta.name, shortKey) : $L('未搜到跟「(*)」相关的结果', shortKey) }}
+                        </span>
                     </template>
                 </div>
                 <ul v-for="group in groups" :key="group.type" class="p-2.5" :class="page && 'first:mt-1'">
-                    <li v-if="!action" class="sticky -top-px z-9 flex items-center justify-between bg-surface px-3 py-2">
-                        <span>{{ group.translated ? group.name : $L(group.name) }}</span>
+                    <li v-if="!action && !drillAppId" class="sticky -top-px z-9 flex items-center justify-between bg-surface px-3 py-2">
+                        <span class="flex items-center gap-1.5">
+                            <span>{{ group.translated ? group.name : $L(group.name) }}</span>
+                            <span v-if="group.contextApp" class="rounded-full bg-fill px-1.5 py-0.5 text-[11px] leading-none text-text-3">{{ $L('当前应用') }}</span>
+                        </span>
                         <button v-if="group.more" type="button" class="cursor-pointer text-[12px] text-primary" @click="selectTag(group.type)">{{ $L('查看全部') }}</button>
                     </li>
                     <li
                         v-for="item in group.items"
                         :key="item.uid"
-                        class="flex cursor-pointer items-start rounded-lg p-3 transition-colors duration-150 hover:bg-fill-hover touch:active:bg-fill"
+                        class="group/row flex cursor-pointer items-start rounded-lg p-3 transition-colors duration-150 hover:bg-fill-hover touch:active:bg-fill"
                         :class="activeKey === itemKey(item) && 'bg-fill-hover'"
                         :data-search-active="activeKey === itemKey(item) || undefined"
                         @mouseenter="!touch && (activeKey = itemKey(item))"
@@ -454,8 +604,101 @@ defineExpose({
                                 <span class="text-[13px] text-text-3/70">{{ item.desc }}</span>
                             </div>
                         </div>
+                        <button
+                            v-if="canDrillItem(item)"
+                            type="button"
+                            class="ml-2 shrink-0 cursor-pointer self-center rounded-md bg-fill px-2.5 py-1 text-[12px] text-text-2 transition-colors duration-150 group-hover/row:bg-primary-soft group-hover/row:text-primary-text hover:bg-primary-soft-hover"
+                            @click.stop="onDrillIntoApp(item.raw.micro!.id)"
+                        >
+                            {{ $L('搜应用内') }}
+                        </button>
                     </li>
                 </ul>
+                <div
+                    v-if="showOnDemandSection"
+                    class="mx-4 mb-4"
+                    :class="items.length === 0 ? 'pt-1 text-center' : 'mt-1 border-t border-separator pt-3'"
+                >
+                    <div class="text-text-3" :class="page ? 'mb-2.5 text-[12.5px]' : 'mb-2 text-[12px]'">
+                        {{ allOnDemandChecked
+                            ? $L('已搜索全部(*)个支持搜索的应用', totalOnDemandCount)
+                            : (items.length === 0 ? $L('继续在应用中搜索') : $L('在应用中继续搜索')) }}
+                    </div>
+                    <div class="flex flex-wrap" :class="[page ? 'gap-2' : 'gap-1.5', items.length === 0 && 'justify-center']">
+                        <button
+                            v-for="pill in visibleOnDemandPills"
+                            :key="pill.provider.type"
+                            type="button"
+                            class="inline-flex items-center rounded-full transition-colors duration-150"
+                            :class="[
+                                page ? 'h-9 gap-1.75 pr-3.5 pl-2.25 text-[13.5px]' : 'h-7.5 gap-1.5 pr-2.75 pl-2 text-[12.5px] pointer-coarse:h-9 pointer-coarse:gap-1.75 pointer-coarse:pr-3.5 pointer-coarse:pl-2.25 pointer-coarse:text-[13.5px]',
+                                pill.status === 'loaded' && pill.count > 0
+                                    ? 'cursor-pointer bg-primary-soft text-primary-text hover:bg-primary-soft-hover'
+                                    : pill.status === 'loaded' && pill.count === 0
+                                        ? 'cursor-default bg-fill-hover text-text-4'
+                                        : 'cursor-pointer bg-fill text-text hover:bg-primary-soft hover:text-primary-text',
+                            ]"
+                            :disabled="pill.status === 'loading' || batchProgress.active"
+                            @click="searchOnDemand(pill.provider.type)"
+                        >
+                            <i
+                                v-if="pill.status === 'loading'"
+                                class="shrink-0 animate-spin-fast rounded-full border-2 border-current border-r-transparent"
+                                :class="page ? 'size-3.5' : 'size-3.25 pointer-coarse:size-3.5'"
+                            />
+                            <span
+                                v-else-if="pill.provider.icon"
+                                class="shrink-0 bg-contain bg-center bg-no-repeat"
+                                :class="page ? 'size-5 rounded-[6px]' : 'size-4.25 rounded-[5px] pointer-coarse:size-5 pointer-coarse:rounded-[6px]'"
+                                :style="{backgroundImage: `url(${pill.provider.icon})`}"
+                            />
+                            <span>{{ pill.provider.name }}</span>
+                            <span v-if="pill.status === 'loaded'" class="opacity-85" :class="page ? 'text-[12px]' : 'text-[11px] pointer-coarse:text-[12px]'">
+                                {{ pill.count > 0 ? $L('(*)条', pill.count) : $L('无') }}
+                            </span>
+                        </button>
+                        <button
+                            v-if="hasMoreOnDemand && !moreAppsOpen"
+                            type="button"
+                            class="gap-1"
+                            :class="[ACTION_PILL_BASE, ACTION_PILL_SIZE]"
+                            @click="moreAppsOpen = true"
+                        >
+                            <span>{{ $L('更多 ((*))', onDemandPills.length - ON_DEMAND_TOP_LIMIT) }}</span>
+                            <DooIcon :icon="ChevronDown" :class="page ? 'text-[13px]' : 'text-[12px]'" />
+                        </button>
+                        <button
+                            v-if="showSearchAllOnDemand"
+                            type="button"
+                            class="gap-1.5"
+                            :class="[ACTION_PILL_BASE, ACTION_PILL_SIZE]"
+                            :disabled="batchProgress.active"
+                            @click="searchAllOnDemand"
+                        >
+                            <i
+                                v-if="batchProgress.active"
+                                class="shrink-0 animate-spin-fast rounded-full border-2 border-current border-r-transparent"
+                                :class="page ? 'size-3.5' : 'size-3.25 pointer-coarse:size-3.5'"
+                            />
+                            <DooIcon v-else :icon="Search" :class="page ? 'text-[14px]' : 'text-[13px]'" />
+                            <span>
+                                {{ batchProgress.active
+                                    ? $L('搜索中 ((*)/(*))...', batchProgress.done, batchProgress.total)
+                                    : $L('搜索全部应用') }}
+                            </span>
+                        </button>
+                        <button
+                            v-if="hasMoreOnDemand && moreAppsOpen"
+                            type="button"
+                            class="gap-1"
+                            :class="[ACTION_PILL_BASE, ACTION_PILL_SIZE]"
+                            @click="moreAppsOpen = false"
+                        >
+                            <span>{{ $L('收起') }}</span>
+                            <DooIcon :icon="ChevronUp" :class="page ? 'text-[13px]' : 'text-[12px]'" />
+                        </button>
+                    </div>
+                </div>
             </div>
         </div>
     </div>

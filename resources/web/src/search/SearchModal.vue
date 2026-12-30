@@ -9,6 +9,7 @@ import {onScopeDispose, ref, useTemplateRef, watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {goForward} from '@/app/navigation'
 import {windowState} from '@/app/window-state'
+import {currentMicroAppId} from '@/microapp/host'
 import {lockAppScroll} from '@/platform/app'
 import {registerCommand} from '@/shell/commands'
 import SearchPanel from './SearchPanel.vue'
@@ -18,16 +19,34 @@ const route = useRoute()
 const panel = useTemplateRef<InstanceType<typeof SearchPanel>>('panel')
 const open = ref(false)
 let scrollTop = 0
+let pendingAppId = ''
+let pendingForceApp = false
+let pendingKeyword = ''
 
 function show(keyword?: string) {
+    const appId = currentMicroAppId(route)
     if (windowState.portrait) {
         if (route.name !== 'manage-search') {
-            goForward({name: 'manage-search', query: keyword ? {keyword} : undefined})
+            const query: Record<string, string> = {}
+            if (keyword) {
+                query.keyword = keyword
+            }
+            if (appId) {
+                query.app = appId
+            }
+            goForward({name: 'manage-search', query: Object.keys(query).length ? query : undefined})
         }
         return
     }
-    if (keyword) {
-        panel.value?.setKeyword(keyword)
+    if (panel.value) {
+        panel.value.syncContextApp(appId, !!keyword)
+        if (keyword) {
+            panel.value.setKeyword(keyword)
+        }
+    } else {
+        pendingAppId = appId
+        pendingForceApp = !!keyword
+        pendingKeyword = keyword ?? ''
     }
     if (open.value) {
         // 已经开着时再按快捷键：总是聚焦输入框
@@ -37,8 +56,15 @@ function show(keyword?: string) {
     open.value = true
 }
 
-// 回到上次的浏览位置（关键词、结果都保留着）
+// 回到上次的浏览位置（关键词、结果都保留着；空窗时再对账一次当前所在应用）
 function onOpened() {
+    panel.value?.syncContextApp(pendingAppId || currentMicroAppId(route), pendingForceApp)
+    if (pendingKeyword) {
+        panel.value?.setKeyword(pendingKeyword)
+    }
+    pendingAppId = ''
+    pendingForceApp = false
+    pendingKeyword = ''
     panel.value?.setScrollTop(scrollTop)
     panel.value?.focus()
 }

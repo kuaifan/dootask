@@ -35,6 +35,9 @@ describe('syncPluginSearchProviders', () => {
         expect(provider).toBeDefined()
         expect(provider?.translated).toBe(true)
         expect(provider?.mode).toBe('async')
+        expect(provider?.appId).toBe('community_kuaifan_wiki')
+        expect(provider?.icon).toBe('https://host/appstore/api/v1/asset/community_kuaifan_wiki/logo.svg')
+        expect(provider?.onDemand).toBe(true)
 
         vi.mocked(get).mockResolvedValueOnce({
             msg: 'success',

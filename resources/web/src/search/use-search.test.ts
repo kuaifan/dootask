@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {nextTick, ref} from 'vue'
-import {formatActivity, registerSearchProvider, searchSources, type CoreSearchType, type SearchItem, type SearchType} from './sources'
-import {REVEAL_WINDOW_MS, useSearch} from './use-search'
+import {formatActivity, registerSearchProvider, searchSources, type CoreSearchType, type PluginSearchType, type SearchItem, type SearchProvider, type SearchType} from './sources'
+import {PLUGIN_SEARCH_CONCURRENCY, REVEAL_WINDOW_MS, useSearch} from './use-search'
 import {dayjs} from '@/utils/dayjs'
 
 function fakeItems(type: SearchType, key: string, count: number): SearchItem[] {
@@ -300,6 +300,242 @@ describe('useSearch', () => {
         // 新的远程防抖尚未触发，不应残留上次 'a' 的旧任务结果
         expect(search.items.value).toHaveLength(0)
         expect(search.groups.value).toEqual([])
+    })
+
+    describe('按需插件搜索、当前应用自动带入与单应用钻入', () => {
+        function registerOnDemand(appId: string, name: string, impl: SearchProvider['search']): () => void {
+            return registerSearchProvider({
+                type: `plugin:${appId}:default`,
+                name,
+                translated: true,
+                mode: 'async',
+                paginated: true,
+                appId,
+                icon: `https://host/apps/${appId}/logo.svg`,
+                onDemand: true,
+                search: impl,
+            })
+        }
+
+        function pluginResult(appId: string, key: string, count: number): SearchItem[] {
+            const type: PluginSearchType = `plugin:${appId}:default`
+            return Array.from({length: count}, (_, index) => ({
+                key,
+                type,
+                uid: `${appId}-${index}`,
+                id: 0,
+                title: `${appId}-item-${index}`,
+                desc: '',
+                activity: '',
+                icon: {kind: 'app', icon: ''},
+                tags: [],
+                raw: {appId, key: 'home'},
+            }))
+        }
+
+        it('onDemand 插件源默认不随全局搜索自动发请求，点击单胶囊原地发 1 个请求并追加结果', async () => {
+            const unregs = [
+                registerOnDemand('wiki', '知识库', async (key, take) => {
+                    calls.push(['plugin:wiki:default', key, take])
+                    return pluginResult('wiki', key, 2)
+                }),
+                registerOnDemand('bookmarks', '团队书签', async (key, take) => {
+                    calls.push(['plugin:bookmarks:default', key, take])
+                    return []
+                }),
+            ]
+            try {
+                const search = useSearch(ref(10), ref(false))
+                search.keyword.value = 'GPU'
+                await vi.advanceTimersByTimeAsync(500)
+                await flush()
+
+                // 全局默认搜索不触发任何 onDemand 插件源
+                expect(calls.filter(([type]) => type.startsWith('plugin:'))).toHaveLength(0)
+                expect(search.onDemandPills.value.map(p => [p.provider.appId, p.status])).toEqual([
+                    ['wiki', 'idle'],
+                    ['bookmarks', 'idle'],
+                ])
+
+                // 点击知识库胶囊：仅发 1 个请求，原地追加结果并记录命中条数
+                search.searchOnDemand('plugin:wiki:default')
+                await flush()
+                expect(calls.filter(([type]) => type.startsWith('plugin:'))).toEqual([['plugin:wiki:default', 'GPU', 10]])
+                expect(search.onDemandPills.value[0]).toMatchObject({status: 'loaded', count: 2})
+                expect(search.groups.value.at(-1)).toMatchObject({type: 'plugin:wiki:default', name: '知识库', contextApp: false})
+
+                // 再次点击已命中的胶囊 → 切到该类型标签
+                search.searchOnDemand('plugin:wiki:default')
+                await flush()
+                expect(search.action.value).toBe('plugin:wiki:default')
+
+                // 点击无结果的书签胶囊 → 标记 count = 0 且不重复发请求
+                search.action.value = ''
+                search.searchOnDemand('plugin:bookmarks:default')
+                await flush()
+                expect(search.onDemandPills.value[1]).toMatchObject({status: 'loaded', count: 0})
+                const prevLen = calls.length
+                search.searchOnDemand('plugin:bookmarks:default')
+                await flush()
+                expect(calls.length).toBe(prevLen)
+            } finally {
+                unregs.forEach(fn => fn())
+            }
+        })
+
+        it('当前处于某支持搜索的应用内：空窗打开自动带入并前置，有保留历史时不打扰直至清空', async () => {
+            let currentApp = 'procurement'
+            const unregs = [
+                registerOnDemand('procurement', '采购管理', async (key, take) => {
+                    calls.push(['plugin:procurement:default', key, take])
+                    return pluginResult('procurement', key, 1)
+                }),
+                registerOnDemand('wiki', '知识库', async (key, take) => {
+                    calls.push(['plugin:wiki:default', key, take])
+                    return pluginResult('wiki', key, 1)
+                }),
+            ]
+            try {
+                const search = useSearch(ref(10), ref(false), undefined, {
+                    getCurrentAppId: () => currentApp,
+                })
+                search.syncContextApp(currentApp)
+                expect(search.contextAppMeta.value?.appId).toBe('procurement')
+
+                // 空窗开始新搜索 → 自动带入 procurement，不带入 wiki
+                search.keyword.value = '合同'
+                await vi.advanceTimersByTimeAsync(500)
+                await flush()
+
+                expect(calls.filter(([type]) => type.startsWith('plugin:')).map(([t]) => t)).toEqual(['plugin:procurement:default'])
+                expect(search.groups.value[0]).toMatchObject({type: 'plugin:procurement:default', contextApp: true})
+                expect(search.onDemandPills.value.map(p => p.provider.appId)).toEqual(['wiki'])
+
+                // 有保留关键词时切到 wiki 应用并重新打开弹窗 → 不覆盖 contextApp，也不重搜
+                currentApp = 'wiki'
+                const callCountBefore = calls.length
+                search.syncContextApp('wiki')
+                await flush()
+                expect(search.contextAppMeta.value?.appId).toBe('procurement')
+                expect(calls.length).toBe(callCountBefore)
+
+                // 清空后重新搜索 → 自动切到新的当前应用 wiki
+                search.keyword.value = ''
+                await nextTick()
+                expect(search.contextAppMeta.value?.appId).toBe('wiki')
+                search.keyword.value = '运维'
+                await vi.advanceTimersByTimeAsync(500)
+                await flush()
+                expect(calls.slice(callCountBefore).filter(([t]) => t.startsWith('plugin:')).map(([t]) => t)).toEqual(['plugin:wiki:default'])
+            } finally {
+                unregs.forEach(fn => fn())
+            }
+        })
+
+        it('单应用钻入仅查该应用（0 核心请求且无需等防抖），退出后恢复全局搜索', async () => {
+            const unreg = registerOnDemand('contracts', '合同管理', async (key, take) => {
+                calls.push(['plugin:contracts:default', key, take])
+                return pluginResult('contracts', key, 2)
+            })
+            try {
+                const search = useSearch(ref(10), ref(false))
+                search.keyword.value = '合同'
+                await vi.advanceTimersByTimeAsync(500)
+                await flush()
+                calls.length = 0
+
+                search.drillIntoApp('contracts')
+                await flush()
+                // 0ms 立即只查 contracts，不查 task/message/app 等核心源
+                expect(calls).toEqual([['plugin:contracts:default', '合同', 50]])
+                expect(search.drillAppMeta.value?.appId).toBe('contracts')
+                expect(search.onDemandPills.value).toEqual([])
+                expect(search.groups.value.map(g => g.type)).toEqual(['plugin:contracts:default'])
+
+                // 退出单应用钻入 → 立即恢复全局核心搜索，不自动搜 contracts
+                calls.length = 0
+                search.exitDrillApp()
+                await flush()
+                expect(search.drillAppMeta.value).toBeNull()
+                expect(calls.some(([t]) => t === 'task')).toBe(true)
+                expect(calls.some(([t]) => t === 'plugin:contracts:default')).toBe(false)
+            } finally {
+                unreg()
+            }
+        })
+
+        it('底部胶囊按最近打开应用频次排序，且搜索全部应用严格受并发上限控制', async () => {
+            let activeCount = 0
+            let maxActive = 0
+            const appIds = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']
+            const unregs = appIds.map(id => registerOnDemand(id, `App ${id}`, key => new Promise(resolve => {
+                activeCount++
+                maxActive = Math.max(maxActive, activeCount)
+                setTimeout(() => {
+                    activeCount--
+                    resolve(pluginResult(id, key, id === 'a5' ? 1 : 0))
+                }, 50)
+            })))
+            try {
+                const search = useSearch(ref(10), ref(false), undefined, {
+                    getRecentAppNames: () => ['a5:home', 'a2:home'],
+                })
+                expect(search.onDemandPills.value.map(p => p.provider.appId)).toEqual(['a5', 'a2', 'a1', 'a3', 'a4', 'a6'])
+
+                search.keyword.value = 'test'
+                await vi.advanceTimersByTimeAsync(500)
+                await flush()
+
+                search.searchAllOnDemand()
+                expect(search.batchProgress.value).toEqual({active: true, done: 0, total: 6})
+
+                await vi.advanceTimersByTimeAsync(150)
+                await flush()
+                expect(maxActive).toBeLessThanOrEqual(PLUGIN_SEARCH_CONCURRENCY)
+                expect(search.batchProgress.value).toEqual({active: false, done: 6, total: 6})
+                expect(search.groups.value.some(g => g.type === 'plugin:a5:default')).toBe(true)
+            } finally {
+                unregs.forEach(fn => fn())
+            }
+        })
+
+        it('单点后面的应用胶囊会记为最近搜索，当次不原地跳动，下次新搜索自动置前（批量搜全部不冲乱顺序）', async () => {
+            let recentSearched: string[] = []
+            const appIds = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']
+            const unregs = appIds.map(id => registerOnDemand(id, `App ${id}`, async key => pluginResult(id, key, 1)))
+            try {
+                const search = useSearch(ref(10), ref(false), undefined, {
+                    getRecentAppNames: () => ['a2:home'],
+                    getRecentSearchAppIds: () => recentSearched,
+                    recordRecentSearchApp: id => {
+                        recentSearched = [id, ...recentSearched.filter(item => item !== id)]
+                    },
+                })
+                expect(search.onDemandPills.value.map(p => p.provider.appId)).toEqual(['a2', 'a1', 'a3', 'a4', 'a5', 'a6'])
+
+                search.keyword.value = 'k1'
+                await vi.advanceTimersByTimeAsync(500)
+                await flush()
+
+                // 点击排在最后的 a6 → 已记录，但本轮顺序锁定不原地跳动
+                search.searchOnDemand('plugin:a6:default')
+                await flush()
+                expect(recentSearched).toEqual(['a6'])
+                expect(search.onDemandPills.value.map(p => p.provider.appId)).toEqual(['a2', 'a1', 'a3', 'a4', 'a5', 'a6'])
+
+                // 点击「搜索全部应用」不记录到最近搜索，避免把常用前 5 个冲乱
+                search.searchAllOnDemand()
+                await flush()
+                expect(recentSearched).toEqual(['a6'])
+
+                // 下一次新搜索 → a6 自动排到第 1 位（优先于最近打开的 a2）
+                search.keyword.value = 'k2'
+                await nextTick()
+                expect(search.onDemandPills.value.map(p => p.provider.appId)).toEqual(['a6', 'a2', 'a1', 'a3', 'a4', 'a5'])
+            } finally {
+                unregs.forEach(fn => fn())
+            }
+        })
     })
 })
 

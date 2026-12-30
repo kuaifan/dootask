@@ -6,7 +6,45 @@
 import {get} from '@/api/client'
 import type {MicroAppQuery} from '@/microapp/config'
 import {apiUrl} from '@/platform/url'
+import {useUserStore} from '@/user/store'
 import {registerSearchProvider, type PluginSearchType, type SearchItem, type SearchTag} from './sources'
+
+export const RECENT_SEARCH_APP_LIMIT = 20
+
+function recentStorageKey(): string | null {
+    const userid = useUserStore().userId
+    return userid > 0 ? `__search:recent_apps:${userid}__` : null
+}
+
+function readRecentSearchApps(key: string): string[] {
+    try {
+        const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+        return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && id.trim() !== '') : []
+    } catch {
+        return []
+    }
+}
+
+/** 最近在全局搜索里主动点选过的应用 ID（新的在前；不记录「搜索全部应用」批量展开） */
+export function recentSearchAppIds(): string[] {
+    const key = recentStorageKey()
+    return key ? readRecentSearchApps(key) : []
+}
+
+/** 记录一次主动点选应用搜索（单点胶囊或「搜应用内」时调用，去重置顶） */
+export function recordRecentSearchApp(appId: string): void {
+    const clean = appId.trim()
+    const key = recentStorageKey()
+    if (!clean || !key) {
+        return
+    }
+    const list = [clean, ...readRecentSearchApps(key).filter(item => item !== clean)].slice(0, RECENT_SEARCH_APP_LIMIT)
+    try {
+        localStorage.setItem(key, JSON.stringify(list))
+    } catch {
+        // 隐私模式或存储已满时静默忽略
+    }
+}
 
 export interface PluginSearchProviderMeta {
     id: string
@@ -69,6 +107,9 @@ export function syncPluginSearchProviders(list: readonly PluginSearchProviderMet
             translated: true,
             mode: 'async',
             paginated: true,
+            appId: meta.app_id,
+            icon: fallbackIcon,
+            onDemand: true,
             async search(key, take, signal): Promise<SearchItem[]> {
                 const {data} = await get<PluginSearchResponse>(
                     'search/plugin',

@@ -565,6 +565,11 @@ export function frontmostApp(): MicroAppInstance | undefined {
     return microAppState.apps.filter(item => item.isOpen).sort((a, b) => a.lastOpenAt - b.lastOpenAt).at(-1)
 }
 
+/** 当前正处于最前端的微应用 ID（兼容桌面浮动窗口与整页路由） */
+export function currentMicroAppId(route: {name?: unknown, params: Record<string, unknown>}): string {
+    return frontmostApp()?.id ?? (route.name === APP_ROUTE ? String(route.params['id'] ?? '') : '')
+}
+
 /**
  * Electron 子窗口（独立窗口）关闭前（关闭按钮、⌘ / Ctrl+W）：应用登记了 onBeforeClose 时接手，问过再销毁窗口（MicroAppHost 登记）
  * 询问没结束时再关一次直接关

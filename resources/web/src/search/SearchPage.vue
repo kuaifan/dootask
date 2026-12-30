@@ -20,6 +20,7 @@ const router = useRouter()
 const route = useRoute()
 const isTop = () => router.currentRoute.value.name === 'manage-search'
 const panel = useTemplateRef<InstanceType<typeof SearchPanel>>('panel')
+const contextApp = typeof route.query.app === 'string' ? route.query.app : ''
 
 usePageTitle(() => $L('搜索'))
 
@@ -45,5 +46,5 @@ watch(() => windowState.scrollY, y => {
 </script>
 
 <template>
-    <SearchPanel ref="panel" page @close="goBack" />
+    <SearchPanel ref="panel" page :context-app="contextApp" @close="goBack" />
 </template>
