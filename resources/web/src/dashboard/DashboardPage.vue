@@ -124,28 +124,31 @@ onDeactivated(() => {
                 ? 'gap-4 px-4 pt-[calc(var(--safe-top)+12px)] pb-6'
                 : 'gap-10 p-14 @max-[1200px]/dashboard:gap-7 @max-[1200px]/dashboard:p-8 @max-[600px]/dashboard:gap-5 @max-[600px]/dashboard:px-3 @max-[600px]/dashboard:py-5'"
         >
-            <DashboardHeader ref="header" :now="now" :extra-menu="scopeMenu" @scope="openScope">
-                <template #teamSub><TeamSummary /></template>
-                <template #teamSeg>
-                    <em class="truncate font-medium not-italic">{{ scope.label }}</em>
-                    <em
-                        v-if="memberCount"
-                        class="inline-flex h-[19px] min-w-[19px] shrink-0 items-center justify-center rounded-[10px] bg-dashboard-fill px-[5px] text-[11px] font-medium text-text-2 not-italic tabular-nums"
-                        :title="$L('团队成员 (*) 人', memberCount)"
-                    >{{ memberCount }}</em>
-                    <DooIcon v-else-if="team.statsLoading" :icon="LoaderCircle" class="shrink-0 animate-spin-slow text-[14px] text-primary" />
-                </template>
-                <template #teamBadge>
-                    <em
-                        v-if="memberCount"
-                        class="absolute -top-[5px] -right-1.5 h-4 min-w-4 rounded-lg bg-primary px-1 text-center text-[10px] leading-4 text-on-accent not-italic tabular-nums"
-                    >{{ memberCount > 99 ? '99+' : memberCount }}</em>
-                    <span v-else-if="team.statsLoading" class="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-surface">
-                        <DooIcon :icon="LoaderCircle" class="animate-spin-slow text-[12px] text-primary" />
-                    </span>
-                </template>
-            </DashboardHeader>
-            <DashboardAiToday v-if="view !== 'team'" />
+            <!-- 「AI 今日」自带顶部间距随 0fr ↔ 1fr 过渡，避免隐藏时在 flex-col 中产生双倍 gap -->
+            <div class="flex flex-col">
+                <DashboardHeader ref="header" :now="now" :extra-menu="scopeMenu" @scope="openScope">
+                    <template #teamSub><TeamSummary /></template>
+                    <template #teamSeg>
+                        <em class="truncate font-medium not-italic">{{ scope.label }}</em>
+                        <em
+                            v-if="memberCount"
+                            class="inline-flex h-[19px] min-w-[19px] shrink-0 items-center justify-center rounded-[10px] bg-dashboard-fill px-[5px] text-[11px] font-medium text-text-2 not-italic tabular-nums"
+                            :title="$L('团队成员 (*) 人', memberCount)"
+                        >{{ memberCount }}</em>
+                        <DooIcon v-else-if="team.statsLoading" :icon="LoaderCircle" class="shrink-0 animate-spin-slow text-[14px] text-primary" />
+                    </template>
+                    <template #teamBadge>
+                        <em
+                            v-if="memberCount"
+                            class="absolute -top-[5px] -right-1.5 h-4 min-w-4 rounded-lg bg-primary px-1 text-center text-[10px] leading-4 text-on-accent not-italic tabular-nums"
+                        >{{ memberCount > 99 ? '99+' : memberCount }}</em>
+                        <span v-else-if="team.statsLoading" class="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-surface">
+                            <DooIcon :icon="LoaderCircle" class="animate-spin-slow text-[12px] text-primary" />
+                        </span>
+                    </template>
+                </DashboardHeader>
+                <DashboardAiToday v-if="view !== 'team'" />
+            </div>
             <!-- 列表 / 四象限 / 部门总览互相切换时保活（部门总览保留列表缓存和展开状态） -->
             <KeepAlive>
                 <DashboardTeam v-if="view === 'team'" :now="now" />
