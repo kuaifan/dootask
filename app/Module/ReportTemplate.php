@@ -44,7 +44,7 @@ class ReportTemplate
 
         // 获取开始时间
         if ($type === Report::DAILY) {
-            $start_time = Carbon::today();
+            $start_time = $now_dt->copy()->startOfDay();
             if ($offset > 0) {
                 // 将当前时间调整为偏移量当天结束
                 $now_dt->subDays($offset)->endOfDay();
@@ -53,7 +53,7 @@ class ReportTemplate
             }
             $end_time = Carbon::instance($start_time)->endOfDay();
         } else {
-            $start_time = Carbon::now();
+            $start_time = $now_dt->copy();
             if ($offset > 0) {
                 // 将当前时间调整为偏移量当周结束
                 $now_dt->subWeeks($offset)->endOfDay();

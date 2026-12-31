@@ -13,7 +13,7 @@
  * - 任务还没有会话时（任务详情的输入框，传 task 不传 dialog）：草稿存 t_任务ID，@ 任务成员和全部成员，加号菜单只有图片、文件、全屏，
  *   录音不能左滑转文字；发出的内容由任务详情先建会话再发
  */
-import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, shallowRef, useTemplateRef, watch} from 'vue'
+import {computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowReactive, shallowRef, useTemplateRef, watch} from 'vue'
 import type {Editor, Range} from '@tiptap/core'
 import type {SuggestionProps} from '@tiptap/suggestion'
 import {
@@ -41,7 +41,7 @@ import {useUserStore} from '@/user/store'
 import UserName from '@/user/UserName.vue'
 import {$L} from '@/i18n'
 import {textToParagraphs} from '@/utils/html'
-import {useDraftStore, type DialogQuote, type DraftKey} from '../drafts'
+import {trimEmptyLines, useDraftStore, type DialogQuote, type DraftKey} from '../drafts'
 import {messageDesc} from '../message-desc'
 import {useMessageStore} from '../messages'
 import {clearMessengerSearch} from '../messenger-search'
@@ -264,6 +264,24 @@ function focus() {
 onMounted(() => {
     host.value?.appendChild(editor.view.dom)
     editor.commands.setTextSelection((!props.replyTo && cursors.get(draftKey.value)) || editor.state.doc.content.size)
+})
+
+onDeactivated(() => {
+    if (!props.replyTo) {
+        cursors.set(draftKey.value, editor.state.selection.from)
+        drafts.flushDraft(draftKey.value)
+    }
+})
+
+onActivated(() => {
+    if (props.replyTo) {
+        return
+    }
+    drafts.flushDraft(draftKey.value)
+    const stored = drafts.draft(draftKey.value)?.content ?? ''
+    if (stored !== trimEmptyLines(currentHtml())) {
+        setContent(stored)
+    }
 })
 
 onBeforeUnmount(() => {

@@ -73,7 +73,7 @@ onMounted(load)
                         <span class="font-medium">{{ deviceName(device.detail) }}</span>
                         <template v-if="deviceOs(device.detail)">
                             <span v-if="windowState.portrait" class="text-[14px] text-text-3">{{ deviceOs(device.detail) }}</span>
-                            <span v-else>（{{ deviceOs(device.detail) }}）</span>
+                            <span v-else class="ml-1">({{ deviceOs(device.detail) }})</span>
                         </template>
                     </div>
                     <div class="text-[14px] leading-[22px] text-text-3">

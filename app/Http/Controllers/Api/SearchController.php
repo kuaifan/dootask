@@ -637,10 +637,25 @@ class SearchController extends AbstractController
      * @apiSuccess {String} msg     返回信息（错误描述）
      * @apiSuccess {Array}  data    插件搜索源列表
      */
+    /**
+     * 安全提取标量字符串参数，避免数组直接强转为字面量 "Array"
+     *
+     * @param mixed $value
+     * @param string $default 非标量时的回退值
+     * @return string
+     */
+    private function scalarString(mixed $value, string $default = ''): string
+    {
+        if (!is_scalar($value)) {
+            return $default;
+        }
+        return trim((string)$value);
+    }
+
     public function providers()
     {
         $user = User::auth();
-        $lang = trim((string)Request::header('Language', 'zh'));
+        $lang = $this->scalarString(Request::header('Language', 'zh'));
         return Base::retSuccess('success', PluginSearch::providersForUser($user, $lang));
     }
 
@@ -665,12 +680,12 @@ class SearchController extends AbstractController
     public function plugin()
     {
         $user = User::auth();
-        $appId = trim((string)Request::input('appid', ''));
-        $providerKey = trim((string)Request::input('provider', 'default'));
-        $key = trim((string)Request::input('key', ''));
-        $take = Base::getPaginate(50, 10, 'take');
-        $cursor = trim((string)Request::input('cursor', ''));
-        $lang = trim((string)Request::header('Language', 'zh'));
+        $appId = $this->scalarString(Request::input('appid', ''));
+        $providerKey = $this->scalarString(Request::input('provider', 'default'));
+        $key = $this->scalarString(Request::input('key', ''));
+        $take = (int)Base::getPaginate(50, 10, 'take');
+        $cursor = $this->scalarString(Request::input('cursor', ''));
+        $lang = $this->scalarString(Request::header('Language', 'zh'));
 
         return Base::retSuccess('success', PluginSearch::search($user, $appId, $providerKey, $key, $take, $cursor, $lang));
     }

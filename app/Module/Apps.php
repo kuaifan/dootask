@@ -14,6 +14,23 @@ use App\Module\Ihttp;
 class Apps
 {
     /**
+     * 校验应用 ID 合法性，防止路径穿越（仅允许单段安全标识，禁止 /、\、..、. 及空字节）。
+     *
+     * @param string $appId
+     * @return bool
+     */
+    public static function isValidAppId(string $appId): bool
+    {
+        if ($appId === '' || $appId === '.' || strlen($appId) > 128) {
+            return false;
+        }
+        if (str_contains($appId, '..')) {
+            return false;
+        }
+        return preg_match('/\A[A-Za-z0-9._-]+\z/', $appId) === 1;
+    }
+
+    /**
      * 判断应用是否已安装
      *
      * @param string $appId 应用ID（名称）
@@ -23,6 +40,9 @@ class Apps
     {
         if ($appId === 'appstore') {
             return true;
+        }
+        if (!self::isValidAppId($appId)) {
+            return false;
         }
 
         $key = 'app_installed_' . $appId;
@@ -75,15 +95,18 @@ class Apps
      */
     private static function loadInstalledConfig(string $appId): ?array
     {
-        $appId = trim($appId);
-        if ($appId === '' || $appId === 'appstore') {
+        if ($appId === '' || $appId === 'appstore' || !self::isValidAppId($appId)) {
             return null;
         }
         $configFile = self::appstorePath("config/{$appId}/config.yml");
-        if (!file_exists($configFile)) {
+        if (!is_file($configFile) || !is_readable($configFile)) {
             return null;
         }
-        $config = Yaml::parseFile($configFile);
+        try {
+            $config = Yaml::parseFile($configFile);
+        } catch (\Throwable) {
+            return null;
+        }
         if (!is_array($config) || ($config['status'] ?? '') !== 'installed') {
             return null;
         }
@@ -98,6 +121,9 @@ class Apps
      */
     public static function installMark(string $appId): ?string
     {
+        if (!self::isValidAppId($appId)) {
+            return null;
+        }
         $config = self::loadInstalledConfig($appId);
         if ($config === null) {
             return null;
@@ -115,6 +141,9 @@ class Apps
      */
     public static function packageConfig(string $appId): ?array
     {
+        if (!self::isValidAppId($appId)) {
+            return null;
+        }
         $key = 'app_package_config_' . $appId;
         if (RequestContext::has($key)) {
             return RequestContext::get($key);
@@ -122,7 +151,13 @@ class Apps
         $result = null;
         $config = self::loadInstalledConfig($appId);
         $version = trim((string)($config['install_version'] ?? ''));
-        if ($version !== '') {
+        $validVersion = $version !== ''
+            && $version !== '.'
+            && !str_contains($version, '..')
+            && !str_contains($version, '/')
+            && !str_contains($version, '\\')
+            && !str_contains($version, "\0");
+        if ($validVersion) {
             $params = self::readEnvDefaults(self::appstorePath("apps/{$appId}/{$version}/.env"));
             foreach ((array)($config['params'] ?? []) as $name => $value) {
                 $params[$name] = is_scalar($value) ? (string)$value : '';
@@ -303,7 +338,9 @@ class Apps
      */
     public static function appSecret(string $appId): string
     {
-        $appId = trim($appId);
+        if (!self::isValidAppId($appId)) {
+            return '';
+        }
         $config = self::loadInstalledConfig($appId);
         if ($config === null) {
             return '';

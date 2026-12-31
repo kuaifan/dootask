@@ -65,7 +65,7 @@ class PluginSearch
         $appId = trim($appId);
         $providerKey = trim($providerKey) ?: 'default';
         $term = trim($term);
-        if ($appId === '' || $term === '') {
+        if ($appId === '' || !Apps::isValidAppId($appId) || $term === '') {
             return $empty;
         }
 

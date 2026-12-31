@@ -1881,9 +1881,9 @@ class Base
      * @param $max
      * @param $default
      * @param string|array $inputName
-     * @return mixed
+     * @return int
      */
-    public static function getPaginate($max, $default, $inputName = ['pagesize', 'take'])
+    public static function getPaginate($max, $default, $inputName = ['pagesize', 'take']): int
     {
         $value = null;
         if (!is_array($inputName)) {
@@ -1895,7 +1895,30 @@ class Base
                 break;
             }
         }
-        return Min(Max(Base::nullShow($value, $default), 1), $max);
+        $maxInt = max(1, (int) $max);
+        $defaultInt = min(max((int) $default, 1), $maxInt);
+        if (!is_scalar($value) || is_bool($value)) {
+            return $defaultInt;
+        }
+        $trimmed = is_string($value) ? trim($value) : $value;
+        if (!is_numeric($trimmed)) {
+            return $defaultInt;
+        }
+        // 兼容历史 Base::nullShow 语义：0 / '0' 回退默认值
+        if ($trimmed === 0 || $trimmed === '0') {
+            return $defaultInt;
+        }
+        $num = (float) $trimmed;
+        if (!is_finite($num)) {
+            return $defaultInt;
+        }
+        if ($num <= 1) {
+            return 1;
+        }
+        if ($num >= $maxInt) {
+            return $maxInt;
+        }
+        return (int) $num;
     }
 
     /**

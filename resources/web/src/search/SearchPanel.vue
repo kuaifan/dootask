@@ -33,7 +33,7 @@ import EmptyIcon from '@/ui/EmptyIcon.vue'
 import {dialog} from '@/ui/dialog'
 import {useTouch} from '@/ui/viewport'
 import UserAvatar from '@/user/UserAvatar.vue'
-import {recentSearchAppIds, recordRecentSearchApp} from './plugins'
+import {pluginProvidersLoaded, recentSearchAppIds, recordRecentSearchApp, restorePluginSearchProviders} from './plugins'
 import {formatActivity, type SearchItem, type SearchTag, type SearchType} from './sources'
 import {ON_DEMAND_TOP_LIMIT, useSearch} from './use-search'
 import {searchViewing} from './viewing'
@@ -67,6 +67,14 @@ const ACTION_PILL_SIZE = computed(() => page
     ? 'h-9 px-3.5 text-[13.5px]'
     : 'h-7.5 px-2.75 text-[12.5px] pointer-coarse:h-9 pointer-coarse:px-3.5 pointer-coarse:text-[13.5px]')
 
+restorePluginSearchProviders()
+
+function resolveAppMeta(appId: string): {name: string, icon: string} | null {
+    const menu = microApps.menus.find(item => item.id === appId && item.location === 'application')
+        ?? microApps.menus.find(item => item.id === appId)
+    return menu ? {name: menu.label, icon: menu.icon} : null
+}
+
 const {
     keyword,
     action,
@@ -97,6 +105,8 @@ const {
         getRecentAppNames: recentAppNames,
         getRecentSearchAppIds: recentSearchAppIds,
         recordRecentSearchApp,
+        providersLoaded: pluginProvidersLoaded,
+        resolveAppMeta,
     },
 )
 

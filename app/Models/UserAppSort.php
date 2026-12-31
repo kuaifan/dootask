@@ -28,6 +28,12 @@ namespace App\Models;
  */
 class UserAppSort extends AbstractModel
 {
+    /** 每个分组允许的最大条目数 */
+    public const MAX_ITEMS_PER_GROUP = 500;
+
+    /** 单个排序 key 允许的最大字节长度 */
+    public const MAX_KEY_BYTES = 128;
+
     protected $fillable = [
         'userid',
         'sorts',
@@ -86,17 +92,25 @@ class UserAppSort extends AbstractModel
                 $list = [];
             }
             $normalized = [];
+            $seen = [];
             foreach ($list as $value) {
                 if (!is_string($value)) {
                     continue;
                 }
                 $value = trim($value);
-                if ($value === '') {
+                if ($value === '' || strlen($value) > self::MAX_KEY_BYTES) {
                     continue;
                 }
+                if (isset($seen[$value])) {
+                    continue;
+                }
+                $seen[$value] = true;
                 $normalized[] = $value;
+                if (count($normalized) >= self::MAX_ITEMS_PER_GROUP) {
+                    break;
+                }
             }
-            $result[$group] = array_values(array_unique($normalized));
+            $result[$group] = $normalized;
         }
         return $result;
     }

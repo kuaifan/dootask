@@ -66,6 +66,10 @@ export interface UseSearchOptions {
     getRecentSearchAppIds?: () => string[]
     /** 记录用户主动点选的搜索应用（单点胶囊或「搜应用内」时调用，批量搜全部不调用） */
     recordRecentSearchApp?: (appId: string) => void
+    /** 插件搜索源是否已完成首轮服务端拉取（未完成时允许先用应用元信息占位，避免冷启动闪烁） */
+    providersLoaded?: Ref<boolean>
+    /** 根据应用 ID 解析已安装应用的名称与图标（作为插件源未返回前的兜底展示） */
+    resolveAppMeta?: (appId: string) => {name: string, icon: string} | null
 }
 
 function isAiBotMessage(item: SearchItem): boolean {
@@ -124,6 +128,7 @@ export function useSearch(
     let revealWindowOpen = false
     let abortController: AbortController | undefined
     let generation = 0
+    let searchedKeyword = ''
 
     const searchableAppIds = computed<Set<string>>(() => {
         const set = new Set<string>()
@@ -162,13 +167,19 @@ export function useSearch(
         return {appId: drillAppId.value, name: first.name, icon: first.icon ?? ''}
     })
 
-    /** 当前上下文应用的元信息（用于空态占位提示） */
+    /** 当前上下文应用的元信息（用于空态占位提示；冷启动插件源未就绪前先回退到已安装应用元信息防闪烁） */
     const contextAppMeta = computed<{appId: string, name: string, icon: string} | null>(() => {
         const first = activeContextProviders.value[0]
-        if (!first || !activeContextAppId.value) {
-            return null
+        if (first && activeContextAppId.value) {
+            return {appId: activeContextAppId.value, name: first.name, icon: first.icon ?? ''}
         }
-        return {appId: activeContextAppId.value, name: first.name, icon: first.icon ?? ''}
+        if (!drillAppId.value && contextAppId.value && options?.providersLoaded && !options.providersLoaded.value) {
+            const fallback = options.resolveAppMeta?.(contextAppId.value)
+            if (fallback) {
+                return {appId: contextAppId.value, name: fallback.name, icon: fallback.icon}
+            }
+        }
+        return null
     })
 
     /** 本轮未自动触发、可在底部按需点选的插件搜索源（按本轮快照的「最近搜过 > 最近打开 > 默认顺序」排序） */
@@ -457,6 +468,7 @@ export function useSearch(
         abortController = undefined
         pending.value = false
         generation++
+        searchedKeyword = value
         results.splice(0)
         clearMap(statuses)
         clearMap(onDemandChecked)
@@ -509,6 +521,27 @@ export function useSearch(
         }
         startSearch(value, false)
     })
+
+    // 冷启动抢输场景：用户在插件搜索源返回前输入关键词，待当前应用 / 钻入应用源就绪后自动补查一次
+    watch(
+        () => drillAppId.value ? drilledProviders.value : activeContextProviders.value,
+        list => {
+            if (pending.value || !keyword.value.trim() || searchedKeyword !== keyword.value || list.length === 0) {
+                return
+            }
+            const missing = list.filter(provider => !statuses[provider.type])
+            if (missing.length === 0) {
+                return
+            }
+            const currentGen = generation
+            const signal = ensureAbortSignal()
+            const missingTypes = missing.map(provider => provider.type)
+            missing.forEach(provider => {
+                statuses[provider.type] = 'loading'
+            })
+            missing.forEach(provider => runProvider(provider, keyword.value, currentGen, missingTypes, signal))
+        },
+    )
 
     // 关键词已按全部类型搜过，选中分页远程类型后立即释放并补齐该类型的更多结果
     watch(action, type => {
@@ -654,6 +687,7 @@ export function useSearch(
         abortController = undefined
         pending.value = false
         generation++
+        searchedKeyword = ''
         keyword.value = ''
         drillAppId.value = ''
         results.splice(0)

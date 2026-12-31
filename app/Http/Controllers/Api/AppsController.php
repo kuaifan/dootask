@@ -52,11 +52,14 @@ class AppsController extends AbstractController
      */
     public function badge__set()
     {
+        $rawAppId = Request::input('appid', '');
+        $rawSecret = Request::input('secret', '');
+        $rawMenuKey = Request::input('menu_key', '');
         return Base::retSuccess('success', Badge::set(
-            trim(Request::input('appid', '')),
-            trim(Request::input('secret', '')),
+            is_scalar($rawAppId) ? trim((string)$rawAppId) : '',
+            is_scalar($rawSecret) ? trim((string)$rawSecret) : '',
             Request::input('userid'),
-            trim(Request::input('menu_key', '')),
+            is_scalar($rawMenuKey) ? trim((string)$rawMenuKey) : '',
             Request::input('count', 0),
             Request::input('dot', false)
         ));
@@ -80,10 +83,12 @@ class AppsController extends AbstractController
     public function badge__clear()
     {
         $user = User::auth();
+        $rawAppId = Request::input('appid', '');
+        $rawMenuKey = Request::input('menu_key', '');
         return Base::retSuccess('success', Badge::clearForUser(
             (int)$user->userid,
-            trim(Request::input('appid', '')),
-            trim(Request::input('menu_key', ''))
+            is_scalar($rawAppId) ? trim((string)$rawAppId) : '',
+            is_scalar($rawMenuKey) ? trim((string)$rawMenuKey) : ''
         ));
     }
 
@@ -149,7 +154,11 @@ class AppsController extends AbstractController
     public function token()
     {
         $user = User::auth();
-        return Base::retSuccess('success', AppToken::issue((int)$user->userid, trim(Request::input('appid', ''))));
+        $rawAppId = Request::input('appid', '');
+        return Base::retSuccess('success', AppToken::issue(
+            (int)$user->userid,
+            is_scalar($rawAppId) ? trim((string)$rawAppId) : ''
+        ));
     }
 
     /**
@@ -174,9 +183,11 @@ class AppsController extends AbstractController
      */
     public function service_token()
     {
+        $rawAppId = Request::input('appid', '');
+        $rawSecret = Request::input('secret', '');
         return Base::retSuccess('success', AppToken::issueService(
-            trim((string)Request::input('appid', '')),
-            trim((string)Request::input('secret', ''))
+            is_scalar($rawAppId) ? trim((string)$rawAppId) : '',
+            is_scalar($rawSecret) ? trim((string)$rawSecret) : ''
         ));
     }
 

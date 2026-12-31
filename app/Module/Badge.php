@@ -18,6 +18,8 @@ use App\Tasks\PushTask;
  */
 class Badge
 {
+    /** 主程序内置应用（无 docker/appstore/config/{appid} 目录，不参与插件角标落库） */
+    private const BUILTIN_APPS = ['appstore'];
     /**
      * 设置角标（应用密钥鉴权场景）：校验密钥/菜单/可见性，绝对设置并实时推送。
      *
@@ -80,8 +82,16 @@ class Badge
         if ($userid <= 0) {
             throw new ApiException('参数错误');
         }
+        $appId = trim($appId);
+        $menuKeyInput = trim($menuKeyInput);
         if ($appId === '') {
             throw new ApiException('参数错误');
+        }
+        if (in_array($appId, self::BUILTIN_APPS, true)) {
+            return [
+                'appid' => $appId,
+                'menu_key' => $menuKeyInput,
+            ];
         }
         $menu = self::resolveAppMenu($appId, $menuKeyInput);
         $menuKey = (string)($menu['key'] ?? '');

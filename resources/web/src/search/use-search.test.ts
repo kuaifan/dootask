@@ -536,6 +536,73 @@ describe('useSearch', () => {
                 unregs.forEach(fn => fn())
             }
         })
+
+        it('冷启动插件源未返回前：先用应用元信息兜底防闪烁，抢输关键词待源就绪后自动补查当前应用且不重复查询', async () => {
+            const providersLoaded = ref(false)
+            const search = useSearch(ref(10), ref(false), undefined, {
+                getCurrentAppId: () => 'wiki',
+                providersLoaded,
+                resolveAppMeta: id => id === 'wiki' ? {name: '团队知识库', icon: 'wiki.svg'} : null,
+            })
+            search.syncContextApp('wiki')
+
+            // 插件源尚未返回时，contextAppMeta 先由 microApp 元信息兜底，占位提示不闪烁
+            expect(search.contextAppMeta.value).toEqual({appId: 'wiki', name: '团队知识库', icon: 'wiki.svg'})
+
+            // 用户在 providers 返回前直接输入关键词并完成首轮核心搜索
+            search.keyword.value = 'SOP'
+            await vi.advanceTimersByTimeAsync(500)
+            await flush()
+            expect(calls.filter(([type]) => type.startsWith('plugin:'))).toHaveLength(0)
+
+            // 700ms 时插件搜索源返回并注册 → 自动补查当前应用 wiki
+            const unreg = registerOnDemand('wiki', '知识库', async (key, take) => {
+                calls.push(['plugin:wiki:default', key, take])
+                return pluginResult('wiki', key, 2)
+            })
+            try {
+                providersLoaded.value = true
+                await flush()
+
+                expect(search.contextAppMeta.value).toEqual({
+                    appId: 'wiki',
+                    name: '知识库',
+                    icon: 'https://host/apps/wiki/logo.svg',
+                })
+                expect(calls.filter(([type]) => type.startsWith('plugin:'))).toEqual([['plugin:wiki:default', 'SOP', 10]])
+                expect(search.groups.value.find(g => g.type === 'plugin:wiki:default')).toMatchObject({
+                    type: 'plugin:wiki:default',
+                    contextApp: true,
+                })
+                expect(search.tagTypes.value).toContain('plugin:wiki:default')
+
+                // 再次同步同名源不触发重复请求
+                unreg()
+                const unreg2 = registerOnDemand('wiki', '知识库', async (key, take) => {
+                    calls.push(['plugin:wiki:default', key, take])
+                    return pluginResult('wiki', key, 2)
+                })
+                try {
+                    await flush()
+                    expect(calls.filter(([type]) => type.startsWith('plugin:'))).toHaveLength(1)
+                } finally {
+                    unreg2()
+                }
+            } finally {
+                unreg()
+            }
+
+            // 加载完毕但目标应用并不支持搜索时，兜底元信息清除
+            const providersLoaded2 = ref(false)
+            const search2 = useSearch(ref(10), ref(false), undefined, {
+                providersLoaded: providersLoaded2,
+                resolveAppMeta: id => id === 'plain' ? {name: '普通应用', icon: ''} : null,
+            })
+            search2.syncContextApp('plain')
+            expect(search2.contextAppMeta.value).toEqual({appId: 'plain', name: '普通应用', icon: ''})
+            providersLoaded2.value = true
+            expect(search2.contextAppMeta.value).toBeNull()
+        })
     })
 })
 

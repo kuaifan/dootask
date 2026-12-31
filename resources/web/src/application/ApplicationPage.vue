@@ -7,7 +7,7 @@
  * - 排序模式：各分区内拖动，保存后仅自己可见（users/appsort）；排序中装 / 卸应用时合并到当前顺序
  * - 群接龙 / 群投票先选群组，打开会话后弹创建窗口；扫一扫只在 App 里有
  */
-import {computed, onActivated, onMounted, reactive, ref, watch} from 'vue'
+import {computed, nextTick, onActivated, onMounted, reactive, ref, useTemplateRef, watch} from 'vue'
 import {ChevronDown, Ellipsis, Move, Search, Star} from 'lucide-vue-next'
 import {get} from '@/api/client'
 import {alertApiError} from '@/api/feedback'
@@ -75,7 +75,9 @@ const appSortStore = useAppSortStore()
 /** 窄屏（≤ 510）改为图标在上、无底色的居中排列 */
 const CARD_CLASS = 'group/card relative flex cursor-pointer items-center gap-3 rounded-lg border border-transparent bg-fill-hover p-3 transition-colors hover:bg-fill max-[510px]:flex-col max-[510px]:gap-2 max-[510px]:bg-transparent max-[510px]:p-0 max-[510px]:hover:bg-transparent'
 const CARD_SORTING_CLASS = 'cursor-move! border-dashed border-primary max-[510px]:p-1'
+const CARD_ACTIVE_CLASS = 'bg-fill ring-2 ring-primary'
 const LABEL_CLASS = 'min-w-0 flex-1 truncate text-sm text-text max-[510px]:w-full max-[510px]:text-center max-[510px]:text-[13px]'
+const pageEl = useTemplateRef<HTMLElement>('pageEl')
 
 const systems = computed(() => systemCards({
     enabled: name => functions.enabled(name),
@@ -236,19 +238,61 @@ const showSectionTitle = computed(() => (
 const searchEmpty = computed(() => searching.value && sections.value.length === 0)
 const hasChanges = computed(() => sorting.value && sortChanged(sortLists, sortInitial, sortFavorites.map(card => card.key)))
 
-function openFirstResult(event?: Event) {
+const searchCards = computed(() => searching.value ? sections.value.flatMap(section => section.cards) : [])
+const activeIndex = ref(0)
+const activeCardKey = computed(() => searching.value ? (searchCards.value[activeIndex.value]?.key ?? '') : '')
+
+watch([keyword, () => searchCards.value.map(card => card.key).join('\0')], () => {
+    activeIndex.value = 0
+})
+
+function moveActive(delta: 1 | -1) {
+    const total = searchCards.value.length
+    if (total === 0) {
+        return
+    }
+    activeIndex.value = (activeIndex.value + delta + total) % total
+    void nextTick(() => {
+        pageEl.value?.querySelector<HTMLElement>('[data-app-active]')?.scrollIntoView({block: 'nearest'})
+    })
+}
+
+function onSearchKeydown(event: KeyboardEvent) {
+    if (event.isComposing) {
+        return
+    }
+    if (event.key === 'Escape') {
+        if (keyword.value) {
+            event.preventDefault()
+            keyword.value = ''
+        }
+        return
+    }
+    if (!searching.value || searchCards.value.length === 0) {
+        return
+    }
+    if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        moveActive(1)
+    } else if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        moveActive(-1)
+    }
+}
+
+function openActiveResult(event?: Event) {
     if (windowState.portrait) {
         hideKeyboard()
     }
     if (!searching.value) {
         return
     }
-    const first = sections.value.flatMap(section => section.cards)[0]
-    if (!first) {
+    const target = searchCards.value[activeIndex.value] ?? searchCards.value[0]
+    if (!target) {
         return
     }
     const ke = event instanceof KeyboardEvent ? event : null
-    openCard(first, false, !!(ke?.metaKey || ke?.ctrlKey))
+    openCard(target, false, !!(ke?.metaKey || ke?.ctrlKey))
 }
 
 function fillSortLists(source: Record<CardGroup, AppCard[]>) {
@@ -500,6 +544,7 @@ async function confirmScanLogin() {
 
 <template>
     <div
+        ref="pageEl"
         class="relative flex h-full w-full flex-col overflow-y-auto"
         :class="windowState.portrait ? 'bg-mobile-page [--mobile-header-bg:var(--color-mobile-page)]' : 'bg-canvas'"
     >
@@ -513,7 +558,7 @@ async function confirmScanLogin() {
                     </button>
                 </DooDropdown>
             </template>
-            <form v-if="!sorting" class="px-4 pt-3" action="javascript:void(0)" @submit.prevent="openFirstResult">
+            <form v-if="!sorting" class="px-4 pt-3" action="javascript:void(0)" @submit.prevent="openActiveResult">
                 <div class="flex h-9 items-center overflow-hidden rounded-[10px] bg-fill px-1.5">
                     <div class="-mr-1.5 flex size-8 shrink-0 items-center justify-center text-[16px] text-text-3">
                         <DooIcon :icon="Search" />
@@ -527,7 +572,7 @@ async function confirmScanLogin() {
                         :placeholder="$L('搜索应用')"
                         @focus="setKeyboardAvoid(false)"
                         @blur="setKeyboardAvoid(true)"
-                        @keydown.esc="keyword = ''"
+                        @keydown="onSearchKeydown"
                     />
                 </div>
             </form>
@@ -541,8 +586,8 @@ async function confirmScanLogin() {
                 class="titlebar-no-drag w-40! [--input-padding:14px] [--input-radius:16px]"
                 :placeholder="$L('搜索应用')"
                 clearable
-                @enter="openFirstResult"
-                @keydown.esc="keyword = ''"
+                @enter="openActiveResult"
+                @keydown="onSearchKeydown"
             >
                 <template #suffix><DooIcon :icon="Search" /></template>
             </DooInput>
@@ -638,14 +683,18 @@ async function confirmScanLogin() {
                             placement="bottom-start"
                             @command="onExport"
                         >
-                            <div :class="[CARD_CLASS, sorting && CARD_SORTING_CLASS]">
+                            <div
+                                :class="[CARD_CLASS, sorting && CARD_SORTING_CLASS, activeCardKey === card.key && CARD_ACTIVE_CLASS]"
+                                :data-app-active="activeCardKey === card.key || undefined"
+                            >
                                 <img class="size-10 shrink-0" :src="systemCardIcon(card.system.icon)" alt="">
                                 <p :class="LABEL_CLASS">{{ card.system.label }}</p>
                             </div>
                         </DooDropdown>
                         <div
                             v-else
-                            :class="[CARD_CLASS, sorting && CARD_SORTING_CLASS]"
+                            :class="[CARD_CLASS, sorting && CARD_SORTING_CLASS, activeCardKey === card.key && CARD_ACTIVE_CLASS]"
+                            :data-app-active="activeCardKey === card.key || undefined"
                             @click="openCard(card, false, $event.metaKey || $event.ctrlKey, section.allowFavorite)"
                         >
                             <div class="relative size-10 shrink-0">

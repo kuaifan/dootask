@@ -58,7 +58,7 @@ const DRAFT_DELAY = 600
 export const WITHDRAW_EXPIRE = 5 * 60 * 1000
 
 /** 去掉首尾的空段落 */
-function trimEmptyLines(content: string): string {
+export function trimEmptyLines(content: string): string {
     return content
         .replace(/^(<p>\s*<\/p>)+|(<p>\s*<\/p>)+$/gi, '')
         .replace(/^(<p><br\/*><\/p>)+|(<p><br\/*><\/p>)+$/gi, '')

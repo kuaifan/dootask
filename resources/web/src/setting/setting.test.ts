@@ -1,7 +1,14 @@
 import {describe, expect, it, vi} from 'vitest'
+import {flushPromises, mount} from '@vue/test-utils'
+import {get} from '@/api/client'
 import {deviceIcon, deviceName, deviceOs} from './device'
+import DevicePage from './DevicePage.vue'
 import {desktopMenu, isSettingAction, mobileMenuGroups, settingTitle, type SettingMenuContext} from './menu'
 
+vi.mock('@/api/client', async original => ({
+    ...await original<typeof import('@/api/client')>(),
+    get: vi.fn(),
+}))
 vi.mock('@/i18n', () => ({$L: (text: string, ...args: unknown[]) => args.reduce<string>((s, arg) => s.replace('(*)', String(arg)), text)}))
 
 const ctx: SettingMenuContext = {isAdmin: false, keyboard: false, appWindow: false, official: false, clientNewVersion: ''}
@@ -72,5 +79,37 @@ describe('登录设备', () => {
         expect(deviceOs({app_os: 'iOS 18', os: 'x'})).toBe('iOS 18')
         expect(deviceOs({os: 'Windows'})).toBe('Windows')
         expect(deviceOs({})).toBe('')
+    })
+
+    it('DevicePage 桌面端系统信息使用英文半角括号且不含中文全角括号', async () => {
+        vi.mocked(get).mockResolvedValueOnce({
+            msg: 'ok',
+            data: {
+                list: [{
+                    id: 1,
+                    is_current: true,
+                    created_at: '2026-12-30 10:00:00',
+                    updated_at: '2026-12-30 10:05:00',
+                    expired_at: '2027-01-30 10:00:00',
+                    detail: {app_type: 'web', browser: 'Chrome', os: 'macOS'},
+                }],
+            },
+        })
+
+        const wrapper = mount(DevicePage, {
+            global: {
+                stubs: {
+                    DooSpin: true,
+                    DooButton: true,
+                    DooPopover: {template: '<div><slot /></div>'},
+                },
+            },
+        })
+        await flushPromises()
+
+        expect(wrapper.text()).toContain('(macOS)')
+        expect(wrapper.text()).not.toContain('（')
+        expect(wrapper.text()).not.toContain('）')
+        wrapper.unmount()
     })
 })

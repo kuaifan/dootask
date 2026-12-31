@@ -77,7 +77,7 @@ class AppToken
     {
         $appId = trim($appId);
         $secret = trim($secret);
-        if ($appId === '') {
+        if ($appId === '' || !Apps::isValidAppId($appId)) {
             throw new ApiException('参数错误');
         }
         if ($secret === '') {
@@ -120,6 +120,10 @@ class AppToken
      */
     public static function create(int $userid, string $appId, string $userToken, string $scope = 'app'): array
     {
+        $appId = trim($appId);
+        if (!Apps::isValidAppId($appId)) {
+            throw new ApiException('应用不存在', [], 0, false);
+        }
         $mark = self::installMark($appId);
         if ($mark === null) {
             Apps::isInstalledThrow($appId);

@@ -63,12 +63,37 @@ export function normalizeCopiedText(text: string, markdown: boolean): string {
     return (markdown ? normalized.replace(/\n{3,}/g, '\n\n') : normalized.replace(/\n\n/g, '\n')).trim()
 }
 
+/** 提取气泡里的可读文字：含 Markdown 代码块头部操作栏时克隆并移除，避免带出语言名与「复制」按钮文字 */
+function extractRenderedText(content: HTMLElement): string {
+    if (!content.querySelector('.code-block-header')) {
+        return content.innerText ?? content.textContent ?? ''
+    }
+    const clone = content.cloneNode(true) as HTMLElement
+    clone.querySelectorAll('.code-block-header').forEach(node => node.remove())
+    const host = content.parentElement ?? document.body
+    if (!host) {
+        return clone.innerText ?? clone.textContent ?? ''
+    }
+    clone.setAttribute('aria-hidden', 'true')
+    clone.style.position = 'fixed'
+    clone.style.left = '-99999px'
+    clone.style.top = '0'
+    clone.style.opacity = '0'
+    clone.style.pointerEvents = 'none'
+    host.appendChild(clone)
+    try {
+        return clone.innerText ?? clone.textContent ?? ''
+    } finally {
+        clone.remove()
+    }
+}
+
 /** 气泡里显示的文字；没有内容元素时为 null */
 export function renderedText(content: HTMLElement | null, message: DialogMessage): string | null {
     if (!content) {
         return null
     }
-    return normalizeCopiedText(content.innerText, isMarkdown(message))
+    return normalizeCopiedText(extractRenderedText(content), isMarkdown(message))
 }
 
 /** 撤回：先记下撤回的原文（重新编辑用），原消息移除时占位原地顶上 */

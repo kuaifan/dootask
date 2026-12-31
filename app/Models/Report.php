@@ -182,18 +182,18 @@ class Report extends AbstractModel
     public static function generateSign($type, $offset, ?Carbon $time = null, ?User $user = null): string
     {
         $user = $user ?: User::auth();
-        $now_dt = $time === null ? Carbon::now() : $time;
+        $now_dt = $time === null ? Carbon::now() : $time->copy();
         $time_s = match ($type) {
             Report::WEEKLY => function() use ($now_dt, $offset) {
                 // 如果设置了周期偏移量
                 empty( $offset ) || $now_dt->subWeeks( abs( $offset ) );
                 $now_dt->startOfWeek(); // 设置为当周第一天
-                return now()->year . $now_dt->weekOfYear;
+                return $now_dt->year . $now_dt->weekOfYear;
             },
             Report::DAILY => function() use ($now_dt, $offset) {
                 // 如果设置了周期偏移量
                 empty( $offset ) || $now_dt->subDays( abs( $offset ) );
-                return now()->format("Ymd");
+                return $now_dt->format("Ymd");
             },
             default => "",
         };
