@@ -33,6 +33,7 @@ use App\Tasks\PushTask;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
 use ReflectionMethod;
 use ReflectionProperty;
@@ -1208,7 +1209,42 @@ class TaskVisibilitySecurityTest extends TestCase
             $this->assertSame(1, $resV1['ret']);
             $this->assertSame(1, intval($resV1['data']['is_visible']));
         } finally {
+            // task__add 首次初始化 task-alert@bot.system 时会触发 Doo::userCreate() 内部 DB::commit()，
+            // 绕过外层 DatabaseTransactions 回滚；先结束残余事务进入 autocommit，再还原设置并显式删除已落盘的测试数据，
+            // 避免测试用户泄漏撑爆后续用例（如 AdminCreateUserTest）的 License 账号数上限。
+            while (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
             Base::setting('system', is_array($origSystemSetting) ? $origSystemSetting : []);
+            $createdUserIds = [
+                $projectOwner->userid,
+                $projectDeputy->userid,
+                $creator->userid,
+                $assignee->userid,
+                $designated->userid,
+            ];
+            $taskIds = DB::table('project_tasks')->where('project_id', $project->id)->pluck('id')->all();
+            if (!empty($taskIds)) {
+                DB::table('project_task_users')->whereIn('task_id', $taskIds)->delete();
+                DB::table('project_task_visibility_users')->whereIn('task_id', $taskIds)->delete();
+                DB::table('project_task_contents')->whereIn('task_id', $taskIds)->delete();
+                DB::table('project_task_handoffs')->whereIn('task_id', $taskIds)->delete();
+                DB::table('project_logs')->whereIn('task_id', $taskIds)->delete();
+                DB::table('project_tasks')->whereIn('id', $taskIds)->delete();
+            }
+            $dialogIds = DB::table('web_socket_dialog_users')->whereIn('userid', $createdUserIds)->pluck('dialog_id')->unique()->all();
+            if (!empty($dialogIds)) {
+                DB::table('web_socket_dialog_msg_reads')->whereIn('dialog_id', $dialogIds)->delete();
+                DB::table('web_socket_dialog_msgs')->whereIn('dialog_id', $dialogIds)->delete();
+                DB::table('web_socket_dialog_users')->whereIn('dialog_id', $dialogIds)->delete();
+                DB::table('web_socket_dialogs')->whereIn('id', $dialogIds)->delete();
+            }
+            DB::table('project_logs')->where('project_id', $project->id)->delete();
+            DB::table('project_columns')->where('project_id', $project->id)->delete();
+            DB::table('project_users')->where('project_id', $project->id)->delete();
+            DB::table('projects')->where('id', $project->id)->delete();
+            DB::table('users')->whereIn('userid', $createdUserIds)->delete();
+            DB::beginTransaction();
         }
     }
 

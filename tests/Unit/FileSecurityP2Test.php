@@ -436,153 +436,178 @@ class FileSecurityP2Test extends TestCase
 
     public function test_guest_access_disabled_blocks_anonymous_content_and_office_token_while_allowing_guest_enabled_and_authenticated_access(): void
     {
-        $encrypt = Base::generatePassword(6);
-        $owner = User::createInstance([
-            'email' => uniqid('guest_owner_', true) . '@test.local',
-            'encrypt' => $encrypt,
-            'password' => Doo::md5s('TestPass123!', $encrypt),
-            'nickname' => 'guest_owner',
-            'identity' => ['normal'],
-            'bot' => 0,
-        ]);
-        $owner->save();
+        // CI 干净环境未安装 OnlyOffice 插件：临时补齐最小 config.yml 以便完整覆盖 word 类型的 content 下载与 JWT 签发链路
+        $officeCfgDir = base_path('docker/appstore/config/office');
+        $officeCfgFile = $officeCfgDir . '/config.yml';
+        $createdOfficeCfgFile = false;
+        $createdOfficeCfgDir = false;
+        if (!is_file($officeCfgFile)) {
+            if (!is_dir($officeCfgDir)) {
+                mkdir($officeCfgDir, 0775, true);
+                $createdOfficeCfgDir = true;
+            }
+            file_put_contents($officeCfgFile, "status: installed\ninstall_version: \"10.0.1\"\n");
+            $createdOfficeCfgFile = true;
+            RequestContext::clean();
+        }
 
-        $ownerToken = User::generateToken($owner, true);
-        $this->cacheKeysToClean[] = UserDevice::ck(md5($ownerToken));
-        $owner->refresh();
+        try {
+            $encrypt = Base::generatePassword(6);
+            $owner = User::createInstance([
+                'email' => uniqid('guest_owner_', true) . '@test.local',
+                'encrypt' => $encrypt,
+                'password' => Doo::md5s('TestPass123!', $encrypt),
+                'nickname' => 'guest_owner',
+                'identity' => ['normal'],
+                'bot' => 0,
+            ]);
+            $owner->save();
 
-        // 准备真实落盘的私有文档与 Office 文件（均关闭 guest_access=0）
-        $docRelative = $this->uploadRelativeDir . '/private_doc.md';
-        file_put_contents(public_path($docRelative), '# Private Document');
+            $ownerToken = User::generateToken($owner, true);
+            $this->cacheKeysToClean[] = UserDevice::ck(md5($ownerToken));
+            $owner->refresh();
 
-        $docFile = $this->makeSharedFile($owner, 0, 'document', 'md');
-        FileContent::createInstance([
-            'fid' => $docFile->id,
-            'content' => ['type' => 'md', 'url' => $docRelative],
-            'text' => 'Private Document',
-            'size' => filesize(public_path($docRelative)),
-            'userid' => $owner->userid,
-        ])->save();
-        $docLink = FileLink::generateLink($docFile->id, $owner->userid);
-        $docCode = $docLink['code'];
+            // 准备真实落盘的私有文档与 Office 文件（均关闭 guest_access=0）
+            $docRelative = $this->uploadRelativeDir . '/private_doc.md';
+            file_put_contents(public_path($docRelative), '# Private Document');
 
-        $officeRelative = $this->uploadRelativeDir . '/private_office.docx';
-        file_put_contents(public_path($officeRelative), 'PK-dummy-docx-stream');
+            $docFile = $this->makeSharedFile($owner, 0, 'document', 'md');
+            FileContent::createInstance([
+                'fid' => $docFile->id,
+                'content' => ['type' => 'md', 'url' => $docRelative],
+                'text' => 'Private Document',
+                'size' => filesize(public_path($docRelative)),
+                'userid' => $owner->userid,
+            ])->save();
+            $docLink = FileLink::generateLink($docFile->id, $owner->userid);
+            $docCode = $docLink['code'];
 
-        $officeFile = $this->makeSharedFile($owner, 0, 'word', 'docx');
-        FileContent::createInstance([
-            'fid' => $officeFile->id,
-            'content' => ['url' => $officeRelative],
-            'text' => '',
-            'size' => filesize(public_path($officeRelative)),
-            'userid' => $owner->userid,
-        ])->save();
-        $officeLink = FileLink::generateLink($officeFile->id, $owner->userid);
-        $officeCode = $officeLink['code'];
+            $officeRelative = $this->uploadRelativeDir . '/private_office.docx';
+            file_put_contents(public_path($officeRelative), 'PK-dummy-docx-stream');
 
-        // 1. guest_access=0 时，匿名游客直调 content（浏览/下载/only_update_at）全部被拒（ret=-1）
-        $this->get('/api/file/content?id=' . urlencode($docCode))
-            ->assertOk()
-            ->assertJsonPath('ret', -1);
+            $officeFile = $this->makeSharedFile($owner, 0, 'word', 'docx');
+            FileContent::createInstance([
+                'fid' => $officeFile->id,
+                'content' => ['url' => $officeRelative],
+                'text' => '',
+                'size' => filesize(public_path($officeRelative)),
+                'userid' => $owner->userid,
+            ])->save();
+            $officeLink = FileLink::generateLink($officeFile->id, $owner->userid);
+            $officeCode = $officeLink['code'];
 
-        $this->get('/api/file/content?id=' . urlencode($docCode) . '&down=yes')
-            ->assertOk()
-            ->assertJsonPath('ret', -1);
+            // 1. guest_access=0 时，匿名游客直调 content（浏览/下载/only_update_at）全部被拒（ret=-1）
+            $this->get('/api/file/content?id=' . urlencode($docCode))
+                ->assertOk()
+                ->assertJsonPath('ret', -1);
 
-        $this->get('/api/file/content?id=' . urlencode($officeCode) . '&only_update_at=yes')
-            ->assertOk()
-            ->assertJsonPath('ret', -1);
+            $this->get('/api/file/content?id=' . urlencode($docCode) . '&down=yes')
+                ->assertOk()
+                ->assertJsonPath('ret', -1);
 
-        // 2. guest_access=0 时，匿名游客直调 office/token 企图获取只读 JWT 被拒（ret=-1）
-        $guestPrivateOfficeConfig = [
-            'document' => [
-                'fileType' => 'docx',
-                'title' => 'private.docx',
-                'key' => 'docx-' . $officeFile->id . '-1700000000',
-                'url' => 'http://nginx/api/file/content/?id=' . $officeCode . '&token=',
-            ],
-            'editorConfig' => [
-                'mode' => 'view',
-                'lang' => 'zh',
-                'callbackUrl' => null,
-            ],
-        ];
-        $this->postJson('/api/file/office/token', ['config' => $guestPrivateOfficeConfig])
-            ->assertOk()
-            ->assertJsonPath('ret', -1);
+            $this->get('/api/file/content?id=' . urlencode($officeCode) . '&only_update_at=yes')
+                ->assertOk()
+                ->assertJsonPath('ret', -1);
 
-        // 3. 登录且有权限的用户编辑/下载私有文件（guest_access=0）完全不受影响：
-        // 3a. 签发编辑态 Office JWT（含 callbackUrl）
-        $ownerEditConfig = [
-            'document' => [
-                'fileType' => 'docx',
-                'title' => 'private.docx',
-                'key' => 'docx-' . $officeFile->id . '-1700000001',
-                'url' => 'http://nginx/api/file/content/?id=' . $officeFile->id . '&token=' . rawurlencode($ownerToken),
-            ],
-            'editorConfig' => [
-                'mode' => 'edit',
-                'lang' => 'zh',
-                'callbackUrl' => 'http://nginx/api/file/content/office?id=' . $officeFile->id . '&dootask-token=' . rawurlencode($ownerToken),
-            ],
-        ];
-        $editTokenRes = $this->withHeaders(['token' => $ownerToken])
-            ->postJson('/api/file/office/token', ['config' => $ownerEditConfig])
-            ->assertOk()
-            ->assertJsonPath('ret', 1);
-        $this->assertNotEmpty($editTokenRes->json('data.token'));
+            // 2. guest_access=0 时，匿名游客直调 office/token 企图获取只读 JWT 被拒（ret=-1）
+            $guestPrivateOfficeConfig = [
+                'document' => [
+                    'fileType' => 'docx',
+                    'title' => 'private.docx',
+                    'key' => 'docx-' . $officeFile->id . '-1700000000',
+                    'url' => 'http://nginx/api/file/content/?id=' . $officeCode . '&token=',
+                ],
+                'editorConfig' => [
+                    'mode' => 'view',
+                    'lang' => 'zh',
+                    'callbackUrl' => null,
+                ],
+            ];
+            $this->postJson('/api/file/office/token', ['config' => $guestPrivateOfficeConfig])
+                ->assertOk()
+                ->assertJsonPath('ret', -1);
 
-        // 3b. 模拟 OnlyOffice DocumentServer 携带 query token 回拉私有文件流（按数字 ID）
-        $officePull = $this->get('/api/file/content/?id=' . $officeFile->id . '&token=' . rawurlencode($ownerToken));
-        $officePull->assertOk();
-        $this->assertInstanceOf(BinaryFileResponse::class, $officePull->baseResponse);
+            // 3. 登录且有权限的用户编辑/下载私有文件（guest_access=0）完全不受影响：
+            // 3a. 签发编辑态 Office JWT（含 callbackUrl）
+            $ownerEditConfig = [
+                'document' => [
+                    'fileType' => 'docx',
+                    'title' => 'private.docx',
+                    'key' => 'docx-' . $officeFile->id . '-1700000001',
+                    'url' => 'http://nginx/api/file/content/?id=' . $officeFile->id . '&token=' . rawurlencode($ownerToken),
+                ],
+                'editorConfig' => [
+                    'mode' => 'edit',
+                    'lang' => 'zh',
+                    'callbackUrl' => 'http://nginx/api/file/content/office?id=' . $officeFile->id . '&dootask-token=' . rawurlencode($ownerToken),
+                ],
+            ];
+            $editTokenRes = $this->withHeaders(['token' => $ownerToken])
+                ->postJson('/api/file/office/token', ['config' => $ownerEditConfig])
+                ->assertOk()
+                ->assertJsonPath('ret', 1);
+            $this->assertNotEmpty($editTokenRes->json('data.token'));
 
-        // 3c. 已登录用户通过分享码访问私有文件 content 与签发 Office JWT 同样不受影响
-        $this->withHeaders(['token' => $ownerToken])
-            ->get('/api/file/content?id=' . urlencode($docCode))
-            ->assertOk()
-            ->assertJsonPath('ret', 1);
+            // 3b. 模拟 OnlyOffice DocumentServer 携带 query token 回拉私有文件流（按数字 ID）
+            $officePull = $this->get('/api/file/content/?id=' . $officeFile->id . '&token=' . rawurlencode($ownerToken));
+            $officePull->assertOk();
+            $this->assertInstanceOf(BinaryFileResponse::class, $officePull->baseResponse);
 
-        $codeDownload = $this->get('/api/file/content?id=' . urlencode($docCode) . '&down=yes&token=' . rawurlencode($ownerToken));
-        $codeDownload->assertOk();
-        $this->assertInstanceOf(BinaryFileResponse::class, $codeDownload->baseResponse);
+            // 3c. 已登录用户通过分享码访问私有文件 content 与签发 Office JWT 同样不受影响
+            $this->withHeaders(['token' => $ownerToken])
+                ->get('/api/file/content?id=' . urlencode($docCode))
+                ->assertOk()
+                ->assertJsonPath('ret', 1);
 
-        $memberShareOfficeConfig = [
-            'document' => [
-                'fileType' => 'docx',
-                'title' => 'private.docx',
-                'key' => 'docx-' . $officeFile->id . '-1700000002',
-                'url' => 'http://nginx/api/file/content/?id=' . $officeCode . '&token=' . rawurlencode($ownerToken),
-            ],
-            'editorConfig' => [
-                'mode' => 'view',
-                'lang' => 'zh',
-                'callbackUrl' => null,
-            ],
-        ];
-        $this->withHeaders(['token' => $ownerToken])
-            ->postJson('/api/file/office/token', ['config' => $memberShareOfficeConfig])
-            ->assertOk()
-            ->assertJsonPath('ret', 1);
+            $codeDownload = $this->get('/api/file/content?id=' . urlencode($docCode) . '&down=yes&token=' . rawurlencode($ownerToken));
+            $codeDownload->assertOk();
+            $this->assertInstanceOf(BinaryFileResponse::class, $codeDownload->baseResponse);
 
-        // 4. 开启 guest_access=1 后，匿名游客通过分享码预览/下载/获取只读 Office JWT 均正常放行
-        $docFile->guest_access = 1;
-        $docFile->save();
-        $officeFile->guest_access = 1;
-        $officeFile->save();
+            $memberShareOfficeConfig = [
+                'document' => [
+                    'fileType' => 'docx',
+                    'title' => 'private.docx',
+                    'key' => 'docx-' . $officeFile->id . '-1700000002',
+                    'url' => 'http://nginx/api/file/content/?id=' . $officeCode . '&token=' . rawurlencode($ownerToken),
+                ],
+                'editorConfig' => [
+                    'mode' => 'view',
+                    'lang' => 'zh',
+                    'callbackUrl' => null,
+                ],
+            ];
+            $this->withHeaders(['token' => $ownerToken])
+                ->postJson('/api/file/office/token', ['config' => $memberShareOfficeConfig])
+                ->assertOk()
+                ->assertJsonPath('ret', 1);
 
-        $this->get('/api/file/content?id=' . urlencode($docCode))
-            ->assertOk()
-            ->assertJsonPath('ret', 1);
+            // 4. 开启 guest_access=1 后，匿名游客通过分享码预览/下载/获取只读 Office JWT 均正常放行
+            $docFile->guest_access = 1;
+            $docFile->save();
+            $officeFile->guest_access = 1;
+            $officeFile->save();
 
-        $guestDownload = $this->get('/api/file/content?id=' . urlencode($docCode) . '&down=yes');
-        $guestDownload->assertOk();
-        $this->assertInstanceOf(BinaryFileResponse::class, $guestDownload->baseResponse);
+            $this->get('/api/file/content?id=' . urlencode($docCode))
+                ->assertOk()
+                ->assertJsonPath('ret', 1);
 
-        $guestOfficeRes = $this->postJson('/api/file/office/token', ['config' => $guestPrivateOfficeConfig])
-            ->assertOk()
-            ->assertJsonPath('ret', 1);
-        $this->assertNotEmpty($guestOfficeRes->json('data.token'));
+            $guestDownload = $this->get('/api/file/content?id=' . urlencode($docCode) . '&down=yes');
+            $guestDownload->assertOk();
+            $this->assertInstanceOf(BinaryFileResponse::class, $guestDownload->baseResponse);
+
+            $guestOfficeRes = $this->postJson('/api/file/office/token', ['config' => $guestPrivateOfficeConfig])
+                ->assertOk()
+                ->assertJsonPath('ret', 1);
+            $this->assertNotEmpty($guestOfficeRes->json('data.token'));
+        } finally {
+            RequestContext::clean();
+            if ($createdOfficeCfgFile && is_file($officeCfgFile)) {
+                @unlink($officeCfgFile);
+            }
+            if ($createdOfficeCfgDir && is_dir($officeCfgDir)) {
+                @rmdir($officeCfgDir);
+            }
+        }
     }
 
     public function test_attachment_adapter_rejects_url_encoded_null_byte_without_value_error(): void

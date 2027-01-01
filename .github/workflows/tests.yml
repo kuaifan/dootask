@@ -83,5 +83,5 @@ jobs:
               sed -i "s/^REDIS_HOST=.*/REDIS_HOST=127.0.0.1/" .env &&
               php artisan key:generate &&
               php artisan migrate --seed --force &&
-              php vendor/bin/phpunit
+              php -d memory_limit=512M vendor/bin/phpunit
             '
