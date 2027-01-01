@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.14.0]
+
+### Features
+
+- Global Search now finds apps by name or Pinyin and searches installed apps' content on demand.
+- Added quick search, cross-device favorite pinning, and category filters to the App Center.
+- Upgraded bundled App Store to 0.13.0 with batch upgrade/uninstall, light/dark multi-image previews, and automatic cache refresh after updates.
+- Updated bundled official apps (AI Center 0.8.3, Approve 0.4.1, Meeting Room 0.2.0, OKR 0.7.3, Search 29.9.3, etc.).
+
+### Security
+
+- Upgraded login token encryption and session checks, immediately revoking signed-out or deactivated devices and preventing QR login code reuse.
+- Tightened access controls for private tasks, work reports, forwarded messages, and file share links.
+- Fixed image cropping/compression security risks, hardened chat content sanitization, and blocked direct web access to sensitive config files.
+- Blocked private network access for chat image fetching and bot webhooks (with an admin allowlist option), and enabled strict HTTPS by default.
+
+### Performance
+
+- Moved offboarding handoffs, LDAP sync, and plugin callbacks to background processing.
+
+### Bug Fixes
+
+- Fixed small emoji messages, lost floating drafts, group avatar direct chats, and message copying.
+- Fixed reconnection loops, leftover desktop child windows, and duplicate mobile prompts on sign-out.
+- Fixed midnight refresh flicker and layout shifts on the dashboard's "AI Today's Status" card.
+- Fixed focus conflicts when modals or image previews cover embedded apps, and accidental back navigation after long browsing histories.
+- Fixed math formula rendering, online previews for dot-prefixed files, and copying internal links for read-only files.
+
 ## [1.13.0]
 
 ### Features

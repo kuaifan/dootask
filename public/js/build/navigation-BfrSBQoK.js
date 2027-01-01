@@ -1,0 +1,1 @@
+import{_ as e,f as t}from"./navigation-DZd7RN1y.js";function n(n,r){e()||(!t()&&window.history.state?.back?n.back():n.replace(r))}export{n as t};

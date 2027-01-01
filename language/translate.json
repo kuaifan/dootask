@@ -54874,5 +54874,29 @@
         "fr": "Données & Rapports",
         "id": "Data & Laporan",
         "ru": "Данные и отчёты"
+    },
+    {
+        "key": "无权修改该工作汇报",
+        "zh": "",
+        "zh-CHT": "無權修改該工作彙報",
+        "en": "No permission to edit this work report",
+        "ko": "해당 업무 보고서를 수정할 권한이 없습니다",
+        "ja": "この業務報告を編集する権限がありません",
+        "de": "Keine Berechtigung zum Bearbeiten dieses Arbeitsberichts",
+        "fr": "Pas d'autorisation pour modifier ce rapport de travail",
+        "id": "Tidak memiliki izin untuk mengubah laporan kerja ini",
+        "ru": "Нет прав на редактирование этого рабочего отчета"
+    },
+    {
+        "key": "目标地址属于内网网段，如需放行请联系管理员配置 BOT_WEBHOOK_ALLOW_HOSTS",
+        "zh": "",
+        "zh-CHT": "目標地址屬於內網網段，如需放行請聯繫管理員配置 BOT_WEBHOOK_ALLOW_HOSTS",
+        "en": "The target address belongs to a private network range. To allow it, please contact the administrator to configure BOT_WEBHOOK_ALLOW_HOSTS",
+        "ko": "대상 주소가 내부 네트워크 대역에 속합니다. 허용하려면 관리자에게 문의하여 BOT_WEBHOOK_ALLOW_HOSTS를 설정하세요",
+        "ja": "対象アドレスは内部ネットワーク帯域に属しています。許可が必要な場合は、管理者に連絡して BOT_WEBHOOK_ALLOW_HOSTS を設定してください",
+        "de": "Die Zieladresse gehört zu einem internen Netzwerkbereich. Wenden Sie sich zur Freigabe an den Administrator, um BOT_WEBHOOK_ALLOW_HOSTS zu konfigurieren",
+        "fr": "L'adresse cible appartient à une plage réseau interne. Pour l'autoriser, veuillez contacter l'administrateur afin de configurer BOT_WEBHOOK_ALLOW_HOSTS",
+        "id": "Alamat tujuan termasuk dalam rentang jaringan internal. Untuk mengizinkannya, hubungi administrator untuk mengonfigurasi BOT_WEBHOOK_ALLOW_HOSTS",
+        "ru": "Целевой адрес относится к внутренней сети. Чтобы разрешить доступ, обратитесь к администратору для настройки BOT_WEBHOOK_ALLOW_HOSTS"
     }
 ]
