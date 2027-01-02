@@ -4,7 +4,7 @@
  *   图表、思维导图为各自的结构；Office 文件不走这里（编辑器自己按地址下载）
  * - 保存提交整段内容的 JSON
  */
-import {get, post} from '@/api/client'
+import {ApiError, get, post} from '@/api/client'
 import {apiUrl} from '@/platform/url'
 import type {FileItem} from '../store'
 
@@ -35,15 +35,19 @@ export function previewOnly(file: Pick<FileItem, 'type' | 'permission'>, portrai
     return file.permission === 0 || (portrait && file.type !== 'document')
 }
 
-/** id 为文件 id 或分享码；historyId 看历史版本 */
-export async function fetchContent(id: number | string, historyId = 0): Promise<FileContentData> {
-    const {data} = await get<{content: FileContentData}>('file/content', historyId > 0 ? {id, history_id: historyId} : {id})
-    return data.content ?? {}
+/** 版本号与内容一起读取。旧缓存缺少版本号时按 0 处理，只允许写入尚无历史的文件。 */
+export async function fetchContent(id: number | string, historyId = 0) {
+    const {data} = await get<{content: FileContentData, version_id?: number}>('file/content', historyId > 0 ? {id, history_id: historyId} : {id})
+    return {content: data.content ?? {}, versionId: data.version_id ?? 0}
 }
 
-export async function saveContent(id: number, content: string): Promise<{size: number, msg: string}> {
-    const {data, msg} = await post<{size: number}>('file/content/save', {id, content})
-    return {size: data.size, msg}
+export async function saveContent(id: number, content: string, baseVersionId: number) {
+    const {data, msg} = await post<{id: number, size: number}>('file/content/save', {id, content, base_version_id: baseVersionId})
+    return {size: data.size, versionId: data.id, msg}
+}
+
+export function isVersionConflict(error: unknown): error is ApiError {
+    return error instanceof ApiError && error.data?.code === 'version_conflict'
 }
 
 export interface AiFilePatchResult {

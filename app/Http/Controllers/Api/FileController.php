@@ -14,6 +14,7 @@ use App\Models\FileUser;
 use App\Models\User;
 use App\Models\UserRecentItem;
 use App\Services\CollaborationFileService;
+use App\Services\FileSystem\FileVersionService;
 use App\Module\AiFile\Adapters\AttachmentAdapter;
 use App\Module\AiFile\AiFileException;
 use App\Module\Base;
@@ -657,6 +658,7 @@ class FileController extends AbstractController
      * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
      * @apiSuccess {String} msg     返回信息（错误描述）
      * @apiSuccess {Object} data    返回数据
+     * @apiSuccess {Number} data.version_id 本次读取的历史记录ID，空白文件为0
      */
     public function content()
     {
@@ -717,7 +719,7 @@ class FileController extends AbstractController
         if ($down === 'preview') {
             return Redirect::to(FileContent::formatPreview($file, $content?->content));
         }
-        return FileContent::formatContent($file, $content?->content, $down == 'yes');
+        return FileContent::formatContent($file, $content?->content, $down == 'yes', $content?->id ?? 0);
     }
 
     /**
@@ -729,90 +731,35 @@ class FileController extends AbstractController
      * @apiName content__save
      *
      * @apiParam {Number} id                文件ID
+     * @apiParam {Number} [base_version_id] 读取时的版本号，空白文件为0，版本不匹配返回 version_conflict
      * @apiParam {Object} [D]               Request Payload 提交
      * - content: 内容
      *
      * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
      * @apiSuccess {String} msg     返回信息（错误描述）
      * @apiSuccess {Object} data    返回数据
+     * @apiSuccess {Number} data.id 保存后的版本号
      */
     public function content__save()
     {
         $user = User::auth();
-        //
-        $id = intval(Request::input('id'));
-        $content = Request::input('content');
-        //
-        $file = File::permissionFind($id, $user, 1);
-        //
-        $text = '';
-        if ($file->type == 'document') {
-            $data = Base::json2array($content);
-            $isRep = false;
-            preg_match_all("/<img\s+src=\"data:image\/(png|jpg|jpeg|webp);base64,(.*?)\"/s", $data['content'], $matchs);
-            foreach ($matchs[2] as $key => $text) {
-                $tmpPath = "uploads/file/document/" . date("Ym") . "/" . $id . "/attached/";
-                Base::makeDir(public_path($tmpPath));
-                $tmpPath .= md5($text) . "." . $matchs[1][$key];
-                if (Base::saveContentImage(public_path($tmpPath), base64_decode($text))) {
-                    $paramet = getimagesize(public_path($tmpPath));
-                    $data['content'] = str_replace($matchs[0][$key], '<img src="' . Base::fillUrl($tmpPath) . '" original-width="' . $paramet[0] . '" original-height="' . $paramet[1] . '"', $data['content']);
-                    $isRep = true;
-                }
-            }
-            $text = strip_tags($data['content']);
-            if ($isRep) {
-                $content = Base::array2json($data);
-            }
-        }
-        //
-        switch ($file->type) {
-            case 'document':
-                $contentArray = Base::json2array($content);
-                $contentString = $contentArray['content'];
-                $file->ext = $contentArray['type'] == 'md' ? 'md' : 'text';
-                break;
-            case 'drawio':
-                $contentArray = Base::json2array($content);
-                $contentString = $contentArray['xml'];
-                $file->ext = 'drawio';
-                File::isNeedInstallApp($file->type);
-                break;
-            case 'mind':
-                $contentString = $content;
-                $file->ext = 'mind';
-                File::isNeedInstallApp($file->type);
-                break;
-            case 'txt':
-            case 'code':
-                $contentArray = Base::json2array($content);
-                $contentString = $contentArray['content'];
-                break;
-            default:
-                return Base::retError('参数错误');
-        }
-        $path = "uploads/file/" . $file->type . "/" . date("Ym") . "/" . $id . "/" . md5($contentString);
-        $save = public_path($path);
-        Base::makeDir(dirname($save));
-        file_put_contents($save, $contentString);
-        //
-        $content = FileContent::createInstance([
-            'fid' => $file->id,
-            'content' => [
-                'type' => $file->ext,
-                'url' => $path
-            ],
-            'text' => $text,
-            'size' => filesize($save),
-            'userid' => $user->userid,
-        ]);
-        $content->save();
-        //
-        $file->size = $content->size;
-        $file->save();
-        $file->pushMsg('content');
-        //
+        $content = (new FileVersionService())->save(
+            $user, intval(Request::input('id')), Request::input('content'), $this->baseVersionId()
+        );
         return Base::retSuccess('保存成功', $content);
+    }
+
+    /** 旧客户端未传版本号时兼容原行为，显式传入的 0 只匹配从未保存的文件。 */
+    private function baseVersionId(): ?int
+    {
+        if (!Request::has('base_version_id')) {
+            return null;
+        }
+        $value = Request::input('base_version_id');
+        if ((!is_int($value) && !is_string($value)) || !ctype_digit((string) $value)) {
+            throw new ApiException('参数错误');
+        }
+        return intval($value);
     }
 
     /**
@@ -1072,6 +1019,7 @@ class FileController extends AbstractController
      *
      * @apiParam {Number} id                文件ID
      * @apiParam {Number} history_id        历史数据ID
+     * @apiParam {Number} [base_version_id] 还原前的版本号，版本不匹配返回 version_conflict
      *
      * @apiSuccess {Number} ret     返回状态码（1正确、0错误）
      * @apiSuccess {String} msg     返回信息（错误描述）
@@ -1080,27 +1028,9 @@ class FileController extends AbstractController
     public function content__restore()
     {
         $user = User::auth();
-        //
-        $id = intval(Request::input('id'));
-        $history_id = intval(Request::input('history_id'));
-        //
-        $file = File::permissionFind($id, $user);
-        //
-        File::isNeedInstallApp($file->type);
-        //
-        $history = FileContent::whereFid($file->id)->whereId($history_id)->first();
-        if (empty($history)) {
-            return Base::retError('历史数据不存在或已被删除');
-        }
-        //
-        $content = $history->replicate();
-        $content->userid = $user->userid;
-        $content->save();
-        //
-        $file->size = $content->size;
-        $file->save();
-        $file->pushMsg('content');
-        //
+        (new FileVersionService())->restore(
+            $user, intval(Request::input('id')), intval(Request::input('history_id')), $this->baseVersionId()
+        );
         return Base::retSuccess('还原成功');
     }
 

@@ -10,7 +10,7 @@
  *   - 思维导图：操作提示（横屏）、导出 PNG / PDF
  *   - 可编辑时：文件链接、历史版本（浮层，打开时内容区加遮罩，还原后重新加载）、保存（没修改时禁用）
  *   - 竖屏文本默认只读：编辑 → 没改动时取消 / 有改动时保存，保存后回到只读
- * - 保存：提交整段内容的 JSON，成功后更新缓存里的大小（和切换后的扩展名）；失败报错并重新加载
+ * - 保存：提交内容和读取时的版本号，成功后更新已保存快照；失败保留本地修改，冲突时可选择重新加载
  * - Ctrl / ⌘ + S 保存；编辑器内部的保存快捷键在没有修改时提示"没有任何修改！"
  * - Office 编辑器里的自定义菜单：就绪时让它创建菜单；"文件链接"打开链接弹窗；"历史版本"在它给出的按钮位置弹历史版本浮层
  * - 他人保存了这个文件：确认后重新加载
@@ -37,7 +37,7 @@ import {dayjs} from '@/utils/dayjs'
 import FileLinkModal from '../FileLinkModal.vue'
 import {fileFullName} from '../list'
 import {useFileStore, type FileItem} from '../store'
-import {fetchContent, isOffice, previewUrl, rollbackAiFile, saveContent, type FileContentData} from './content'
+import {fetchContent, isOffice, isVersionConflict, previewUrl, rollbackAiFile, saveContent, type FileContentData} from './content'
 import FileBody from './FileBody.vue'
 import FileFrame from './FileFrame.vue'
 import FileHistory from './FileHistory.vue'
@@ -64,9 +64,10 @@ const officeHistory = useTemplateRef<InstanceType<typeof DooPopover>>('officeHis
 const detail = ref<FileContentData | null>(null)
 /** 上次加载 / 保存时的内容，用来判断有没有修改 */
 const saved = ref('')
+const baseVersionId = ref<number>()
 const loading = ref(0)
 const loadingShown = ref(false)
-const saving = ref(0)
+const saving = ref(false)
 const frameLoaded = ref(false)
 /** 切换编辑器后的扩展名，保存时一起提交 */
 const ext = ref('')
@@ -88,7 +89,8 @@ const mindExports = [
 ]
 
 const office = computed(() => isOffice(file.type))
-const dirty = computed(() => !!detail.value && JSON.stringify(detail.value) !== saved.value)
+const current = computed(() => JSON.stringify(detail.value))
+const dirty = computed(() => !!detail.value && current.value !== saved.value)
 const name = computed(() => fileFullName(ext.value ? {...file, ext: ext.value} : file))
 const isPreview = computed(() => detail.value?.preview === true)
 /** Office 有自己的工具栏、在线预览不能编辑：只在移动端（有返回按钮）显示返回和名称 */
@@ -141,28 +143,35 @@ watch(aiBanner, value => {
     }
 })
 
-function setDetail(data: FileContentData) {
+function setDetail(data: FileContentData, versionId?: number) {
     detail.value = data
-    saved.value = JSON.stringify(data)
+    saved.value = current.value
+    baseVersionId.value = versionId
+    ext.value = ''
 }
 
 async function load() {
+    const key = ++requestKey
+    saving.value = false
     if (office.value) {
         setDetail({...file})
         return
     }
-    const key = ++requestKey
+    const before = current.value
     loading.value++
     clearTimeout(loadingTimer)
     loadingTimer = setTimeout(() => loadingShown.value = loading.value > 0, LOADING_DELAY)
     try {
-        const data = await fetchContent(file.id)
-        if (key === requestKey) {
+        const {content, versionId} = await fetchContent(file.id)
+        // 请求发出后又输入了内容时，不替换本地稿，也不推进它的版本号。
+        if (key === requestKey && current.value === before) {
             frameLoaded.value = false
-            setDetail(data)
+            setDetail(content, versionId)
         }
     } catch (error) {
-        alertApiError(error)
+        if (key === requestKey) {
+            alertApiError(error)
+        }
     } finally {
         loading.value--
         if (loading.value === 0) {
@@ -173,30 +182,46 @@ async function load() {
 }
 
 async function save() {
-    if (!editable.value || !detail.value) {
+    if (!editable.value || !dirty.value || saving.value || baseVersionId.value === undefined) {
         return
     }
-    const content = JSON.stringify(detail.value)
-    saved.value = content
-    saving.value++
+    const key = ++requestKey
+    const content = current.value
+    const submittedExt = ext.value
+    saving.value = true
     try {
-        const {size, msg} = await saveContent(file.id, content)
+        const {size, versionId, msg} = await saveContent(file.id, content, baseVersionId.value)
+        if (key !== requestKey) {
+            return
+        }
+        saved.value = content
+        baseVersionId.value = versionId
         toast.success(msg)
-        store.save({...file, size, ...ext.value ? {ext: ext.value} : {}})
-        ext.value = ''
-        aiBanner.value = null
-        editing.value = !windowState.portrait
+        store.save({...file, size, ...submittedExt ? {ext: submittedExt} : {}})
+        if (!dirty.value) {
+            ext.value = ''
+            aiBanner.value = null
+            editing.value = !windowState.portrait
+        }
     } catch (error) {
-        alertApiError(error)
-        void load()
+        if (key !== requestKey) {
+            return
+        }
+        if (isVersionConflict(error)) {
+            promptReload(error.message)
+        } else {
+            alertApiError(error)
+        }
     } finally {
-        saving.value--
+        if (key === requestKey) {
+            saving.value = false
+        }
     }
 }
 
 /** 保存快捷键：有修改且不在保存中才保存 */
 function requestSave() {
-    if (dirty.value && saving.value === 0) {
+    if (dirty.value) {
         void save()
     } else {
         toast.warning($L('没有任何修改！'))
@@ -206,35 +231,52 @@ function requestSave() {
 function discard() {
     unsavedOpen.value = false
     aiBanner.value = null
-    ext.value = ''
     void load()
+}
+
+function promptReload(message: string) {
+    const key = requestKey
+    const before = current.value
+    const unsaved = dirty.value
+    void dialog.confirm({
+        title: $L('更新提示'),
+        content: [message, '', unsaved ? $L('修改的内容尚未保存，确定要放弃修改吗？') : $L('点击【确定】加载最新内容。')].join('<br>'),
+        ...unsaved ? {okType: 'danger', okText: $L('重新加载'), cancelText: $L('保留本地')} : {},
+        onOk: () => {
+            if (key === requestKey && current.value === before && !saving.value) {
+                discard()
+            }
+        },
+    })
 }
 
 let selfRollbackVersionId = 0
 
 async function undoAiUpdate() {
     const prevId = aiBanner.value?.prevVersionId ?? 0
-    if (!prevId || aiRollingBack.value) {
+    if (!prevId || aiRollingBack.value || saving.value) {
         return
     }
+    const key = requestKey
     aiRollingBack.value = true
     try {
         const {data, msg} = await rollbackAiFile(file.id, prevId)
+        if (key !== requestKey) {
+            return
+        }
         selfRollbackVersionId = Number(data?.version_id) || 0
         aiBanner.value = null
         toast.success(msg)
-        await load()
+        if (dirty.value) {
+            promptReload($L('已恢复到历史版本'))
+        } else {
+            await load()
+        }
     } catch (error) {
         toastApiError(error)
     } finally {
         aiRollingBack.value = false
     }
-}
-
-function loadAiLatest() {
-    aiBanner.value = null
-    ext.value = ''
-    void load()
 }
 
 function saveFromTip() {
@@ -253,6 +295,10 @@ function setTextType(type: 'md' | 'text') {
 
 function onRestore() {
     historyOpen.value = false
+    if (dirty.value) {
+        promptReload($L('已恢复到历史版本'))
+        return
+    }
     detail.value = null
     void load()
 }
@@ -270,6 +316,8 @@ function confirmDiscard(): Promise<boolean> {
 
 watch(() => file.id, () => {
     detail.value = null
+    baseVersionId.value = undefined
+    historyOpen.value = false
     aiBanner.value = null
     ext.value = ''
     viewers.value = [user.userId]
@@ -351,11 +399,14 @@ onScopeDispose(onSocket('file', message => {
     if (message.action !== 'content' || Number(message.data.id) !== file.id) {
         return
     }
+    if (message.data.version_id && baseVersionId.value !== undefined && message.data.version_id <= baseVersionId.value) {
+        return
+    }
     const source = message.data.source
     if (source === 'ai') {
         const summary = message.data.summary?.trim() ?? ''
         const prevVersionId = Number(message.data.prev_version_id) || 0
-        if (!dirty.value && !office.value) {
+        if (!dirty.value && !saving.value && !office.value) {
             aiBanner.value = {kind: 'updated', summary, prevVersionId}
             void load()
         } else {
@@ -369,7 +420,7 @@ onScopeDispose(onSocket('file', message => {
             selfRollbackVersionId = 0
             return
         }
-        if (!dirty.value && !office.value) {
+        if (!dirty.value && !saving.value && !office.value) {
             aiBanner.value = null
             toast.info($L('已恢复到历史版本'))
             void load()
@@ -383,16 +434,10 @@ onScopeDispose(onSocket('file', message => {
         }
         return
     }
-    void dialog.confirm({
-        title: $L('更新提示'),
-        content: [
-            $L('团队成员「(*)」更新了内容，', message.nickname),
-            $L('更新时间：(*)。', dayjs.unix(message.time).format('YYYY-MM-DD HH:mm:ss')),
-            '',
-            $L('点击【确定】加载最新内容。'),
-        ].join('<br>'),
-        onOk: () => void load(),
-    })
+    promptReload([
+        $L('团队成员「(*)」更新了内容，', message.nickname),
+        $L('更新时间：(*)。', dayjs.unix(message.time).format('YYYY-MM-DD HH:mm:ss')),
+    ].join('<br>'))
 }))
 
 if (isElectron) {
@@ -406,6 +451,7 @@ if (isElectron) {
 }
 
 onScopeDispose(() => {
+    requestKey++
     clearTimeout(loadingTimer)
     clearAiNoticeTimer()
 })
@@ -428,8 +474,8 @@ defineExpose({confirmDiscard, dirty})
                             <div class="p-3">
                                 <p class="text-[14px] text-text">{{ $L('未保存当前修改内容？') }}</p>
                                 <div class="mt-3 flex justify-end gap-2">
-                                    <DooButton size="small" @click="discard">{{ $L('放弃') }}</DooButton>
-                                    <DooButton size="small" type="primary" @click="saveFromTip">{{ $L('保存') }}</DooButton>
+                                    <DooButton size="small" :disabled="saving" @click="discard">{{ $L('放弃') }}</DooButton>
+                                    <DooButton size="small" type="primary" :loading="saving" @click="saveFromTip">{{ $L('保存') }}</DooButton>
                                 </div>
                             </div>
                         </template>
@@ -471,16 +517,16 @@ defineExpose({confirmDiscard, dirty})
                                     <DooIcon :icon="Clock" />
                                 </button>
                                 <template #content>
-                                    <FileHistory class="p-3" :file @restore="onRestore" />
+                                    <FileHistory class="p-3" :file :base-version-id @restore="onRestore" />
                                 </template>
                             </DooPopover>
                         </div>
                         <template v-if="windowState.portrait && file.type === 'document'">
                             <DooButton v-if="!editing" size="small" type="primary" @click="editing = true">{{ $L('编辑') }}</DooButton>
                             <DooButton v-else-if="!dirty" size="small" @click="editing = false">{{ $L('取消') }}</DooButton>
-                            <DooButton v-else size="small" type="primary" :loading="saving > 0" @click="save">{{ $L('保存') }}</DooButton>
+                            <DooButton v-else size="small" type="primary" :loading="saving" @click="save">{{ $L('保存') }}</DooButton>
                         </template>
-                        <DooButton v-else size="small" type="primary" :disabled="!dirty" :loading="saving > 0" @click="save">{{ $L('保存') }}</DooButton>
+                        <DooButton v-else size="small" type="primary" :disabled="!dirty" :loading="saving" @click="save">{{ $L('保存') }}</DooButton>
                     </template>
                 </template>
             </header>
@@ -548,7 +594,7 @@ defineExpose({confirmDiscard, dirty})
                                 </button>
                             </template>
                             <template v-else>
-                                <DooButton size="small" type="primary" @click="loadAiLatest">{{ $L('加载 AI 版本') }}</DooButton>
+                                <DooButton size="small" type="primary" :disabled="saving" @click="discard">{{ $L('加载 AI 版本') }}</DooButton>
                                 <DooButton size="small" @click="aiBanner = null">{{ $L('保留本地') }}</DooButton>
                             </template>
                         </div>

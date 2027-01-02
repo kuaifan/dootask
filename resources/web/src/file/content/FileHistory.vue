@@ -28,8 +28,9 @@ interface HistoryRow {
     created_at: string
 }
 
-const {file} = defineProps<{
+const {file, baseVersionId} = defineProps<{
     file: FileItem
+    baseVersionId?: number
 }>()
 
 const emit = defineEmits<{
@@ -62,8 +63,11 @@ function view(row: HistoryRow) {
 }
 
 async function restore(row: HistoryRow) {
-    const {msg} = await get('file/content/restore', {id: file.id, history_id: row.id})
-    emit('restore')
+    const id = file.id
+    const {msg} = await get('file/content/restore', {id, history_id: row.id, base_version_id: baseVersionId})
+    if (file.id === id) {
+        emit('restore')
+    }
     return msg
 }
 
@@ -85,10 +89,10 @@ onMounted(load)
                 </div>
             </template>
             <template #cell-action="{row, index}">
-                <span v-if="isCurrent(index)">-</span>
+                <span v-if="isCurrent(index) && (baseVersionId === undefined || row.id === baseVersionId)">-</span>
                 <div v-else class="flex items-center justify-center gap-2 text-[13px]">
                     <span class="cursor-pointer text-primary" @click="view(row)">{{ $L('查看') }}</span>
-                    <DooPopover confirm :title="$L('你确定文件还原至【(*)】吗？', row.created_at)" placement="left" @confirm="restore(row)">
+                    <DooPopover v-if="!isCurrent(index)" confirm :title="$L('你确定文件还原至【(*)】吗？', row.created_at)" placement="left" @confirm="restore(row)">
                         <span class="cursor-pointer text-primary">{{ $L('还原') }}</span>
                     </DooPopover>
                 </div>

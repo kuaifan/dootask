@@ -53,10 +53,10 @@ async function load() {
     clearTimeout(loadingTimer)
     loadingTimer = setTimeout(() => loadingShown.value = loading.value > 0, LOADING_DELAY)
     try {
-        const data = await fetchContent(code || file.id, historyId)
+        const {content} = await fetchContent(code || file.id, historyId)
         if (key === requestKey) {
             frameLoaded.value = false
-            detail.value = data
+            detail.value = content
         }
     } catch (error) {
         alertApiError(error)
